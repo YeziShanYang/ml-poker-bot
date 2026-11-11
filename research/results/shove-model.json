@@ -1,0 +1,26 @@
+{
+  "weights": [
+    -3.208808042778567,
+    1.0537247809174952,
+    3.755433832146006,
+    0.6801913875984077
+  ],
+  "features": [
+    "intercept",
+    "logit((jams+.5)/(hands+2))",
+    "log1p(hands)/4",
+    "(jams+.5)/(hands+2)"
+  ],
+  "optimizer": "Adam gradient descent, 2000 steps, binary cross entropy",
+  "train_observations": 1481788,
+  "heldout_observations": 371002,
+  "split": "Every fifth whole table held out; no same-table observations cross split.",
+  "heldout_model": {
+    "log_loss": 0.12761210244315316,
+    "brier": 0.03235817777025972
+  },
+  "heldout_previous_beta_prior": {
+    "log_loss": 0.15661803325316986,
+    "brier": 0.03612424875343784
+  }
+}

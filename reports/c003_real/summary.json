@@ -1,0 +1,126 @@
+{
+ "candidate": "c003_real",
+ "candidate_path": "candidates/c003_revealed_river",
+ "baseline_path": "candidates/c002_final_baseline",
+ "when": "2026-11-06 19:47",
+ "tables_per_field": 2000,
+ "payouts": "fixed",
+ "verdict": "unclear",
+ "failed_decisions": 0,
+ "fields": [
+  {
+   "field": "real",
+   "opponents": [
+    "field/tag",
+    "field/holdem_tag",
+    "field/rival",
+    "field/nit",
+    "candidates/c001_variant_baseline",
+    "field/lag",
+    "field/template"
+   ],
+   "seed": "b2-real",
+   "comparison": {
+    "tables": 2000,
+    "baseline_mean": 9.665,
+    "candidate_mean": 9.906,
+    "mean_diff": 0.241,
+    "se_diff": 0.367,
+    "ci95": [
+     -0.478,
+     0.961
+    ],
+    "z": 0.66,
+    "sd_diff_per_table": 16.419
+   },
+   "candidate_places": {
+    "1": 196,
+    "2": 226,
+    "3": 162,
+    "4": 106,
+    "5": 183,
+    "6": 327,
+    "7": 381,
+    "8": 419
+   },
+   "baseline_places": {
+    "1": 194,
+    "2": 215,
+    "3": 159,
+    "4": 90,
+    "5": 183,
+    "6": 287,
+    "7": 388,
+    "8": 484
+   },
+   "candidate_failed_decisions": 0,
+   "candidate_errors": [],
+   "latency_under_load": {
+    "decisions": 276666,
+    "median_us": 20,
+    "p99_us": 129,
+    "p999_us": 195,
+    "max_us": 4679,
+    "over_500us": 53,
+    "over_1ms": 24
+   }
+  },
+  {
+   "field": "real2",
+   "opponents": [
+    "field/tag",
+    "field/rival",
+    "field/nit",
+    "candidates/c001_variant_baseline",
+    "field/calling_station",
+    "field/shover",
+    "CHAMP"
+   ],
+   "seed": "b2-real2",
+   "comparison": {
+    "tables": 2000,
+    "baseline_mean": 12.45,
+    "candidate_mean": 12.39,
+    "mean_diff": -0.06,
+    "se_diff": 0.413,
+    "ci95": [
+     -0.869,
+     0.749
+    ],
+    "z": -0.15,
+    "sd_diff_per_table": 18.46
+   },
+   "candidate_places": {
+    "1": 269,
+    "2": 235,
+    "3": 214,
+    "4": 242,
+    "5": 338,
+    "6": 288,
+    "7": 232,
+    "8": 182
+   },
+   "baseline_places": {
+    "1": 301,
+    "2": 203,
+    "3": 188,
+    "4": 240,
+    "5": 309,
+    "6": 296,
+    "7": 250,
+    "8": 213
+   },
+   "candidate_failed_decisions": 0,
+   "candidate_errors": [],
+   "latency_under_load": {
+    "decisions": 283258,
+    "median_us": 26,
+    "p99_us": 163,
+    "p999_us": 1740,
+    "max_us": ">=5000",
+    "over_500us": 481,
+    "over_1ms": 359
+   }
+  }
+ ]
+}

@@ -1,0 +1,183 @@
+{
+ "candidate": "c006_personalized",
+ "candidate_path": "candidates/c006_personalized",
+ "baseline_path": "candidates/c002_final_baseline",
+ "when": "2026-11-06 20:19",
+ "tables_per_field": 1000,
+ "payouts": "fixed",
+ "verdict": "better",
+ "failed_decisions": 0,
+ "fields": [
+  {
+   "field": "real",
+   "opponents": [
+    "field/tag",
+    "field/holdem_tag",
+    "field/rival",
+    "field/nit",
+    "candidates/c001_variant_baseline",
+    "field/lag",
+    "field/template"
+   ],
+   "seed": "b3-real",
+   "comparison": {
+    "tables": 1000,
+    "baseline_mean": 10.45,
+    "candidate_mean": 12.798,
+    "mean_diff": 2.348,
+    "se_diff": 0.639,
+    "ci95": [
+     1.096,
+     3.6
+    ],
+    "z": 3.68,
+    "sd_diff_per_table": 20.203
+   },
+   "candidate_places": {
+    "1": 117,
+    "2": 168,
+    "3": 95,
+    "4": 51,
+    "5": 88,
+    "6": 137,
+    "7": 155,
+    "8": 189
+   },
+   "baseline_places": {
+    "1": 109,
+    "2": 104,
+    "3": 94,
+    "4": 46,
+    "5": 78,
+    "6": 159,
+    "7": 180,
+    "8": 230
+   },
+   "candidate_failed_decisions": 0,
+   "candidate_errors": [],
+   "latency_under_load": {
+    "decisions": 122764,
+    "median_us": 84,
+    "p99_us": 1513,
+    "p999_us": 5000,
+    "max_us": ">=5000",
+    "over_500us": 2014,
+    "over_1ms": 1451
+   }
+  },
+  {
+   "field": "real2",
+   "opponents": [
+    "field/tag",
+    "field/rival",
+    "field/nit",
+    "candidates/c001_variant_baseline",
+    "field/calling_station",
+    "field/shover",
+    "CHAMP"
+   ],
+   "seed": "b3-real2",
+   "comparison": {
+    "tables": 1000,
+    "baseline_mean": 12.22,
+    "candidate_mean": 13.62,
+    "mean_diff": 1.4,
+    "se_diff": 0.669,
+    "ci95": [
+     0.089,
+     2.711
+    ],
+    "z": 2.09,
+    "sd_diff_per_table": 21.144
+   },
+   "candidate_places": {
+    "1": 131,
+    "2": 143,
+    "3": 139,
+    "4": 124,
+    "5": 146,
+    "6": 130,
+    "7": 100,
+    "8": 87
+   },
+   "baseline_places": {
+    "1": 147,
+    "2": 99,
+    "3": 95,
+    "4": 132,
+    "5": 155,
+    "6": 141,
+    "7": 129,
+    "8": 102
+   },
+   "candidate_failed_decisions": 0,
+   "candidate_errors": [],
+   "latency_under_load": {
+    "decisions": 122265,
+    "median_us": 89,
+    "p99_us": 1414,
+    "p999_us": 5000,
+    "max_us": ">=5000",
+    "over_500us": 1810,
+    "over_1ms": 1358
+   }
+  },
+  {
+   "field": "competent",
+   "opponents": [
+    "field/tag",
+    "field/push_fold",
+    "field/nit",
+    "field/rival",
+    "field/rival",
+    "CHAMP",
+    "field/fold_to_allin"
+   ],
+   "seed": "b3-competent",
+   "comparison": {
+    "tables": 1000,
+    "baseline_mean": 9.35,
+    "candidate_mean": 10.67,
+    "mean_diff": 1.32,
+    "se_diff": 0.639,
+    "ci95": [
+     0.067,
+     2.573
+    ],
+    "z": 2.06,
+    "sd_diff_per_table": 20.215
+   },
+   "candidate_places": {
+    "1": 92,
+    "2": 141,
+    "3": 92,
+    "4": 80,
+    "5": 105,
+    "6": 157,
+    "7": 145,
+    "8": 188
+   },
+   "baseline_places": {
+    "1": 99,
+    "2": 100,
+    "3": 70,
+    "4": 75,
+    "5": 101,
+    "6": 143,
+    "7": 167,
+    "8": 245
+   },
+   "candidate_failed_decisions": 0,
+   "candidate_errors": [],
+   "latency_under_load": {
+    "decisions": 119026,
+    "median_us": 83,
+    "p99_us": 1227,
+    "p999_us": 5000,
+    "max_us": ">=5000",
+    "over_500us": 1646,
+    "over_1ms": 1263
+   }
+  }
+ ]
+}

@@ -1,0 +1,68 @@
+"""Measured phase combination: rival preflop, c002 selection, TAG postflop."""
+import gc
+import json
+import poker_agent_sdk
+from poker_agent_sdk import Action
+import rival_pre as pre
+import tag_post as post
+import base_select as base
+import open_pressure
+import value_engine
+import opening_strategy
+
+# Read-only card conversion cache, completed before decisions are timed.
+for c in base.DECK:
+    post.card(c)
+gc.collect()
+gc.freeze()
+gc.disable()
+
+class Agent(poker_agent_sdk.Agent):
+    def act(self, state, memory):
+        out = memory
+        try:
+            stats = pre.update_stats(state, memory)
+            out = json.dumps(stats, separators=(",", ":")).encode()
+            if len(out) > min(16000, state.config.memory_bytes):
+                out = b""
+            if state.phase == "select":
+                action = base._select(state)
+            elif state.phase != "betting":
+                action = base._safe(state)
+            elif not state.board:
+                seats = pre.seat_map(state)
+                hero = seats.get(state.seat)
+                action = pre.preflop(state, stats, hero, seats) if hero else base._safe(state)
+                if hero is not None:
+                    opening = opening_strategy.opening(state, hero)
+                    if opening is not None:
+                        action = opening
+                    action = open_pressure.choose(state, stats, hero, seats, action)
+                    if action.kind == "call" and state.can("raise"):
+                        raises = [e for e in state.history if e.kind == "raise"]
+                        last = seats.get(raises[-1].seat) if raises else None
+                        if last is None or last.status != "all_in":
+                            action = base._safe(state)
+            else:
+                opponents = [s for s in state.seats if s.seat != state.seat and s.status in ("active", "all_in")]
+                if (len(state.board) == 5 and len(opponents) == 1 and opponents[0].shown_cards
+                        and base._rank(tuple(state.board) + tuple(opponents[0].shown_cards))
+                        > base._rank(tuple(state.board) + tuple(state.cards))):
+                    action = base._safe(state)
+                else:
+                    action = post.postflop(state)
+                    if (action.kind == "check" and len(state.board) in (3, 4)
+                            and len(opponents) == 1 and opponents[0].status == "active"
+                            and post.preflop_aggressor(state) == state.seat):
+                        hero = next(s for s in state.seats if s.seat == state.seat)
+                        plan = value_engine.choose(state, hero, opponents, base._risk(state, hero))
+                        if plan is not None and plan[0] == "raise":
+                            action = Action.raise_to(plan[1])
+            legal = state.can(action.kind)
+            if legal is None:
+                action = base._safe(state)
+            elif action.kind == "raise":
+                action = Action.raise_to(max(legal.min_amount, min(legal.max_amount, action.amount)))
+            return action, out
+        except Exception:
+            return base._safe(state), out

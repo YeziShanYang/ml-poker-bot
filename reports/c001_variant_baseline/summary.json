@@ -1,0 +1,94 @@
+{
+ "candidate": "c001_variant_baseline",
+ "baseline": "template (root agent.py at the time)",
+ "verdict": "better",
+ "fields": [
+  {
+   "field": "A",
+   "opponents": "2 template, 3 min_raiser, 2 check_or_fold",
+   "comparison": {
+    "tables": 1000,
+    "baseline_mean": 9.8,
+    "candidate_mean": 35.1,
+    "mean_diff": 25.3,
+    "se_diff": 0.809,
+    "ci95": [
+     23.715,
+     26.885
+    ],
+    "z": 31.29,
+    "sd_diff_per_table": 25.569
+   },
+   "candidate_places": {
+    "1": 702,
+    "6": 293,
+    "7": 5
+   },
+   "failed_decisions": 0
+  },
+  {
+   "field": "B",
+   "opponents": "3 template, 2 c001, min_raiser, check_or_fold",
+   "comparison": {
+    "tables": 1000,
+    "baseline_mean": 9.46,
+    "candidate_mean": 18.11,
+    "mean_diff": 8.65,
+    "se_diff": 0.834,
+    "ci95": [
+     7.016,
+     10.284
+    ],
+    "z": 10.38,
+    "sd_diff_per_table": 26.362
+   },
+   "candidate_places": {
+    "1": 326,
+    "2": 59,
+    "3": 2,
+    "4": 2,
+    "5": 6,
+    "6": 255,
+    "7": 296,
+    "8": 54
+   },
+   "failed_decisions": 0
+  },
+  {
+   "field": "D",
+   "opponents": "tag, calling_station, maniac, nit, shover, empty_bluffer, template",
+   "comparison": {
+    "tables": 600,
+    "baseline_mean": 10.483,
+    "candidate_mean": 19.717,
+    "mean_diff": 9.233,
+    "se_diff": 1.006,
+    "ci95": [
+     7.261,
+     11.205
+    ],
+    "z": 9.18,
+    "sd_diff_per_table": 24.646
+   },
+   "candidate_places": {
+    "1": 166,
+    "2": 87,
+    "3": 46,
+    "4": 46,
+    "5": 115,
+    "6": 78,
+    "7": 42,
+    "8": 20
+   },
+   "failed_decisions": 0
+  }
+ ],
+ "latency_isolated": {
+  "decisions": 2993,
+  "median_us": 92,
+  "p99_us": 200,
+  "p999_us": 737,
+  "max_us": 15154,
+  "over_1ms": 2
+ }
+}

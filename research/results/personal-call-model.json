@@ -1,0 +1,28 @@
+{
+  "weights": [
+    0.0797030940806396,
+    -0.9727154331898449,
+    -4.36571742403677,
+    1.068624970599885,
+    -0.2388777536261265,
+    0.5003443739784892,
+    0.6366076973983247
+  ],
+  "features": [
+    "intercept",
+    "call/stack",
+    "pot_odds",
+    "log1p(stack/bb)/5",
+    "alive/8",
+    "past_continuation_logit",
+    "log1p(past_opportunities)/3"
+  ],
+  "optimizer": "Adam, binary cross entropy, 1600 steps",
+  "train_observations": 93587,
+  "heldout_observations": 24202,
+  "heldout_log_loss": 0.3904726646387453,
+  "heldout_constant_log_loss": 0.43147882905075935,
+  "training_call_rate": 0.15955207454026735,
+  "split": "Whole tables, every fifth held out",
+  "scope": "Opponents facing an already observed preflop all-in, excluding our own decisions."
+}

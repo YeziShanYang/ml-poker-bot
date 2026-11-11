@@ -1,0 +1,4 @@
+# Python 3.12. The event SDK is installed separately (see README > Setup).
+numpy==2.5.3
+eval7==0.1.11
+pytest

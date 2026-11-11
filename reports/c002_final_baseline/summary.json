@@ -1,0 +1,71 @@
+{
+ "candidate": "c002_final_baseline",
+ "baseline": "c001_variant_baseline",
+ "verdict": "unclear (equal within noise); promoted for cleaner latency",
+ "fields": [
+  {
+   "field": "D",
+   "opponents": "tag, calling_station, maniac, nit, shover, empty_bluffer, template",
+   "comparison": {
+    "tables": 600,
+    "baseline_mean": 19.717,
+    "candidate_mean": 20.05,
+    "mean_diff": 0.333,
+    "se_diff": 0.942,
+    "ci95": [
+     -1.514,
+     2.18
+    ],
+    "z": 0.35,
+    "sd_diff_per_table": 23.082
+   },
+   "candidate_places": {
+    "1": 176,
+    "2": 73,
+    "3": 52,
+    "4": 56,
+    "5": 105,
+    "6": 77,
+    "7": 40,
+    "8": 21
+   },
+   "failed_decisions": 0
+  },
+  {
+   "field": "E",
+   "opponents": "2 c001, tag, station_max, push_fold, maniac, template",
+   "comparison": {
+    "tables": 600,
+    "baseline_mean": 13.583,
+    "candidate_mean": 13.95,
+    "mean_diff": 0.367,
+    "se_diff": 0.794,
+    "ci95": [
+     -1.189,
+     1.923
+    ],
+    "z": 0.46,
+    "sd_diff_per_table": 19.446
+   },
+   "candidate_places": {
+    "1": 83,
+    "2": 100,
+    "3": 61,
+    "4": 49,
+    "5": 109,
+    "6": 121,
+    "7": 69,
+    "8": 8
+   },
+   "failed_decisions": 0
+  }
+ ],
+ "latency_isolated": {
+  "decisions": 2505,
+  "median_us": 93,
+  "p99_us": 188,
+  "p999_us": 441,
+  "max_us": 601,
+  "over_1ms": 0
+ }
+}

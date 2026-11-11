@@ -1,0 +1,206 @@
+{
+  "source": "hands-250d256c-6794-4e24-957e-c258286fc25b.jsonl",
+  "table_limit": 2000,
+  "hands": 267031,
+  "rows": [
+    {
+      "spot": "delayed_cbet",
+      "opponents": 1,
+      "size": "<=0.4",
+      "threat": "no_exposed_pair",
+      "n": 131,
+      "fold_rate": 0.648854961832061,
+      "selected_net_bb": 1.9742716284987278
+    },
+    {
+      "spot": "delayed_cbet",
+      "opponents": 1,
+      "size": "<=0.6",
+      "threat": "exposed_pair",
+      "n": 66,
+      "fold_rate": 0.6363636363636364,
+      "selected_net_bb": 1.1164242424242425
+    },
+    {
+      "spot": "delayed_cbet",
+      "opponents": 1,
+      "size": "<=0.6",
+      "threat": "no_exposed_pair",
+      "n": 570,
+      "fold_rate": 0.7684210526315789,
+      "selected_net_bb": 2.669757602339185
+    },
+    {
+      "spot": "delayed_cbet",
+      "opponents": 1,
+      "size": "<=0.8",
+      "threat": "no_exposed_pair",
+      "n": 344,
+      "fold_rate": 0.8662790697674418,
+      "selected_net_bb": 3.482744428294578
+    },
+    {
+      "spot": "delayed_cbet",
+      "opponents": 1,
+      "size": "<=1.1",
+      "threat": "no_exposed_pair",
+      "n": 96,
+      "fold_rate": 0.9166666666666666,
+      "selected_net_bb": 3.5992760416666667
+    },
+    {
+      "spot": "delayed_cbet",
+      "opponents": 2,
+      "size": "<=0.6",
+      "threat": "no_exposed_pair",
+      "n": 53,
+      "fold_rate": 0.6792452830188679,
+      "selected_net_bb": 3.64431603773585
+    },
+    {
+      "spot": "delayed_cbet",
+      "opponents": 2,
+      "size": "<=0.8",
+      "threat": "no_exposed_pair",
+      "n": 67,
+      "fold_rate": 0.7014925373134329,
+      "selected_net_bb": 8.185800995024875
+    },
+    {
+      "spot": "flop_stab_after_check",
+      "opponents": 1,
+      "size": "<=0.4",
+      "threat": "no_exposed_pair",
+      "n": 325,
+      "fold_rate": 0.5076923076923077,
+      "selected_net_bb": 3.974139487179488
+    },
+    {
+      "spot": "flop_stab_after_check",
+      "opponents": 1,
+      "size": "<=0.6",
+      "threat": "no_exposed_pair",
+      "n": 1043,
+      "fold_rate": 0.7248322147651006,
+      "selected_net_bb": 4.23229266538829
+    },
+    {
+      "spot": "flop_stab_after_check",
+      "opponents": 1,
+      "size": "<=0.8",
+      "threat": "no_exposed_pair",
+      "n": 836,
+      "fold_rate": 0.8241626794258373,
+      "selected_net_bb": 5.197365031897914
+    },
+    {
+      "spot": "flop_stab_after_check",
+      "opponents": 1,
+      "size": "<=1.1",
+      "threat": "no_exposed_pair",
+      "n": 241,
+      "fold_rate": 0.8589211618257261,
+      "selected_net_bb": 6.7841908713692956
+    },
+    {
+      "spot": "flop_stab_after_check",
+      "opponents": 1,
+      "size": ">1.1",
+      "threat": "no_exposed_pair",
+      "n": 186,
+      "fold_rate": 0.9032258064516129,
+      "selected_net_bb": 3.410150537634409
+    },
+    {
+      "spot": "flop_stab_after_check",
+      "opponents": 2,
+      "size": "<=0.6",
+      "threat": "no_exposed_pair",
+      "n": 184,
+      "fold_rate": 0.4782608695652174,
+      "selected_net_bb": 7.674309329710144
+    },
+    {
+      "spot": "flop_stab_after_check",
+      "opponents": 2,
+      "size": "<=0.8",
+      "threat": "no_exposed_pair",
+      "n": 156,
+      "fold_rate": 0.6346153846153846,
+      "selected_net_bb": 12.070101495726496
+    },
+    {
+      "spot": "flop_stab_after_check",
+      "opponents": 2,
+      "size": "<=1.1",
+      "threat": "no_exposed_pair",
+      "n": 53,
+      "fold_rate": 0.660377358490566,
+      "selected_net_bb": 12.724292452830186
+    },
+    {
+      "spot": "flop_stab_after_check",
+      "opponents": 2,
+      "size": ">1.1",
+      "threat": "no_exposed_pair",
+      "n": 52,
+      "fold_rate": 0.75,
+      "selected_net_bb": 0.2149038461538465
+    },
+    {
+      "spot": "turn_probe",
+      "opponents": 1,
+      "size": "<=0.4",
+      "threat": "no_exposed_pair",
+      "n": 120,
+      "fold_rate": 0.5916666666666667,
+      "selected_net_bb": 1.0165187500000004
+    },
+    {
+      "spot": "turn_probe",
+      "opponents": 1,
+      "size": "<=0.6",
+      "threat": "no_exposed_pair",
+      "n": 440,
+      "fold_rate": 0.7295454545454545,
+      "selected_net_bb": 1.9425918560606084
+    },
+    {
+      "spot": "turn_probe",
+      "opponents": 1,
+      "size": "<=0.8",
+      "threat": "no_exposed_pair",
+      "n": 322,
+      "fold_rate": 0.7919254658385093,
+      "selected_net_bb": 2.773084627329195
+    },
+    {
+      "spot": "turn_probe",
+      "opponents": 1,
+      "size": "<=1.1",
+      "threat": "no_exposed_pair",
+      "n": 116,
+      "fold_rate": 0.8448275862068966,
+      "selected_net_bb": 2.5429303160919536
+    },
+    {
+      "spot": "turn_probe",
+      "opponents": 2,
+      "size": "<=0.6",
+      "threat": "no_exposed_pair",
+      "n": 83,
+      "fold_rate": 0.5421686746987951,
+      "selected_net_bb": 1.7998995983935735
+    },
+    {
+      "spot": "turn_probe",
+      "opponents": 2,
+      "size": "<=0.8",
+      "threat": "no_exposed_pair",
+      "n": 124,
+      "fold_rate": 0.6532258064516129,
+      "selected_net_bb": 4.0384112903225775
+    }
+  ],
+  "caveat": "Observed population responses; selected net bb is confounded by hand selection. Own entry excluded as actor."
+}

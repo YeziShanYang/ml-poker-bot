@@ -1,0 +1,86 @@
+{
+  "weights": [
+    0.5500020165368116,
+    0.07534420940397346,
+    0.2897686570262882,
+    0.19906529899127065,
+    -1.5665370285430322,
+    2.4979193012243406,
+    -3.685922747601775,
+    0.10009994095124101,
+    0.8445667147937346,
+    -0.7786480090006522,
+    0.5116969918939995
+  ],
+  "bins": [
+    {
+      "n": 0,
+      "success": 0,
+      "lower": 0.0
+    },
+    {
+      "n": 34,
+      "success": 3,
+      "lower": 0.030465390304310145
+    },
+    {
+      "n": 2017,
+      "success": 451,
+      "lower": 0.20595087146276894
+    },
+    {
+      "n": 10320,
+      "success": 3565,
+      "lower": 0.33633034694729064
+    },
+    {
+      "n": 16975,
+      "success": 7847,
+      "lower": 0.4547770805732964
+    },
+    {
+      "n": 12733,
+      "success": 7028,
+      "lower": 0.5432994306662454
+    },
+    {
+      "n": 11268,
+      "success": 7579,
+      "lower": 0.6638906049790644
+    },
+    {
+      "n": 2242,
+      "success": 1690,
+      "lower": 0.7355344720679913
+    },
+    {
+      "n": 434,
+      "success": 359,
+      "lower": 0.7887871671395604
+    },
+    {
+      "n": 14,
+      "success": 10,
+      "lower": 0.4535045882751561
+    }
+  ],
+  "train": 222066,
+  "heldout": 56037,
+  "log_loss": 0.6554776835222318,
+  "constant_log_loss": 0.6930035876850613,
+  "observed_raise_score_min": 0.5690000000000001,
+  "feature_names": [
+    "bias",
+    "current_3card_score",
+    "aces/3",
+    "kings/3",
+    "opponents/7",
+    "log1p(added/bb)/3",
+    "log1p(pot/bb)/3",
+    "log1p(stack/bb)/5",
+    "hero_bet/bb",
+    "limper_fraction",
+    "short_opponent_fraction"
+  ],
+  "optimizer": "Projected Adam; current-card-score coefficient nonnegative. Whole-table holdout."
+}

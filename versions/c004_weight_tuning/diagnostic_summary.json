@@ -1,0 +1,132 @@
+{
+  "seed": 4004,
+  "parity_states": 1024,
+  "differing_actions": {
+    "half": 4,
+    "control": 0,
+    "double": 6
+  },
+  "rows": 256,
+  "metrics": [
+    {
+      "split": "train",
+      "prior": "uniform",
+      "profile": "half",
+      "states": 64,
+      "calls": 39,
+      "mean_regret_final_pot": 0.07669573980581705,
+      "mean_call_edge_final_pot": 0.32266655412325074,
+      "min_samples": 128
+    },
+    {
+      "split": "train",
+      "prior": "uniform",
+      "profile": "control",
+      "states": 64,
+      "calls": 25,
+      "mean_regret_final_pot": 0.16699662638301047,
+      "mean_call_edge_final_pot": 0.2323656675460573,
+      "min_samples": 128
+    },
+    {
+      "split": "train",
+      "prior": "uniform",
+      "profile": "double",
+      "states": 64,
+      "calls": 14,
+      "mean_regret_final_pot": 0.2608414929369327,
+      "mean_call_edge_final_pot": 0.13852080099213504,
+      "min_samples": 128
+    },
+    {
+      "split": "train",
+      "prior": "c002_select",
+      "profile": "half",
+      "states": 64,
+      "calls": 39,
+      "mean_regret_final_pot": 0.04826838667143267,
+      "mean_call_edge_final_pot": 0.25668755021700074,
+      "min_samples": 128
+    },
+    {
+      "split": "train",
+      "prior": "c002_select",
+      "profile": "control",
+      "states": 64,
+      "calls": 25,
+      "mean_regret_final_pot": 0.11238519121737608,
+      "mean_call_edge_final_pot": 0.1925707456710573,
+      "min_samples": 128
+    },
+    {
+      "split": "train",
+      "prior": "c002_select",
+      "profile": "double",
+      "states": 64,
+      "calls": 14,
+      "mean_regret_final_pot": 0.18242634683379835,
+      "mean_call_edge_final_pot": 0.12252959005463505,
+      "min_samples": 128
+    },
+    {
+      "split": "holdout",
+      "prior": "uniform",
+      "profile": "half",
+      "states": 64,
+      "calls": 32,
+      "mean_regret_final_pot": 0.09889849305502835,
+      "mean_call_edge_final_pot": 0.2759000318238709,
+      "min_samples": 128
+    },
+    {
+      "split": "holdout",
+      "prior": "uniform",
+      "profile": "control",
+      "states": 64,
+      "calls": 25,
+      "mean_regret_final_pot": 0.1449962276290511,
+      "mean_call_edge_final_pot": 0.2298022972498482,
+      "min_samples": 128
+    },
+    {
+      "split": "holdout",
+      "prior": "uniform",
+      "profile": "double",
+      "states": 64,
+      "calls": 11,
+      "mean_regret_final_pot": 0.2633432745036557,
+      "mean_call_edge_final_pot": 0.11145525037524358,
+      "min_samples": 128
+    },
+    {
+      "split": "holdout",
+      "prior": "c002_select",
+      "profile": "half",
+      "states": 64,
+      "calls": 32,
+      "mean_regret_final_pot": 0.06295160867064396,
+      "mean_call_edge_final_pot": 0.22121253182387093,
+      "min_samples": 128
+    },
+    {
+      "split": "holdout",
+      "prior": "c002_select",
+      "profile": "control",
+      "states": 64,
+      "calls": 25,
+      "mean_regret_final_pot": 0.08713772215091672,
+      "mean_call_edge_final_pot": 0.19702641834359816,
+      "min_samples": 128
+    },
+    {
+      "split": "holdout",
+      "prior": "c002_select",
+      "profile": "double",
+      "states": 64,
+      "calls": 11,
+      "mean_regret_final_pot": 0.18888320652552132,
+      "mean_call_edge_final_pot": 0.09528093396899358,
+      "min_samples": 128
+    }
+  ]
+}

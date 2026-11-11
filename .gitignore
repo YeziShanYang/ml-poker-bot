@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+._*
+runs/
+*.zip
+hand-history/
+*.jsonl
+*.jsonl.gz

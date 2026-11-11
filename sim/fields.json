@@ -1,0 +1,98 @@
+{
+ "mixed": {
+  "note": "One of each common style",
+  "bots": [
+   "field/tag",
+   "field/nit",
+   "field/calling_station",
+   "field/maniac",
+   "field/push_fold",
+   "field/template",
+   "field/shover"
+  ]
+ },
+ "aggressive": {
+  "note": "Jam-heavy and bluff-heavy",
+  "bots": [
+   "field/maniac",
+   "field/shover",
+   "field/empty_bluffer",
+   "field/push_fold",
+   "field/maniac",
+   "field/tag",
+   "field/random_bot"
+  ]
+ },
+ "passive": {
+  "note": "Callers, folders and broken bots",
+  "bots": [
+   "field/calling_station",
+   "field/station_max",
+   "field/nit",
+   "field/template",
+   "field/timeout_bot",
+   "field/calling_station",
+   "field/fold_to_allin"
+  ]
+ },
+ "prize": {
+  "note": "Side-prize hunters",
+  "bots": [
+   "field/shover",
+   "field/station_max",
+   "field/empty_bluffer",
+   "field/shover",
+   "field/station_max",
+   "field/empty_bluffer",
+   "field/tag"
+  ]
+ },
+ "mirror": {
+  "note": "Three champion copies plus solid bots",
+  "bots": [
+   "CHAMP",
+   "CHAMP",
+   "CHAMP",
+   "field/tag",
+   "field/push_fold",
+   "field/nit",
+   "field/calling_station"
+  ]
+ },
+ "competent": {
+  "note": "The hardest field: solid rule bots and the strong rival",
+  "bots": [
+   "field/tag",
+   "field/push_fold",
+   "field/nit",
+   "field/rival",
+   "field/rival",
+   "CHAMP",
+   "field/fold_to_allin"
+  ]
+ },
+ "real": {
+  "note": "Shares from the real round downloads: 3 TAG/medium, 1 tight, 1 loose-passive (c001), 1 LAG, 1 check/fold",
+  "bots": [
+   "field/tag",
+   "field/holdem_tag",
+   "field/rival",
+   "field/nit",
+   "versions/c001_variant_baseline",
+   "field/lag",
+   "field/template"
+  ]
+ },
+ "real2": {
+  "note": "Real-field mix with a station, a shover and a champion copy (filler seats are copies of submitted bots)",
+  "bots": [
+   "field/tag",
+   "field/rival",
+   "field/nit",
+   "versions/c001_variant_baseline",
+   "field/calling_station",
+   "field/shover",
+   "CHAMP"
+  ]
+ }
+}

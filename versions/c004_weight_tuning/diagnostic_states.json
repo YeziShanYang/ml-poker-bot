@@ -1,0 +1,4098 @@
+[
+  {
+    "index": 0,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.58203125,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 0,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 658,
+    "equity": 0.27734375,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 1,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.171875,
+    "odds": 0.2,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 1,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 333,
+    "equity": 0.125,
+    "odds": 0.2,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 2,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.84375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 2,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 204,
+    "equity": 0.83203125,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 3,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.3046875,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 3,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 253,
+    "equity": 0.15625,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 4,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.8125,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 4,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 406,
+    "equity": 0.66796875,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 5,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.7890625,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 5,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 303,
+    "equity": 0.6796875,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 6,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.71484375,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 6,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 342,
+    "equity": 0.58203125,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 7,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.921875,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 7,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 249,
+    "equity": 0.84375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 8,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.53515625,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 8,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 223,
+    "equity": 0.48046875,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 9,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.94140625,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 9,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 784,
+    "equity": 0.90625,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 10,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.8671875,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 10,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 693,
+    "equity": 0.80078125,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 11,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.62109375,
+    "odds": 0.2,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 11,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 341,
+    "equity": 0.5078125,
+    "odds": 0.2,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 12,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.84375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 12,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 280,
+    "equity": 0.78125,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 13,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.48828125,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 13,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 396,
+    "equity": 0.0,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 14,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.79296875,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 14,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 655,
+    "equity": 0.578125,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 15,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.8671875,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 15,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 341,
+    "equity": 0.75,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 16,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.51953125,
+    "odds": 0.2,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 16,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 298,
+    "equity": 0.48046875,
+    "odds": 0.2,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 17,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.7890625,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 17,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 397,
+    "equity": 0.46484375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 18,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.40625,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 18,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 457,
+    "equity": 0.2265625,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 19,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.21484375,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 19,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 217,
+    "equity": 0.10546875,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 20,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.9140625,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 20,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 360,
+    "equity": 0.86328125,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 21,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.515625,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 21,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 204,
+    "equity": 0.28125,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 22,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.49609375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 22,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 282,
+    "equity": 0.33984375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 23,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.859375,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 23,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 413,
+    "equity": 0.890625,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 24,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.24609375,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 24,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 178,
+    "equity": 0.14453125,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 25,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.625,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 25,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 212,
+    "equity": 0.515625,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 26,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.703125,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 26,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 218,
+    "equity": 0.62109375,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 27,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.7421875,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 27,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 428,
+    "equity": 0.765625,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 28,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.5625,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 28,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 216,
+    "equity": 0.51171875,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 29,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.3125,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 29,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 434,
+    "equity": 0.03125,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 30,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.89453125,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 30,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 300,
+    "equity": 0.765625,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 31,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.4765625,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 31,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 174,
+    "equity": 0.2578125,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 32,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.5859375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 32,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 338,
+    "equity": 0.3359375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 33,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.9765625,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 33,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 201,
+    "equity": 0.9140625,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 34,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.62890625,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 34,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 230,
+    "equity": 0.484375,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 35,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.609375,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 35,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 212,
+    "equity": 0.4609375,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 36,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.6640625,
+    "odds": 0.2,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 36,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 602,
+    "equity": 0.49609375,
+    "odds": 0.2,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 37,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.53515625,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 37,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 890,
+    "equity": 0.44921875,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 38,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.703125,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 38,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 299,
+    "equity": 0.6171875,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 39,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.890625,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 39,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 167,
+    "equity": 0.7890625,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 40,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.66015625,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 40,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 243,
+    "equity": 0.5625,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 41,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.87890625,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 41,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 313,
+    "equity": 0.79296875,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 42,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.671875,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 42,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 198,
+    "equity": 0.625,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 43,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.94921875,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 43,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 378,
+    "equity": 0.8671875,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 44,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.93359375,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 44,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 598,
+    "equity": 0.91015625,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 45,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.5625,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 45,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 305,
+    "equity": 0.390625,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 46,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.140625,
+    "odds": 0.2,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 46,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 421,
+    "equity": 0.140625,
+    "odds": 0.2,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 47,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.37109375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 47,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 428,
+    "equity": 0.29296875,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 48,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.53125,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 48,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 541,
+    "equity": 0.3046875,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 49,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.59375,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 49,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 319,
+    "equity": 0.2890625,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 50,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.85546875,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 50,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 323,
+    "equity": 0.62890625,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 51,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.75,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 51,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 450,
+    "equity": 0.76171875,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 52,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.14453125,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 52,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 318,
+    "equity": 0.15234375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 53,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.921875,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 53,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 205,
+    "equity": 0.9296875,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 54,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.6015625,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 54,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 228,
+    "equity": 0.578125,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 55,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.75,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 55,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 408,
+    "equity": 0.7578125,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 56,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.53515625,
+    "odds": 0.2,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 56,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 339,
+    "equity": 0.34375,
+    "odds": 0.2,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 57,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.609375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 57,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 168,
+    "equity": 0.49609375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 58,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.93359375,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 58,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 350,
+    "equity": 0.87890625,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 59,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.0625,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 59,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 207,
+    "equity": 0.046875,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 60,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.234375,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 60,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 467,
+    "equity": 0.16796875,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 61,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.87890625,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 61,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 217,
+    "equity": 0.6953125,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 62,
+    "split": "train",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.5859375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 62,
+    "split": "train",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 279,
+    "equity": 0.4375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 63,
+    "split": "train",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.7265625,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 63,
+    "split": "train",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 189,
+    "equity": 0.703125,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 64,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.6953125,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 64,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 258,
+    "equity": 0.46875,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 65,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.93359375,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 65,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 306,
+    "equity": 0.921875,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 66,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.40234375,
+    "odds": 0.2,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 66,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 432,
+    "equity": 0.3046875,
+    "odds": 0.2,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 67,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.41015625,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 67,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 554,
+    "equity": 0.38671875,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 68,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.61328125,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 68,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 258,
+    "equity": 0.359375,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 69,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.765625,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 69,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 193,
+    "equity": 0.75,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 70,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.578125,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 70,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 1129,
+    "equity": 0.18359375,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 71,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.1484375,
+    "odds": 0.2,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 71,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 342,
+    "equity": 0.2421875,
+    "odds": 0.2,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 72,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.296875,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 72,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 453,
+    "equity": 0.28515625,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 73,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.859375,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 73,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 341,
+    "equity": 0.875,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 74,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.7578125,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 74,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 199,
+    "equity": 0.703125,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 75,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.5625,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 75,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 712,
+    "equity": 0.3203125,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 76,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.68359375,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 76,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 279,
+    "equity": 0.63671875,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 77,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.6953125,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 77,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 448,
+    "equity": 0.546875,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 78,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.6953125,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 78,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 236,
+    "equity": 0.43359375,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 79,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.61328125,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 79,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 188,
+    "equity": 0.51953125,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 80,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.59375,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 80,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 490,
+    "equity": 0.484375,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 81,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.58984375,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 81,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 195,
+    "equity": 0.37109375,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 82,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.8046875,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 82,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 258,
+    "equity": 0.76953125,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 83,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.234375,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 83,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 625,
+    "equity": 0.2421875,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 84,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.859375,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 84,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 417,
+    "equity": 0.7890625,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 85,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.23046875,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 85,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 207,
+    "equity": 0.3046875,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 86,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.7421875,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 86,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 208,
+    "equity": 0.5703125,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 87,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.828125,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 87,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 214,
+    "equity": 0.73046875,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 88,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.140625,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 88,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 157,
+    "equity": 0.15234375,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 89,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.734375,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 89,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 437,
+    "equity": 0.5546875,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 90,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.83203125,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 90,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 225,
+    "equity": 0.8046875,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 91,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.9609375,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 91,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 161,
+    "equity": 0.94921875,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 92,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.77734375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 92,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 334,
+    "equity": 0.5859375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 93,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.6875,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 93,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 796,
+    "equity": 0.64453125,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 94,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.6484375,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 94,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 449,
+    "equity": 0.6171875,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 95,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.59765625,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 95,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 364,
+    "equity": 0.30078125,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 96,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.83984375,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 96,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 756,
+    "equity": 0.86328125,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 97,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.609375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 97,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 180,
+    "equity": 0.53125,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 98,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.28125,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 98,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 169,
+    "equity": 0.21484375,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 99,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.40234375,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 99,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 196,
+    "equity": 0.30859375,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 100,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.78515625,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 100,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 278,
+    "equity": 0.55859375,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 101,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.8046875,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 101,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 715,
+    "equity": 0.47265625,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 102,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.1484375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 102,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 249,
+    "equity": 0.12890625,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 103,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.4140625,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 103,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 272,
+    "equity": 0.375,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 104,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.5,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 104,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 212,
+    "equity": 0.515625,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 105,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.890625,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 105,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 256,
+    "equity": 0.84765625,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 106,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.43359375,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 106,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 165,
+    "equity": 0.38671875,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 107,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.953125,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 107,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 266,
+    "equity": 0.921875,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 108,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.5390625,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 108,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 472,
+    "equity": 0.48046875,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 109,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.1328125,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 109,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 192,
+    "equity": 0.0625,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 110,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.43359375,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 110,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 441,
+    "equity": 0.359375,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 111,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.8359375,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 111,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 376,
+    "equity": 0.78125,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 112,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.6796875,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 112,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 396,
+    "equity": 0.53515625,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 113,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.6796875,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 113,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 360,
+    "equity": 0.484375,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 114,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.68359375,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 114,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 319,
+    "equity": 0.625,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 115,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 1.0,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 115,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 907,
+    "equity": 1.0,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 116,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.60546875,
+    "odds": 0.2,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 116,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 341,
+    "equity": 0.390625,
+    "odds": 0.2,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 117,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.59375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 117,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 436,
+    "equity": 0.4296875,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 118,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.9296875,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 118,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 380,
+    "equity": 0.890625,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 119,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.38671875,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 119,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 223,
+    "equity": 0.2890625,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 120,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.8515625,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 120,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 354,
+    "equity": 0.7265625,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 121,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.765625,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 121,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 363,
+    "equity": 0.78125,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 122,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.578125,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 122,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 411,
+    "equity": 0.3359375,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 123,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.6015625,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 123,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 376,
+    "equity": 0.5390625,
+    "odds": 0.3333333333333333,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 124,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.35546875,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 124,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 412,
+    "equity": 0.3359375,
+    "odds": 0.3993993993993994,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 125,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.609375,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 125,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 367,
+    "equity": 0.3359375,
+    "odds": 0.0990990990990991,
+    "actions": {
+      "half": "call",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 126,
+    "split": "holdout",
+    "street": 3,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.9609375,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 126,
+    "split": "holdout",
+    "street": 3,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 236,
+    "equity": 0.84765625,
+    "odds": 0.2,
+    "actions": {
+      "half": "call",
+      "control": "call",
+      "double": "call"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 127,
+    "split": "holdout",
+    "street": 4,
+    "prior": "uniform",
+    "samples": 128,
+    "attempts": 128,
+    "equity": 0.078125,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  },
+  {
+    "index": 127,
+    "split": "holdout",
+    "street": 4,
+    "prior": "c002_select",
+    "samples": 128,
+    "attempts": 274,
+    "equity": 0.0078125,
+    "odds": 0.250936329588015,
+    "actions": {
+      "half": "fold",
+      "control": "fold",
+      "double": "fold"
+    },
+    "position": "not modeled in diagnostic"
+  }
+]
