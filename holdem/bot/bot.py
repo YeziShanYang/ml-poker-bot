@@ -38,9 +38,17 @@ from nlhe.reads import read_batch  # noqa: E402
 from nlhe.obs import big_blind_from_history, observe, opponents_in_hand  # noqa: E402
 from nlhe.opponents import Tracker  # noqa: E402
 from nlhe.policy import Policy  # noqa: E402
+from nlhe.ranges import tendency_bias  # noqa: E402
 
 DECISION_BUDGET_S = 1.5  # river: range estimation + solving; the platform clock is 5 s end to end
 WARM_BUDGET_S = 0.6      # flop and turn: scoring the betting ahead of the river
+# The river solver models the opponent as near-equilibrium play tilted by their
+# tendencies, which cannot represent a player who never folds or always bets. Against
+# an opponent whose postflop fold or aggression rate differs from ours by more than
+# this many logits, the policy (trained against such players) decides instead. In
+# local tests, players close to sound measured 0.0-0.85 and a calling station or
+# maniac 1.5-2.0 after 100 hands; the solver lost 430 bb/100 to the station.
+SOLVER_MAX_OFFSET = 1.0
 
 
 def safe_default(state):
@@ -100,6 +108,7 @@ class TransformerBot(Bot):
         self.big_blind = 0
         self.ante = 0
         self.stats = {"decisions": 0, "errors": 0, "solver_eligible": 0, "solver_used": 0,
+                      "solver_skipped_unbalanced": 0,
                       "solver_changed": 0, "solver_failed": 0, "max_ms": 0.0, "total_ms": 0.0}
 
     # ------------------------------------------------------------ match hooks
@@ -206,6 +215,11 @@ class TransformerBot(Bot):
                 self.stats["errors"] += 1
         if self.river is not None and o.street == 3 and len(o.active) == 2:
             self.stats["solver_eligible"] += 1
+            opp = [s for s in o.active if s != o.seat][0]
+            offsets = tendency_bias(self.tracker.rates(opp), self.tracker.rates(o.seat), 3)
+            if max(abs(offsets[0]), abs(offsets[1])) > SOLVER_MAX_OFFSET:
+                self.stats["solver_skipped_unbalanced"] += 1
+                return legal_action(state, name, amount)
             try:
                 solved = self.river.decide(o, self.tracker, sb, self.ante,
                                            deadline=start + DECISION_BUDGET_S,
