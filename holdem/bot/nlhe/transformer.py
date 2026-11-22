@@ -81,6 +81,9 @@ class Transformer:
         """
         w = self.w
         B = cards.shape[0]
+        # A model trained before later state features were added reads only the first
+        # features it knows, so older weight files keep working.
+        numeric = numeric[:, :w["state_w"].shape[1]]
         # Action slots are left-aligned, so slots past the longest history are padding
         # in every row; dropping them leaves the outputs unchanged.
         used = int(action_valid.sum(axis=1).max()) if B else 0

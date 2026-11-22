@@ -30,16 +30,15 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from nlhe import cards as C  # noqa: E402
 from nlhe.actions import to_chipzen  # noqa: E402
 from nlhe.memory import MatchMemory  # noqa: E402
+from nlhe.reads import read_batch  # noqa: E402
 from nlhe.obs import big_blind_from_history, observe, opponents_in_hand  # noqa: E402
 from nlhe.opponents import Tracker  # noqa: E402
 from nlhe.policy import Policy  # noqa: E402
 
 DECISION_BUDGET_S = 1.5  # river: range estimation + solving; the platform clock is 5 s end to end
 WARM_BUDGET_S = 0.6      # flop and turn: scoring the betting ahead of the river
-RANGE_UNIFORM_SHARE = 0.05  # mixed into the range model's prediction to hedge model error
 
 
 def safe_default(state):
@@ -158,6 +157,13 @@ class TransformerBot(Bot):
         self.stats["max_ms"] = max(self.stats["max_ms"], ms)
         return action
 
+    def _reader(self, o, enc):
+        """The range model's read of the heads-up opponent: (range, (equity, concentration))."""
+        opp = [s for s in o.active if s != o.seat][0]
+        probs, reads = read_batch(self.range_model, [o], [enc], [self.memory.tokens(opp)],
+                                  self.policy.rng)
+        return probs[0], reads[0]
+
     def _blinds(self, state):
         bb = self.big_blind or big_blind_from_history(state.action_history or [], 1)
         sb = self.small_blind
@@ -172,19 +178,12 @@ class TransformerBot(Bot):
         sb, bb = self._blinds(state)
         o = observe(state, bb)
         opponent = self.tracker.features(opponents_in_hand(o))
-        probs, value, enc = self.policy.evaluate(o, opponent)
+        reader = self._reader if self.range_model is not None and len(o.active) == 2 else None
+        probs, value, enc, opponent_range = self.policy.evaluate(o, opponent, reader)
         choice = self.policy.choose(probs)
         name, amount = to_chipzen(o, choice)
         self.last = {"probs": probs, "value_bb": value, "solver": None}
-        opponent_range = None
-        if self.range_model is not None and len(o.active) == 2:
-            opp = [s for s in o.active if s != o.seat][0]
-            mem, mem_valid = self.memory.tokens(opp)
-            predicted = self.range_model.predict(o, enc, mem, mem_valid)
-            live = ~C.blocked_mask(list(o.hole) + list(o.board))
-            opponent_range = ((1 - RANGE_UNIFORM_SHARE) * predicted
-                              + RANGE_UNIFORM_SHARE * live / live.sum())
-            self.last_range = opponent_range
+        self.last_range = opponent_range
         if self.river is not None and o.street in (1, 2) and len(o.active) == 2:
             try:  # score the betting now so the river decision has time to solve
                 self.river.warm(o, self.tracker, sb, self.ante, deadline=start + WARM_BUDGET_S)

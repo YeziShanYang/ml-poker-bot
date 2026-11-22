@@ -42,7 +42,9 @@ N_KINDS = 6
 # Token kind by sequence position: state, 2 hole, 3 flop, turn, river, then actions.
 TOKEN_KINDS = np.array([KIND_STATE, KIND_HOLE, KIND_HOLE, KIND_FLOP, KIND_FLOP, KIND_FLOP,
                         KIND_TURN, KIND_RIVER] + [KIND_ACTION] * MAX_ACTIONS, dtype=np.int64)
-F_STATE = 52  # 46 situation features + opponents.N_FEATURES tendency features
+# 46 situation features, opponents.N_FEATURES tendency features, then 3 range-read features
+# (equity against the range model's prediction, whether there is one, its concentration).
+F_STATE = 55
 F_ACTION = 21
 EQUITY_SAMPLES = 64
 
@@ -98,7 +100,7 @@ def equity_request(o):
     return o.hole, o.board, max(1, len(opponents_in_hand(o)))
 
 
-def encode(o, eq_multi, eq_hu, opponent=None):
+def encode(o, eq_multi, eq_hu, opponent=None, read=None):
     """Model inputs for one decision.
 
     Returns (cards (7,) int64 with NO_CARD for undealt slots, numeric (F_STATE,),
@@ -112,7 +114,7 @@ def encode(o, eq_multi, eq_hu, opponent=None):
         cards[i] = canonical(c, mapping)
     for i, c in enumerate(o.board):
         cards[2 + i] = canonical(c, mapping)
-    numeric = state_vector(o, eq_multi, eq_hu, opponent)
+    numeric = state_vector(o, eq_multi, eq_hu, opponent, read)
     actions = np.zeros((MAX_ACTIONS, F_ACTION), dtype=np.float32)
     action_valid = np.zeros(MAX_ACTIONS, dtype=bool)
     rows = action_rows(o)[-MAX_ACTIONS:]
@@ -122,7 +124,7 @@ def encode(o, eq_multi, eq_hu, opponent=None):
     return cards, numeric, actions, action_valid, legal_mask(o)
 
 
-def state_vector(o, eq_multi, eq_hu, opponent=None):
+def state_vector(o, eq_multi, eq_hu, opponent=None, read=None):
     v = np.zeros(F_STATE, dtype=np.float32)
     bb = float(o.bb)
     me = o.seat
@@ -169,7 +171,17 @@ def state_vector(o, eq_multi, eq_hu, opponent=None):
     # Tendencies of the opponents still in the hand over this match (VPIP, preflop
     # raise, re-raise, postflop aggression, fold to a bet, confidence).
     v[46:52] = DEFAULT_OPPONENT if opponent is None else opponent
+    set_read(v, eq_hu, read)
     return v
+
+
+def set_read(v, eq_hu, read):
+    """Range-read features in place: (equity vs the predicted range, concentration) or
+    None, which leaves equity vs a random hand and marks the read as missing."""
+    if read is None:
+        v[52], v[53], v[54] = eq_hu, 0.0, 0.0
+    else:
+        v[52], v[53], v[54] = read[0], 1.0, read[1]
 
 
 def action_rows(o):

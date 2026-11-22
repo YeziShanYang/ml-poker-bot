@@ -48,7 +48,8 @@ from nlhe import features as F  # noqa: E402
 from nlhe import cards as C  # noqa: E402
 from nlhe.memory import MatchMemory  # noqa: E402
 from nlhe.obs import observe, opponents_in_hand  # noqa: E402
-from nlhe.range_model import canonical_combo_index  # noqa: E402
+from nlhe.range_model import RangeModel, canonical_combo_index  # noqa: E402
+from nlhe.reads import read_batch  # noqa: E402
 from nlhe.opponents import Tracker  # noqa: E402
 from nlhe.transformer import Transformer, masked_softmax  # noqa: E402
 from sim.engine import Hand, next_dealer  # noqa: E402
@@ -64,6 +65,7 @@ DEFAULT_CFG = {
     "session_hands": (20, 150),
     "small_blind": 5, "big_blind": 10,
     "tilt": False, "record_range": False,
+    "range_model": None,  # bytes of a range-model .npz: adds range-read features heads-up
 }
 
 
@@ -230,7 +232,8 @@ class Session:
             for s, (kind_s, _) in enumerate(self.agents):
                 if kind_s == "P":
                     self.tilts[s] = sample_tilt(rng)
-        self.memory = MatchMemory(tables().preflop) if cfg.get("record_range") else None
+        keep_memory = cfg.get("record_range") or cfg.get("range_model") is not None
+        self.memory = MatchMemory(tables().preflop) if keep_memory else None
         self.tracker = Tracker()
         self.dealer = int(rng.integers(n))
         self.hand_number = 0
@@ -296,6 +299,7 @@ def rollout(job):
     rng = np.random.default_rng(seed)
     learner = Transformer(io.BytesIO(weights))
     pool = [Transformer(io.BytesIO(w)) for w in pool_weights]
+    range_model = RangeModel(io.BytesIO(cfg["range_model"])) if cfg.get("range_model") else None
     store = Store()
     sessions = []
 
@@ -342,6 +346,17 @@ def rollout(job):
         eq = F.equity_batch([F.equity_request(o) for o in obs], tables(), rng)
         enc = [F.encode(o, e[0], e[1], sess.tracker.features(opponents_in_hand(o)))
                for o, e, sess in zip(obs, eq, pending)]
+        if range_model is not None:
+            heads_up = [j for j, o in enumerate(obs) if len(o.active) == 2]
+            if heads_up:
+                mems = []
+                for j in heads_up:
+                    opp = opponents_in_hand(obs[j])[0]
+                    mems.append(pending[j].memory.tokens(opp))
+                _, reads = read_batch(range_model, [obs[j] for j in heads_up],
+                                      [enc[j] for j in heads_up], mems, rng)
+                for j, read in zip(heads_up, reads):
+                    F.set_read(enc[j][1], enc[j][1][27], read)
         groups = {}
         for j, sess in enumerate(pending):
             kind, ref = sess.agents[sess.hand.actor]

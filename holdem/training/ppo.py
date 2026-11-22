@@ -25,7 +25,8 @@ for _p in (HOLDEM / "bot", HOLDEM):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from training.model_torch import PolicyTransformer, export_npz, numpy_weights  # noqa: E402
+from training.model_torch import (PolicyTransformer, export_npz, load_widened,  # noqa: E402
+                                  numpy_weights)
 from training.selfplay import REWARD_SCALE, rollout  # noqa: E402
 
 
@@ -139,6 +140,10 @@ def main():
     ap.add_argument("--p-self", type=float, default=0.55)
     ap.add_argument("--p-pool", type=float, default=0.20, help="the rest of the sessions are field bots")
     ap.add_argument("--p-heads-up", type=float, default=0.75)
+    ap.add_argument("--range-model", default=None,
+                    help="range-model .npz: heads-up decisions get range-read features")
+    ap.add_argument("--tilt", action="store_true",
+                    help="give past-checkpoint opponents a personality fixed per session")
     ap.add_argument("--seed", type=int, default=2026)
     ap.add_argument("--d", type=int, default=64)
     ap.add_argument("--layers", type=int, default=2)
@@ -159,7 +164,8 @@ def main():
         start_iter = ck["iter"] + 1
         pool = ck.get("pool", [])
     elif args.init_from:
-        model.load_state_dict(torch.load(args.init_from, map_location="cpu")["model"])
+        # load_widened also accepts checkpoints trained with fewer state features.
+        load_widened(model, torch.load(args.init_from, map_location="cpu")["model"])
     frozen = None
     if args.frozen_opponents:
         frozen = [Path(f).read_bytes() for f in args.frozen_opponents.split(",")]
@@ -170,6 +176,7 @@ def main():
         opt.load_state_dict(ck["opt"])
     (out / "config.json").write_text(json.dumps(vars(args), indent=2))
     rng = np.random.default_rng(args.seed)
+    range_bytes = Path(args.range_model).read_bytes() if args.range_model else None
     ctx = mp.get_context("spawn")
     with ctx.Pool(args.workers) as workers:
         for it in range(start_iter, args.iters):
@@ -177,7 +184,7 @@ def main():
             weights = numpy_weights(model)
             chosen = [pool[int(j)] for j in rng.choice(len(pool), size=min(4, len(pool)), replace=False)] if pool else []
             cfg = {"tables": args.tables, "p_self": args.p_self, "p_pool": args.p_pool,
-                   "p_heads_up": args.p_heads_up}
+                   "p_heads_up": args.p_heads_up, "tilt": args.tilt, "range_model": range_bytes}
             jobs = [(weights, chosen, int(rng.integers(2**31)), args.samples, cfg)
                     for _ in range(args.workers)]
             results = workers.map(rollout, jobs)

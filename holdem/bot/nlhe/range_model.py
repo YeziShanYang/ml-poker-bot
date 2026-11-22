@@ -45,6 +45,7 @@ class RangeModel:
         """Batched logits (B, 1326) over canonical combos (blocked combos not masked)."""
         w = self.w
         B = cards.shape[0]
+        numeric = numeric[:, :w["state_w"].shape[1]]  # trained on the first 52 state features
         used = int(action_valid.sum(axis=1).max()) if B else 0
         actions, action_valid = actions[:, :used], action_valid[:, :used]
         mem_used = int(memory_valid.sum(axis=1).max()) if B else 0

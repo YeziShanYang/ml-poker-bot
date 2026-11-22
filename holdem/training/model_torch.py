@@ -46,6 +46,7 @@ class PolicyTransformer(nn.Module):
     def __init__(self, d=64, heads=4, layers=2, ff=128, head=128):
         super().__init__()
         self.cfg = {"d": d, "heads": heads, "layers": layers, "ff": ff, "head": head}
+        self.n_numeric = F_STATE
         self.card_emb = nn.Embedding(53, d)
         self.kind_emb = nn.Embedding(N_KINDS, d)
         self.pos_emb = nn.Parameter(torch.zeros(MAX_TOKENS, d))
@@ -65,6 +66,7 @@ class PolicyTransformer(nn.Module):
 
     def forward(self, cards, numeric, actions, action_valid):
         B = cards.shape[0]
+        numeric = numeric[:, :self.n_numeric]
         used = int(action_valid.sum(dim=1).max()) if B else 0
         actions = actions[:, :used]
         action_valid = action_valid[:, :used]
@@ -119,25 +121,29 @@ def numpy_weights(model):
     return buf.getvalue()
 
 
+RANGE_STATE_FEATURES = 52  # the range model reads the state features that predate it
+
+
 class RangeTransformer(nn.Module):
     """PyTorch twin of `nlhe.range_model.RangeModel` (policy tokens + match memory)."""
 
-    def __init__(self, d=64, heads=4, layers=2, ff=128, head=256):
+    def __init__(self, d=64, heads=4, layers=2, ff=128, head=256, n_numeric=RANGE_STATE_FEATURES):
         super().__init__()
         from nlhe.memory import F_MEMORY, MAX_MEMORY
         from nlhe.cards import N_COMBOS
         self.cfg = {"d": d, "heads": heads, "layers": layers, "ff": ff, "head": head}
+        self.n_numeric = n_numeric
         self.card_emb = nn.Embedding(53, d)
         self.kind_emb = nn.Embedding(N_KINDS + 1, d)
         self.pos_emb = nn.Parameter(torch.zeros(MAX_TOKENS, d))
         self.mem_pos = nn.Parameter(torch.zeros(MAX_MEMORY, d))
-        self.state_in = nn.Linear(F_STATE, d)
+        self.state_in = nn.Linear(n_numeric, d)
         self.act_in = nn.Linear(F_ACTION, d)
         self.mem_in = nn.Linear(F_MEMORY, d)
         self.register_buffer("token_kinds", torch.as_tensor(TOKEN_KINDS), persistent=False)
         self.blocks = nn.ModuleList([Block(d, heads, ff) for _ in range(layers)])
         self.lnf = nn.LayerNorm(d)
-        self.head = nn.Linear(d + F_STATE, head)
+        self.head = nn.Linear(d + n_numeric, head)
         # Factored output: logit(a, b) = card[a] + card[b] + class[class(a, b)] + combo[a, b].
         # Combos that share a card or a starting-hand class share parameters.
         from nlhe.cards import COMBO_CLASS, COMBOS
@@ -152,6 +158,7 @@ class RangeTransformer(nn.Module):
 
     def forward(self, cards, numeric, actions, action_valid, memory, memory_valid):
         B = cards.shape[0]
+        numeric = numeric[:, :self.n_numeric]
         used = int(action_valid.sum(dim=1).max()) if B else 0
         actions, action_valid = actions[:, :used], action_valid[:, :used]
         mem_used = int(memory_valid.sum(dim=1).max()) if B else 0
@@ -191,3 +198,27 @@ def export_range_npz(model, path):
     arrays.update(cfg_d=np.int64(m.cfg["d"]), cfg_heads=np.int64(m.cfg["heads"]),
                   cfg_layers=np.int64(m.cfg["layers"]))
     np.savez(path, **arrays)
+
+
+def load_widened(model, state_dict):
+    """Load a policy checkpoint trained with fewer state features into `model`.
+
+    The new features' input weights (in the state-token projection and the head) start
+    at zero, so the widened model makes exactly the old decisions until training moves
+    them."""
+    own = model.state_dict()
+    for key, value in state_dict.items():
+        target = own[key]
+        if value.shape == target.shape:
+            own[key] = value
+        elif key == "state_in.weight":
+            own[key] = torch.zeros_like(target)
+            own[key][:, :value.shape[1]] = value
+        elif key == "head.weight":
+            d = model.cfg["d"]
+            old_numeric = value.shape[1] - d
+            own[key] = torch.zeros_like(target)
+            own[key][:, :d + old_numeric] = value
+        else:
+            raise ValueError(f"cannot widen {key}: {tuple(value.shape)} -> {tuple(target.shape)}")
+    model.load_state_dict(own)
