@@ -78,6 +78,7 @@ class TransformerBot(Bot):
             except Exception as exc:  # noqa: BLE001 - run without the solver rather than not at all
                 print(f"river solver unavailable: {exc!r}", file=sys.stderr)
         self.tracker = Tracker()
+        self.last = None  # the most recent decision: policy mix, value, solver use
         self.small_blind = 0
         self.big_blind = 0
         self.ante = 0
@@ -143,6 +144,7 @@ class TransformerBot(Bot):
         probs, value, _ = self.policy.evaluate(o, opponent)
         choice = self.policy.choose(probs)
         name, amount = to_chipzen(o, choice)
+        self.last = {"probs": probs, "value_bb": value, "solver": None}
         if self.river is not None and o.street in (1, 2) and len(o.active) == 2:
             try:  # score the betting now so the river decision has time to solve
                 self.river.warm(o, self.tracker, sb, self.ante, deadline=start + WARM_BUDGET_S)
@@ -161,6 +163,7 @@ class TransformerBot(Bot):
                 self.stats["solver_failed"] += 1
             else:
                 self.stats["solver_used"] += 1
+                self.last["solver"] = self.river.last
                 if solved[0] != name or (name == "raise" and solved[1] != amount):
                     self.stats["solver_changed"] += 1
                 name, amount = solved

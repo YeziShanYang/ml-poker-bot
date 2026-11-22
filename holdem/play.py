@@ -2,6 +2,7 @@
 
     python holdem/play.py                 # 100 big blinds each, freezeout
     python holdem/play.py --stack 50 --no-solver --seed 3
+    python holdem/play.py --reveal        # show the bot's mixed strategy and its cards
 
 You are seat 0. The match runs through the same harness and protocol messages the
 bot sees on Chipzen; you are just another `Bot` whose `decide` reads the keyboard.
@@ -43,9 +44,17 @@ class Quit(BaseException):  # not swallowed by the harness's error handling
     pass
 
 
+class RevealingBot(TransformerBot):
+    """The bot, remembering its hole cards so `--reveal` can show them after the hand."""
+
+    def on_hand_start(self, hand_number, hole_cards):
+        self.hole_cards = [str(c) for c in hole_cards]
+
+
 class HumanBot(Bot):
-    def __init__(self, color=True):
+    def __init__(self, color=True, reveal_bot=None):
         self.color = color
+        self.reveal_bot = reveal_bot
         self.seat = 0
         self.bb = 10
         self.hole = []
@@ -79,6 +88,16 @@ class HumanBot(Bot):
         else:
             what = what + "s"
         print(f"   {BOLD}Bot {what}{RESET}   (pot {d['pot']})")
+        last = self.reveal_bot.last if self.reveal_bot else None
+        if last:
+            from nlhe.actions import NAMES
+            mix = ", ".join(f"{n} {p:.0%}" for n, p in zip(NAMES, last["probs"]) if p >= 0.005)
+            print(f"      policy: {mix}; hand value {last['value_bb']:+.1f} BB")
+            if last["solver"]:
+                sv = last["solver"]
+                print(f"      river solve: {sv['iterations']} iterations, exploit weight "
+                      f"{sv['exploit_weight']:.2f}, chose {sv['action'][0]}")
+            self.reveal_bot.last = None
 
     def on_phase_change(self, message):
         st = message["state"]
@@ -86,6 +105,8 @@ class HumanBot(Bot):
 
     def on_round_result(self, message):
         r = message["result"]
+        if self.reveal_bot is not None and not r["showdown"]:
+            print(f"   (bot held {show(self.reveal_bot.hole_cards, self.color)})")
         for entry in r["showdown"]:
             who = "You" if entry["seat"] == self.seat else "Bot"
             print(f"   {who} show {show(entry['hole_cards'], self.color)}  ({entry['hand_rank']})")
@@ -162,10 +183,12 @@ def main():
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--no-solver", action="store_true")
     ap.add_argument("--no-color", action="store_true")
+    ap.add_argument("--reveal", action="store_true",
+                    help="show the bot's action probabilities and, after each hand, its cards")
     args = ap.parse_args()
     seed = args.seed if args.seed is not None else int.from_bytes(__import__("os").urandom(4), "little")
-    human = HumanBot(color=not args.no_color)
-    bot = TransformerBot(seed=seed, solver=not args.no_solver)
+    bot = RevealingBot(seed=seed, solver=not args.no_solver)
+    human = HumanBot(color=not args.no_color, reveal_bot=bot if args.reveal else None)
     try:
         result = play_match([human, bot], seed=seed, starting_stack=args.stack * 10,
                             small_blind=5, big_blind=10)

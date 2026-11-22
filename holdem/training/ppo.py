@@ -131,7 +131,14 @@ def main():
     ap.add_argument("--entropy-end", type=float, default=0.003)
     ap.add_argument("--snapshot", type=int, default=5)
     ap.add_argument("--pool-size", type=int, default=12)
-    ap.add_argument("--resume", default=None)
+    ap.add_argument("--resume", default=None, help="continue a run from its checkpoint.pt")
+    ap.add_argument("--init-from", default=None,
+                    help="start from a checkpoint's weights but a fresh optimizer, pool and count")
+    ap.add_argument("--frozen-opponents", default=None,
+                    help="comma-separated policy .npz files: a fixed opponent pool (no snapshots join)")
+    ap.add_argument("--p-self", type=float, default=0.55)
+    ap.add_argument("--p-pool", type=float, default=0.20, help="the rest of the sessions are field bots")
+    ap.add_argument("--p-heads-up", type=float, default=0.75)
     ap.add_argument("--seed", type=int, default=2026)
     ap.add_argument("--d", type=int, default=64)
     ap.add_argument("--layers", type=int, default=2)
@@ -151,6 +158,12 @@ def main():
         model.load_state_dict(ck["model"])
         start_iter = ck["iter"] + 1
         pool = ck.get("pool", [])
+    elif args.init_from:
+        model.load_state_dict(torch.load(args.init_from, map_location="cpu")["model"])
+    frozen = None
+    if args.frozen_opponents:
+        frozen = [Path(f).read_bytes() for f in args.frozen_opponents.split(",")]
+        pool = frozen
     model.to(device)
     opt = torch.optim.Adam(model.parameters(), lr=args.lr)
     if args.resume and "opt" in ck:
@@ -163,7 +176,9 @@ def main():
             t0 = time.time()
             weights = numpy_weights(model)
             chosen = [pool[int(j)] for j in rng.choice(len(pool), size=min(4, len(pool)), replace=False)] if pool else []
-            jobs = [(weights, chosen, int(rng.integers(2**31)), args.samples, {"tables": args.tables})
+            cfg = {"tables": args.tables, "p_self": args.p_self, "p_pool": args.p_pool,
+                   "p_heads_up": args.p_heads_up}
+            jobs = [(weights, chosen, int(rng.integers(2**31)), args.samples, cfg)
                     for _ in range(args.workers)]
             results = workers.map(rollout, jobs)
             t1 = time.time()
@@ -188,8 +203,9 @@ def main():
             print(f"it {it} n={record['samples']} roll {record['rollout_s']}s learn {record['learn_s']}s "
                   f"ent {stats['ent']:.3f} kl {stats['kl']:.4f} vl {stats['vl']:.3f} | {field}", flush=True)
             if (it + 1) % args.snapshot == 0:
-                pool.append(weights)
-                pool = pool[-args.pool_size:]
+                if frozen is None:
+                    pool.append(weights)
+                    pool = pool[-args.pool_size:]
                 export_npz(model, out / f"policy_{it + 1:04d}.npz")
                 torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "iter": it,
                             "pool": pool, "cfg": model.cfg}, out / "checkpoint.pt")
