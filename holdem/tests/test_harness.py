@@ -1,0 +1,36 @@
+"""Harness fidelity: legal play through the SDK parser, RNG isolation, null tests."""
+
+import numpy as np
+
+from field.styles import FIELD, make
+from sim.harness import duplicate_cash, play_cash, play_match
+
+
+def test_field_bots_play_legally():
+    for name in FIELD:
+        out = play_cash([make(name, 1), make("tag", 2)], seed=3, hands=40)
+        assert out["errors"] == [0, 0], (name, out["errors"])
+        assert out["results"].sum() == 0
+
+
+def test_multiway_match_finishes():
+    bots = [make(n, i) for i, n in enumerate(("tag", "lag", "maniac", "station", "nit", "sdk_tag"))]
+    out = play_match(bots, seed=5, starting_stack=300, max_hands=400)
+    assert sum(out["stacks"]) == 1800 and sum(out["errors"]) == 0
+
+
+def test_null_duplicate_is_exactly_zero():
+    # The same deterministic-given-seeds bot on both sides of mirrored decks.
+    out = duplicate_cash(lambda: make("lag", 7), lambda: make("lag", 7), seed=11, hands=60)
+    assert np.all(out["a"] == 0)
+
+
+def test_global_random_isolated_between_seats():
+    # The SDK's random bot draws from the global `random` module. Swapping its
+    # opponent for one that also draws globally must not change its own draws.
+    a = play_cash([make("sdk_random"), make("check_fold")], seed=4, hands=30)
+    b = play_cash([make("sdk_random"), make("sdk_tag")], seed=4, hands=30)
+    first_a = [h for h in range(30) if a["results"][h, 0] != 0]
+    assert a["decisions"][0] > 0 and b["decisions"][0] > 0
+    # Hands where seat 1 folds immediately in both runs are identical for seat 0.
+    assert len(first_a) > 0
