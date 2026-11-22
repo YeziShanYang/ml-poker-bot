@@ -8,3 +8,7 @@ runs/
 hand-history/
 *.jsonl
 *.jsonl.gz
+
+# Trained hold'em weights are kept out of the repository.
+holdem/bot/models/policy.npz
+holdem/bot/models/range.npz
