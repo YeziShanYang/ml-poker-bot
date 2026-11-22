@@ -35,7 +35,8 @@ from nlhe.obs import big_blind_from_history, observe, opponents_in_hand  # noqa:
 from nlhe.opponents import Tracker  # noqa: E402
 from nlhe.policy import Policy  # noqa: E402
 
-DECISION_BUDGET_S = 2.0  # range estimation + solving; the platform clock is 5 s end to end
+DECISION_BUDGET_S = 1.5  # river: range estimation + solving; the platform clock is 5 s end to end
+WARM_BUDGET_S = 0.6      # flop and turn: scoring the betting ahead of the river
 
 
 def safe_default(state):
@@ -72,8 +73,8 @@ class TransformerBot(Bot):
         self.river = None
         if solver:
             try:
-                from nlhe.river import RiverSolver
-                self.river = RiverSolver(self.policy)
+                from nlhe.river import RiverPlayer
+                self.river = RiverPlayer(self.policy)
             except Exception as exc:  # noqa: BLE001 - run without the solver rather than not at all
                 print(f"river solver unavailable: {exc!r}", file=sys.stderr)
         self.tracker = Tracker()
@@ -142,6 +143,11 @@ class TransformerBot(Bot):
         probs, value, _ = self.policy.evaluate(o, opponent)
         choice = self.policy.choose(probs)
         name, amount = to_chipzen(o, choice)
+        if self.river is not None and o.street in (1, 2) and len(o.active) == 2:
+            try:  # score the betting now so the river decision has time to solve
+                self.river.warm(o, self.tracker, sb, self.ante, deadline=start + WARM_BUDGET_S)
+            except Exception:  # noqa: BLE001
+                self.stats["errors"] += 1
         if self.river is not None and o.street == 3 and len(o.active) == 2:
             self.stats["solver_eligible"] += 1
             try:

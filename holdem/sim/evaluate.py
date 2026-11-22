@@ -38,7 +38,7 @@ def _bot_factory(spec, seed):
                 b.policy = Policy(spec["policy"], HOLDEM / "bot" / "models" / "tables.npz", seed=seed)
                 if b.river is not None:
                     b.river.policy = b.policy
-                    b.river.ranges.policy = b.policy
+                    b.river.ranges.policy = b.policy  # RiverPlayer and its RangeEstimator
             return b
         return build
     return lambda: make(spec["name"], seed)

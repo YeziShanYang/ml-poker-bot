@@ -34,6 +34,7 @@ from .transformer import masked_softmax
 
 EPS = 0.05
 PRUNE = 1e-3
+CHUNK = 256  # combos per batch; the deadline is checked between batches
 _CLASS_REP = {}
 for _i, (_a, _b) in enumerate(C.COMBOS):
     _CLASS_REP.setdefault(int(C.COMBO_CLASS[_i]), (int(_a), int(_b)))
@@ -146,19 +147,25 @@ class RangeEstimator:
                 if deadline is not None and time.perf_counter() > deadline:
                     break
                 key = (seat, i)
-                if key not in self.cache:
+                like = self.cache.get(key)
+                if like is None:
                     view = observe(gs, o.bb)
                     if seat == o.seat:
                         bias = (0.0, 0.0)
                     else:
                         bias = tendency_bias(tracker.rates(seat), our_rates, view.street)
                     live = w > PRUNE * w.max()
-                    self.cache[key] = self._likelihood(view, entry, tracker, bias, live)
-                w = w * self.cache[key]
+                    like, complete = self._likelihood(view, entry, tracker, bias, live, deadline)
+                    if complete:  # a deadline-cut likelihood is used once, not cached
+                        self.cache[key] = like
+                w = w * like
             out[seat] = w
         return out
 
-    def _likelihood(self, view, entry, tracker, bias, live):
+    def _likelihood(self, view, entry, tracker, bias, live, deadline=None):
+        """(likelihood over combos, complete?). Postflop combos are scored in chunks;
+        if `deadline` passes, the combos not yet scored keep likelihood 1."""
+        import time
         action = observed_action(view, entry)
         opponent = tracker.features(opponents_in_hand(view))
         like = np.ones(C.N_COMBOS)
@@ -172,11 +179,14 @@ class RangeEstimator:
             like = table[C.COMBO_CLASS]
         else:
             rows = np.flatnonzero(live & ~C.blocked_mask(view.board))
-            if len(rows):
-                holes = [tuple(int(x) for x in C.COMBOS[r]) for r in rows]
+            for start in range(0, len(rows), CHUNK):
+                if deadline is not None and start and time.perf_counter() > deadline:
+                    return like, False
+                part = rows[start:start + CHUNK]
+                holes = [tuple(int(x) for x in C.COMBOS[r]) for r in part]
                 probs = self._probs(view, holes, opponent, bias)
-                like[rows] = EPS + (1 - EPS) * probs[:, action]
-        return like
+                like[part] = EPS + (1 - EPS) * probs[:, action]
+        return like, True
 
     def _probs(self, view, holes, opponent, bias):
         """Action probabilities of the (tilted) policy at `view` for each candidate hole."""
