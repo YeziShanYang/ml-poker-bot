@@ -48,7 +48,7 @@ from nlhe import features as F  # noqa: E402
 from nlhe import cards as C  # noqa: E402
 from nlhe.memory import MatchMemory  # noqa: E402
 from nlhe.obs import observe, opponents_in_hand  # noqa: E402
-from nlhe.range_model import RangeModel, canonical_combo_index  # noqa: E402
+from nlhe.range_model import RangeModel, canonical_combo_index, target_inputs  # noqa: E402
 from nlhe.reads import read_batch  # noqa: E402
 from nlhe.opponents import Tracker  # noqa: E402
 from nlhe.transformer import Transformer, masked_softmax  # noqa: E402
@@ -148,11 +148,19 @@ class Store:
         self.ret = []
         self.done = 0
         self.stats = {}
+        self.range_cols = {}
 
-    def add(self, enc, act, logp, value, street, extra=None):
-        if extra is not None:
-            for k, v in extra.items():
-                self.cols.setdefault(k, []).append(v)
+    def add_range(self, enc, street, row):
+        r = self.range_cols
+        r.setdefault("cards", []).append(enc[0].astype(np.int8))
+        r.setdefault("numeric", []).append(enc[1])
+        r.setdefault("actions", []).append(enc[2].astype(np.float16))
+        r.setdefault("action_valid", []).append(enc[3])
+        r.setdefault("street", []).append(street)
+        for k, v in row.items():
+            r.setdefault(k, []).append(v)
+
+    def add(self, enc, act, logp, value, street):
         cards, numeric, actions, action_valid, mask = enc
         c = self.cols
         c["cards"].append(cards.astype(np.int8))
@@ -276,20 +284,44 @@ class Session:
         self.dealer = next_dealer(self.stacks, self.dealer)
 
 
-def range_record(sess, o, seat):
-    """The opponent's actual cards (canonical combo index) and match memory, heads-up."""
-    opponents = [x for x in sess.hand.live if x != seat]
-    if len(opponents) != 1:
-        return {"opp_combo": -1, "memory": np.zeros((24, 25), dtype=np.float16),
-                "memory_valid": np.zeros(24, dtype=bool), "session": sess.uid, "opp_kind": -1}
-    opp = opponents[0]
-    hole = sess.hand.hole[opp]
-    label = int(canonical_combo_index(o.hole, o.board)[C.COMBO_INDEX[hole[0], hole[1]]])
-    memory, valid = sess.memory.tokens(opp)
-    kind, _ = sess.agents[opp]
-    opp_kind = 0 if kind == "L" else (1 if opp in sess.tilts else (2 if kind == "P" else 3))
-    return {"opp_combo": label, "memory": memory.astype(np.float16), "memory_valid": valid,
-            "session": sess.uid, "opp_kind": opp_kind}
+BUCKETS = np.array([0, 1, 2, 3, 4, 5, 6, 6, 6], dtype=np.uint8)  # full house or better merged
+N_BUCKETS = 7
+
+
+def combo_buckets(cards):
+    """Made-hand bucket of every canonical combo on the canonical board in `cards`
+    (7 slots); 255 for blocked combos or before the flop."""
+    board = [int(c) for c in cards[2:] if c < 52]
+    out = np.full(C.N_COMBOS, 255, dtype=np.uint8)
+    if len(board) >= 3:
+        values = E.combo_values(board)
+        live = values >= 0
+        mine = [int(c) for c in cards[:2]]
+        live &= ~C.blocked_mask(mine)
+        out[live] = BUCKETS[values[live] >> 20]
+    return out
+
+
+def range_records(sess, o, enc, seat):
+    """One training row per opponent in the hand: actual cards (canonical combo index),
+    target inputs, the opponent's match memory and the made-hand bucket of every combo."""
+    rows = []
+    canon = canonical_combo_index(o.hole, o.board)
+    buckets = combo_buckets(enc[0])
+    for opp in opponents_in_hand(o):
+        hole = sess.hand.hole[opp]
+        flags, target = target_inputs(o, opp)
+        memory, valid = sess.memory.tokens(opp)
+        kind, _ = sess.agents[opp]
+        opp_kind = 0 if kind == "L" else (1 if opp in sess.tilts else (2 if kind == "P" else 3))
+        rows.append({
+            "opp_combo": int(canon[C.COMBO_INDEX[hole[0], hole[1]]]),
+            "target_flags": flags, "target": target,
+            "memory": memory.astype(np.float16), "memory_valid": valid,
+            "session": sess.uid, "opp_kind": opp_kind, "n_opponents": len(opponents_in_hand(o)),
+            "buckets": buckets,
+        })
+    return rows
 
 
 def rollout(job):
@@ -347,16 +379,13 @@ def rollout(job):
         enc = [F.encode(o, e[0], e[1], sess.tracker.features(opponents_in_hand(o)))
                for o, e, sess in zip(obs, eq, pending)]
         if range_model is not None:
-            heads_up = [j for j, o in enumerate(obs) if len(o.active) == 2]
-            if heads_up:
-                mems = []
-                for j in heads_up:
-                    opp = opponents_in_hand(obs[j])[0]
-                    mems.append(pending[j].memory.tokens(opp))
-                _, reads = read_batch(range_model, [obs[j] for j in heads_up],
-                                      [enc[j] for j in heads_up], mems, rng)
-                for j, read in zip(heads_up, reads):
-                    F.set_read(enc[j][1], enc[j][1][27], read)
+            users = [j for j, sess in enumerate(pending) if sess.agents[sess.hand.actor][0] != "B"]
+            if users:
+                results = read_batch(range_model, [(obs[j], enc[j], pending[j].memory.tokens)
+                                                   for j in users], rng)
+                for j, (_, read) in zip(users, results):
+                    if read is not None:
+                        F.set_read(enc[j][1], enc[j][1][27], read)
         groups = {}
         for j, sess in enumerate(pending):
             kind, ref = sess.agents[sess.hand.actor]
@@ -382,11 +411,11 @@ def rollout(job):
                 o = obs[j]
                 seat = sess.hand.actor
                 if kind == "L":
-                    extra = None
-                    if sess.memory is not None:
-                        extra = range_record(sess, o, seat)
+                    if cfg.get("record_range"):
+                        for row in range_records(sess, o, enc[j], seat):
+                            store.add_range(enc[j], o.street, row)
                     k = store.add(enc[j], a, float(np.log(max(probs[r, a], 1e-12))),
-                                  float(values[r]), o.street, extra)
+                                  float(values[r]), o.street)
                     sess.buffers.setdefault(seat, []).append(k)
                 name, amount = A.to_chipzen(o, a)
                 sess.hand.act(seat, name, amount)
@@ -397,4 +426,7 @@ def rollout(job):
         for idxs in sess.buffers.values():
             finished[idxs] = False
     data = {k: v[finished] for k, v in data.items()}
+    if cfg.get("record_range"):
+        data["range"] = {k: np.stack(v) if isinstance(v[0], np.ndarray) else np.array(v)
+                         for k, v in store.range_cols.items()}
     return data, store.stats

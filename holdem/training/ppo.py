@@ -137,6 +137,8 @@ def main():
                     help="start from a checkpoint's weights but a fresh optimizer, pool and count")
     ap.add_argument("--frozen-opponents", default=None,
                     help="comma-separated policy .npz files: a fixed opponent pool (no snapshots join)")
+    ap.add_argument("--pool-init", default=None,
+                    help="comma-separated policy .npz files that start the opponent pool")
     ap.add_argument("--p-self", type=float, default=0.55)
     ap.add_argument("--p-pool", type=float, default=0.20, help="the rest of the sessions are field bots")
     ap.add_argument("--p-heads-up", type=float, default=0.75)
@@ -166,6 +168,8 @@ def main():
     elif args.init_from:
         # load_widened also accepts checkpoints trained with fewer state features.
         load_widened(model, torch.load(args.init_from, map_location="cpu")["model"])
+    if args.pool_init:
+        pool = [Path(f).read_bytes() for f in args.pool_init.split(",")] + pool
     frozen = None
     if args.frozen_opponents:
         frozen = [Path(f).read_bytes() for f in args.frozen_opponents.split(",")]

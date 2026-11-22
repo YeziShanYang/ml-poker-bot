@@ -18,8 +18,8 @@ class Policy:
     def evaluate(self, o, opponent=None, reader=None):
         """(action probabilities, value in big blinds, model inputs, predicted range).
 
-        `reader(o, enc)` may return (range probabilities, (equity vs range,
-        concentration)) to fill the range-read features; the range is passed back."""
+        `reader(o, enc)` may return (ranges, (pot share vs those ranges, concentration))
+        to fill the range-read features; the ranges are passed back."""
         eq_multi, eq_hu = F.equity_pair(o, self.tables, self.rng)
         enc = F.encode(o, eq_multi, eq_hu, opponent)
         predicted = None

@@ -158,11 +158,12 @@ class TransformerBot(Bot):
         return action
 
     def _reader(self, o, enc):
-        """The range model's read of the heads-up opponent: (range, (equity, concentration))."""
-        opp = [s for s in o.active if s != o.seat][0]
-        probs, reads = read_batch(self.range_model, [o], [enc], [self.memory.tokens(opp)],
-                                  self.policy.rng)
-        return probs[0], reads[0]
+        """The range model's read of every opponent in the hand.
+
+        Returns ({seat: range}, (pot share against them, concentration)), or None."""
+        ranges, read = read_batch(self.range_model, [(o, enc, self.memory.tokens)],
+                                  self.policy.rng)[0]
+        return (ranges, read) if read is not None else None
 
     def _blinds(self, state):
         bb = self.big_blind or big_blind_from_history(state.action_history or [], 1)
@@ -178,12 +179,15 @@ class TransformerBot(Bot):
         sb, bb = self._blinds(state)
         o = observe(state, bb)
         opponent = self.tracker.features(opponents_in_hand(o))
-        reader = self._reader if self.range_model is not None and len(o.active) == 2 else None
-        probs, value, enc, opponent_range = self.policy.evaluate(o, opponent, reader)
+        reader = self._reader if self.range_model is not None else None
+        probs, value, enc, ranges = self.policy.evaluate(o, opponent, reader)
         choice = self.policy.choose(probs)
         name, amount = to_chipzen(o, choice)
         self.last = {"probs": probs, "value_bb": value, "solver": None}
-        self.last_range = opponent_range
+        self.last_range = ranges  # {opponent seat: predicted range}, for display
+        opponent_range = None
+        if ranges and len(o.active) == 2:
+            opponent_range = ranges[[s for s in o.active if s != o.seat][0]]
         if self.river is not None and o.street in (1, 2) and len(o.active) == 2:
             try:  # score the betting now so the river decision has time to solve
                 self.river.warm(o, self.tracker, sb, self.ante, deadline=start + WARM_BUDGET_S)

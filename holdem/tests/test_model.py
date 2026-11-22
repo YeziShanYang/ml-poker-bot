@@ -85,7 +85,7 @@ def test_batched_equity_matches_single():
 
 def test_range_model_numpy_matches_torch():
     from nlhe.memory import F_MEMORY, MAX_MEMORY
-    from nlhe.range_model import RangeModel
+    from nlhe.range_model import RangeModel, target_inputs
     from training.model_torch import RangeTransformer, export_range_npz
     torch.manual_seed(1)
     model = RangeTransformer().eval()
@@ -95,11 +95,16 @@ def test_range_model_numpy_matches_torch():
     export_range_npz(model, buf)
     buf.seek(0)
     np_model = RangeModel(buf)
-    cards, numeric, actions, action_valid, _ = batch(random_decisions(64, seed=4))
+    obs = random_decisions(64, seed=4)
+    cards, numeric, actions, action_valid, _ = batch(obs)
+    targets = [target_inputs(o, [s for s in o.live if s != o.seat][0]) for o in obs]
+    flags = np.stack([t[0] for t in targets])
+    target = np.stack([t[1] for t in targets])
     rng = np.random.default_rng(0)
     memory = rng.normal(size=(64, MAX_MEMORY, F_MEMORY)).astype(np.float32)
     memory_valid = np.arange(MAX_MEMORY)[None, :] < rng.integers(0, MAX_MEMORY + 1, size=64)[:, None]
-    logits = np_model.forward(cards, numeric, actions, action_valid, memory, memory_valid)
+    args = (cards, numeric, actions, action_valid, flags, target, memory, memory_valid)
+    logits = np_model.forward(*args)
     with torch.no_grad():
-        t = model(*(torch.as_tensor(a) for a in (cards, numeric, actions, action_valid, memory, memory_valid)))
+        t = model(*(torch.as_tensor(a) for a in args))
     assert np.allclose(logits, t.numpy(), atol=3e-4)

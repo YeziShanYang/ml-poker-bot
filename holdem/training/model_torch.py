@@ -17,9 +17,10 @@ from nlhe.features import F_ACTION, F_STATE, MAX_TOKENS, N_KINDS, NO_CARD, TOKEN
 
 
 class Block(nn.Module):
-    def __init__(self, d, heads, ff):
+    def __init__(self, d, heads, ff, dropout=0.0):
         super().__init__()
         self.heads = heads
+        self.drop = nn.Dropout(dropout)  # training only; NumPy inference has no dropout
         self.ln1 = nn.LayerNorm(d)
         self.qkv = nn.Linear(d, 3 * d)
         self.out = nn.Linear(d, d)
@@ -37,8 +38,8 @@ class Block(nn.Module):
         v = v.view(B, T, H, D // H).transpose(1, 2)
         scores = q @ k.transpose(-1, -2) / (D // H) ** 0.5 + neg
         att = scores.softmax(-1)
-        x = x + self.out((att @ v).transpose(1, 2).reshape(B, T, D))
-        x = x + self.ff2(F.gelu(self.ff1(self.ln2(x)), approximate="tanh"))
+        x = x + self.drop(self.out((att @ v).transpose(1, 2).reshape(B, T, D)))
+        x = x + self.drop(self.ff2(F.gelu(self.ff1(self.ln2(x)), approximate="tanh")))
         return x
 
 
@@ -125,42 +126,43 @@ RANGE_STATE_FEATURES = 52  # the range model reads the state features that preda
 
 
 class RangeTransformer(nn.Module):
-    """PyTorch twin of `nlhe.range_model.RangeModel` (policy tokens + match memory)."""
+    """PyTorch twin of `nlhe.range_model.RangeModel`: policy tokens, a target-seat flag on
+    each action, target facts and match memory; factored card + class output."""
 
-    def __init__(self, d=64, heads=4, layers=2, ff=128, head=256, n_numeric=RANGE_STATE_FEATURES):
+    def __init__(self, d=64, heads=4, layers=2, ff=128, head=256, dropout=0.1,
+                 n_numeric=RANGE_STATE_FEATURES):
         super().__init__()
+        from nlhe.cards import COMBO_CLASS, COMBOS
         from nlhe.memory import F_MEMORY, MAX_MEMORY
-        from nlhe.cards import N_COMBOS
+        from nlhe.range_model import F_TARGET, N_RANGE_OUT
         self.cfg = {"d": d, "heads": heads, "layers": layers, "ff": ff, "head": head}
         self.n_numeric = n_numeric
         self.card_emb = nn.Embedding(53, d)
         self.kind_emb = nn.Embedding(N_KINDS + 1, d)
         self.pos_emb = nn.Parameter(torch.zeros(MAX_TOKENS, d))
         self.mem_pos = nn.Parameter(torch.zeros(MAX_MEMORY, d))
-        self.state_in = nn.Linear(n_numeric, d)
-        self.act_in = nn.Linear(F_ACTION, d)
+        self.state_in = nn.Linear(n_numeric + F_TARGET, d)
+        self.act_in = nn.Linear(F_ACTION + 1, d)
         self.mem_in = nn.Linear(F_MEMORY, d)
         self.register_buffer("token_kinds", torch.as_tensor(TOKEN_KINDS), persistent=False)
-        self.blocks = nn.ModuleList([Block(d, heads, ff) for _ in range(layers)])
+        self.blocks = nn.ModuleList([Block(d, heads, ff, dropout) for _ in range(layers)])
         self.lnf = nn.LayerNorm(d)
-        self.head = nn.Linear(d + n_numeric, head)
-        # Factored output: logit(a, b) = card[a] + card[b] + class[class(a, b)] + combo[a, b].
-        # Combos that share a card or a starting-hand class share parameters.
-        from nlhe.cards import COMBO_CLASS, COMBOS
-        self.range = nn.Linear(head, 52 + 169 + N_COMBOS)
+        self.head = nn.Linear(d + n_numeric + F_TARGET, head)
+        self.range = nn.Linear(head, N_RANGE_OUT)
         nn.init.zeros_(self.range.bias)
-        self.range.weight.data[52 + 169:].mul_(0.1)
         self.register_buffer("combo_a", torch.as_tensor(COMBOS[:, 0].astype(np.int64)), persistent=False)
         self.register_buffer("combo_b", torch.as_tensor(COMBOS[:, 1].astype(np.int64)), persistent=False)
         self.register_buffer("combo_cls", torch.as_tensor(COMBO_CLASS.astype(np.int64) + 52), persistent=False)
         for p in (self.pos_emb, self.mem_pos):
             nn.init.normal_(p, std=0.02)
 
-    def forward(self, cards, numeric, actions, action_valid, memory, memory_valid):
+    def forward(self, cards, numeric, actions, action_valid, target_flags, target, memory,
+                memory_valid):
         B = cards.shape[0]
-        numeric = numeric[:, :self.n_numeric]
+        numeric = torch.cat([numeric[:, :self.n_numeric], target], dim=1)
         used = int(action_valid.sum(dim=1).max()) if B else 0
-        actions, action_valid = actions[:, :used], action_valid[:, :used]
+        actions = torch.cat([actions[:, :used], target_flags[:, :used, None].float()], dim=2)
+        action_valid = action_valid[:, :used]
         mem_used = int(memory_valid.sum(dim=1).max()) if B else 0
         memory, memory_valid = memory[:, :mem_used], memory_valid[:, :mem_used]
         x = torch.cat([self.state_in(numeric)[:, None], self.card_emb(cards), self.act_in(actions)], dim=1)
@@ -176,8 +178,7 @@ class RangeTransformer(nn.Module):
         s = self.lnf(x[:, 0])
         z = F.gelu(self.head(torch.cat([s, numeric], dim=-1)), approximate="tanh")
         out = self.range(z)
-        return (out[:, self.combo_a] + out[:, self.combo_b] + out[:, self.combo_cls]
-                + out[:, 52 + 169:])
+        return out[:, self.combo_a] + out[:, self.combo_b] + out[:, self.combo_cls]
 
 
 def export_range_npz(model, path):
@@ -196,7 +197,7 @@ def export_range_npz(model, path):
                   p + "ff1_b": b.ff1.bias, p + "ff2_w": b.ff2.weight, p + "ff2_b": b.ff2.bias})
     arrays = {k: v.detach().cpu().float().numpy() for k, v in w.items()}
     arrays.update(cfg_d=np.int64(m.cfg["d"]), cfg_heads=np.int64(m.cfg["heads"]),
-                  cfg_layers=np.int64(m.cfg["layers"]))
+                  cfg_layers=np.int64(m.cfg["layers"]), cfg_numeric=np.int64(m.n_numeric))
     np.savez(path, **arrays)
 
 

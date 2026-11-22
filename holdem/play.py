@@ -14,6 +14,8 @@ import argparse
 import sys
 from pathlib import Path
 
+import numpy as np
+
 HOLDEM = Path(__file__).resolve().parent
 for _p in (HOLDEM / "bot", HOLDEM):
     if str(_p) not in sys.path:
@@ -45,10 +47,33 @@ class Quit(BaseException):  # not swallowed by the harness's error handling
 
 
 class RevealingBot(TransformerBot):
-    """The bot, remembering its hole cards so `--reveal` can show them after the hand."""
+    """The bot, remembering its hole cards and describing its read of your range."""
 
     def on_hand_start(self, hand_number, hole_cards):
         self.hole_cards = [str(c) for c in hole_cards]
+
+    def _decide(self, state, start):
+        action = super()._decide(state, start)
+        if self.last is not None and self.last_range:
+            self.last["read"] = describe_range(next(iter(self.last_range.values())),
+                                               [str(c) for c in state.board])
+        return action
+
+
+def describe_range(probs, board):
+    """A short text summary of a predicted range: made hands on the board, else top classes."""
+    from nlhe import cards as C
+    from nlhe import evaluator as E
+    if len(board) >= 3:
+        values = E.combo_values([C.parse(c) for c in board])
+        names = ("nothing", "pair", "two pair", "trips/set", "straight", "flush", "full house+")
+        bucket = np.minimum(np.where(values >= 0, values >> 20, 0), 6)
+        mass = np.bincount(bucket, weights=probs * (values >= 0), minlength=7)
+        mass /= mass.sum()
+        return ", ".join(f"{names[i]} {mass[i]:.0%}" for i in np.argsort(-mass)[:4] if mass[i] >= 0.02)
+    by_class = np.bincount(C.COMBO_CLASS, weights=probs, minlength=169)
+    top = np.argsort(-by_class)[:6]
+    return "most likely " + ", ".join(f"{C.class_name(i)} {by_class[i]:.1%}" for i in top)
 
 
 class HumanBot(Bot):
@@ -93,6 +118,8 @@ class HumanBot(Bot):
             from nlhe.actions import NAMES
             mix = ", ".join(f"{n} {p:.0%}" for n, p in zip(NAMES, last["probs"]) if p >= 0.005)
             print(f"      policy: {mix}; hand value {last['value_bb']:+.1f} BB")
+            if last.get("read"):
+                print(f"      bot's read of you: {last['read']}")
             if last["solver"]:
                 sv = last["solver"]
                 print(f"      river solve: {sv['iterations']} iterations, exploit weight "

@@ -1,26 +1,34 @@
-"""Range transformer: a distribution over the opponent's 1,326 possible hole-card combos.
+"""Range transformer: a distribution over one opponent's 1,326 possible hole-card combos.
 
-Inputs are the policy's tokens for the current decision (state, card slots, this
-hand's actions) plus up to `memory.MAX_MEMORY` match-memory tokens, one per earlier
-hand of the opponent being predicted. Output is a logit per combo in the decision's
-canonical suit labelling (`features.suit_map`); `predict` maps it back to real cards
-and removes combos that use our hole cards or the board. The output is factored:
-a combo's logit is the sum of a score for each of its two cards, a score for its
-starting-hand class and a per-combo residual.
+Inputs are the policy's tokens for the current decision (state, card slots, this hand's
+actions), a flag on each action taken by the opponent being predicted (the target),
+a few facts about the target now (position, stack, bet this street, share of the pot,
+whether they hold the betting lead), and up to `memory.MAX_MEMORY` match-memory
+tokens, one per earlier hand of that opponent. In a multiway pot the model runs once
+per opponent.
 
-Trained by supervised learning on simulated hands, where the opponent's actual cards
-are known (`holdem/training/train_range.py`); mirrored in PyTorch by
+The output is coarse on purpose. A combo's logit is the sum of a score for each of its
+two cards and a score for its starting-hand class (in the decision's canonical suit
+labelling), so the model describes a range (which ranks and suits, which pairs,
+suited or offsuit hands) rather than memorizing individual combos. `reads.py` maps it
+to real cards and removes combos that use our hole cards or the board.
+
+Trained by supervised learning on simulated hands with known cards
+(`holdem/training/train_range.py`); mirrored in PyTorch by
 `training/model_torch.RangeTransformer`.
 """
 
 import numpy as np
 
 from . import cards as C
-from .features import NO_CARD, TOKEN_KINDS, canonical, suit_map
+from .features import MAX_ACTIONS, NO_CARD, TOKEN_KINDS, canonical, suit_map
 from .memory import F_MEMORY, MAX_MEMORY
+from .obs import position_kind
 from .transformer import _gelu, _layer_norm, encoder
 
 KIND_MEMORY = 6
+F_TARGET = 8
+N_RANGE_OUT = 52 + 169
 _COMBO_A = C.COMBOS[:, 0].astype(np.int64)
 _COMBO_B = C.COMBOS[:, 1].astype(np.int64)
 _COMBO_CLASS = C.COMBO_CLASS.astype(np.int64) + 52
@@ -33,6 +41,27 @@ def canonical_combo_index(hole, board):
     return C.COMBO_INDEX[canon[C.COMBOS[:, 0]], canon[C.COMBOS[:, 1]]]
 
 
+def target_inputs(o, target):
+    """(flags on the target's actions, aligned with the action tokens; target facts)."""
+    flags = np.zeros(MAX_ACTIONS, dtype=bool)
+    seats = [h[0] for h in o.history][-MAX_ACTIONS:]
+    if seats:
+        flags[:len(seats)] = np.array(seats) == target
+    f = np.zeros(F_TARGET, dtype=np.float32)
+    f[position_kind(o, target)] = 1.0
+    pot = max(1, o.pot)
+    f[4] = np.log1p(max(0, o.stacks[target]) / o.bb) / 5.0
+    f[5] = min(3.0, o.bets[target] / pot)
+    f[6] = min(1.0, o.contrib[target] / pot)
+    f[7] = float(o.street_aggressor == target or (o.street_aggressor < 0 and o.aggressor == target))
+    return flags, f
+
+
+def factored_logits(out):
+    """(B, 221) card and class scores -> (B, 1326) combo logits."""
+    return out[:, _COMBO_A] + out[:, _COMBO_B] + out[:, _COMBO_CLASS]
+
+
 class RangeModel:
     def __init__(self, path):
         data = np.load(path, allow_pickle=False)
@@ -40,14 +69,17 @@ class RangeModel:
         self.d = int(data["cfg_d"])
         self.heads = int(data["cfg_heads"])
         self.layers = int(data["cfg_layers"])
+        self.n_numeric = int(data["cfg_numeric"])
 
-    def forward(self, cards, numeric, actions, action_valid, memory, memory_valid):
-        """Batched logits (B, 1326) over canonical combos (blocked combos not masked)."""
+    def forward(self, cards, numeric, actions, action_valid, target_flags, target, memory,
+                memory_valid):
+        """Batched canonical combo logits (B, 1326); blocked combos are not masked."""
         w = self.w
         B = cards.shape[0]
-        numeric = numeric[:, :w["state_w"].shape[1]]  # trained on the first 52 state features
+        numeric = np.concatenate([numeric[:, :self.n_numeric], target], axis=1)
         used = int(action_valid.sum(axis=1).max()) if B else 0
-        actions, action_valid = actions[:, :used], action_valid[:, :used]
+        actions = np.concatenate([actions[:, :used], target_flags[:, :used, None]], axis=2)
+        action_valid = action_valid[:, :used]
         mem_used = int(memory_valid.sum(axis=1).max()) if B else 0
         memory, memory_valid = memory[:, :mem_used], memory_valid[:, :mem_used]
         head = np.concatenate([
@@ -64,20 +96,7 @@ class RangeModel:
         x = encoder(w, x, valid, self.layers, self.heads, self.d)
         s = _layer_norm(x[:, 0], w["lnf_w"], w["lnf_b"])
         z = _gelu(np.concatenate([s, numeric], axis=-1) @ w["head_w"].T + w["head_b"])
-        out = z @ w["range_w"].T + w["range_b"]
-        # Factored output: per-card scores, per-class scores and a per-combo residual.
-        return (out[:, _COMBO_A] + out[:, _COMBO_B] + out[:, _COMBO_CLASS] + out[:, 52 + 169:])
-
-    def predict(self, o, enc, memory, memory_valid):
-        """Probabilities over the 1,326 real combos for one decision (blockers removed)."""
-        cards, numeric, actions, action_valid, _ = enc
-        logits = self.forward(cards[None], numeric[None], actions[None], action_valid[None],
-                              memory[None], memory_valid[None])[0]
-        real = logits[canonical_combo_index(o.hole, o.board)]
-        blocked = C.blocked_mask(list(o.hole) + list(o.board))
-        real = np.where(blocked, -np.inf, real)
-        real = np.exp(real - real.max())
-        return real / real.sum()
+        return factored_logits(z @ w["range_w"].T + w["range_b"])
 
 
 def empty_memory():
