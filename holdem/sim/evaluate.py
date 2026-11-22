@@ -36,7 +36,8 @@ def _bot_factory(spec, seed):
         from bot import TransformerBot
 
         def build():
-            b = TransformerBot(models=spec.get("models"), seed=seed, solver=spec.get("solver", True))
+            b = TransformerBot(models=spec.get("models"), seed=seed, solver=spec.get("solver", True),
+                               summary=False)
             if spec.get("policy"):
                 from nlhe.policy import Policy
                 b.policy = Policy(spec["policy"], HOLDEM / "bot" / "models" / "tables.npz", seed=seed)

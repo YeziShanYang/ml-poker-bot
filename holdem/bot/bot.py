@@ -65,11 +65,12 @@ def legal_action(state, name, amount):
 
 
 class TransformerBot(Bot):
-    def __init__(self, models=None, seed=None, solver=True, verbose=False):
+    def __init__(self, models=None, seed=None, solver=True, verbose=False, summary=True):
         models = Path(models) if models else HERE / "models"
         self.policy = Policy(models / "policy.npz", models / "tables.npz", seed=seed)
         self.solver_enabled = solver
         self.verbose = verbose
+        self.summary = summary  # print counters at match end (shows in the Chipzen match log)
         self.river = None
         if solver:
             try:
@@ -104,6 +105,8 @@ class TransformerBot(Bot):
             self.stats["errors"] += 1
 
     def on_match_end(self, results):
+        if not self.summary:
+            return
         s = self.stats
         n = max(1, s["decisions"])
         print(f"match summary: {s['decisions']} decisions, {s['errors']} errors, "
