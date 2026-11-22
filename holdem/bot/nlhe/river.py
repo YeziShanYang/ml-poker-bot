@@ -30,7 +30,7 @@ from . import evaluator as E
 from .ranges import RangeEstimator, tendency_bias
 from .river_solver import solve_river
 
-EXPLOIT_MAX = 0.8  # a restricted Nash response barely moves below ~0.6, and costs <0.3% pot there
+EXPLOIT_MAX = 0.85  # a restricted Nash response barely moves below ~0.6 (toy game); p = max * confidence
 PRUNE = 0.03
 SOLVE_SHARE = 0.45  # share of the remaining budget reserved for the solve
 BET_FRACTIONS = (0.5, 1.0)

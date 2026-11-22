@@ -34,6 +34,9 @@ from .transformer import masked_softmax
 
 EPS = 0.05
 PRUNE = 1e-3
+# A calling station's fold rate can sit 2.5 logits below a sound player's; the cap
+# keeps one odd statistic from dominating while still representing that.
+BIAS_CAP = 3.0
 CHUNK = 256  # combos per batch; the deadline is checked between batches
 _CLASS_REP = {}
 for _i, (_a, _b) in enumerate(C.COMBOS):
@@ -59,7 +62,7 @@ def tendency_bias(their_rates, our_rates, street):
     else:
         aggressive = _logit(their_rates[agg]) - _logit(our_rates[agg])
         fold = _logit(their_rates[ftb]) - _logit(our_rates[ftb])
-    return float(np.clip(fold, -1.5, 1.5)), float(np.clip(aggressive, -1.5, 1.5))
+    return float(np.clip(fold, -BIAS_CAP, BIAS_CAP)), float(np.clip(aggressive, -BIAS_CAP, BIAS_CAP))
 
 
 def observed_action(view, entry):

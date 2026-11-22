@@ -6,6 +6,10 @@ played twice with the seats swapped, and each pair is one independent unit for t
 
     python holdem/sim/evaluate.py --policy holdem/bot/models/policy.npz --hands 500
     python holdem/sim/evaluate.py --policy A.npz --baseline B.npz   # paired A vs B
+    python holdem/sim/evaluate.py --compare run_a.json run_b.json    # paired difference
+
+Two runs with the same --seed, --hands and --chunks play identical decks, so their
+per-pair results can be differenced pair by pair.
 """
 
 import argparse
@@ -62,7 +66,22 @@ def bb100(chips, bb=10):
     return x.mean(), 1.96 * se
 
 
+def compare(path_a, path_b):
+    a = json.loads(Path(path_a).read_text())["results"]
+    b = json.loads(Path(path_b).read_text())["results"]
+    for name in a:
+        if name not in b:
+            continue
+        x, y = np.array(a[name]["per_pair_chips"]), np.array(b[name]["per_pair_chips"])
+        n = min(len(x), len(y))
+        mean, half = bb100(x[:n] - y[:n])
+        print(f"{name:>14}: {mean:+8.1f} ± {half:6.1f} bb/100 paired difference ({n} pairs)")
+
+
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "--compare":
+        compare(sys.argv[2], sys.argv[3])
+        return
     ap = argparse.ArgumentParser()
     ap.add_argument("--policy", default=str(HOLDEM / "bot" / "models" / "policy.npz"))
     ap.add_argument("--no-solver", action="store_true")
@@ -98,6 +117,7 @@ def main():
     for name, m in merged.items():
         mean, half = bb100(m["a"])
         report[name] = {"bb_per_100": round(mean, 1), "ci95": round(half, 1), "pairs": len(m["a"]),
+                        "per_pair_chips": m["a"],
                         "errors": m["errors"], "mean_ms": round(float(np.mean(m["ms"])), 1),
                         "max_ms": round(m["max_ms"], 1)}
         print(f"{name:>14}: {mean:+8.1f} ± {half:6.1f} bb/100  ({len(m['a'])} pairs, "
