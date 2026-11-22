@@ -131,3 +131,15 @@ def test_random_play_conserves_chips_and_stays_legal():
             assert hand.act(s, a, amt)
         assert sum(hand.result["stacks"]) == sum(stacks)
         assert all(x >= 0 for x in hand.result["stacks"])
+
+
+def test_combo_values_on_boards_that_block_flush_and_trips():
+    from nlhe import evaluator as E
+    # Monotone and trips boards used to overflow when blocked combos were evaluated.
+    for board in (["Ah", "Kh", "Qh", "9h", "2h"], ["9c", "9d", "9h", "2s", "5c"]):
+        b = [C.parse(c) for c in board]
+        values = E.combo_values(b)
+        blocked = C.blocked_mask(b)
+        assert (values[blocked] == -1).all() and (values[~blocked] >= 0).all()
+        for i in np.flatnonzero(~blocked)[:50]:
+            assert values[i] == E.reference_value(list(C.COMBOS[i]) + b)

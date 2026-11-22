@@ -28,7 +28,8 @@ def _layer_norm(x, w, b, eps=1e-5):
 
 
 def _gelu(x):
-    return 0.5 * x * (1.0 + np.tanh(0.7978845608028654 * (x + 0.044715 * x ** 3)))
+    inner = x * (0.7978845608028654 + 0.0356774081363001 * (x * x))  # sqrt(2/pi)*(x+0.044715x^3)
+    return 0.5 * x * (1.0 + np.tanh(inner))
 
 
 class Transformer:
@@ -64,17 +65,24 @@ class Transformer:
         neg = np.where(valid, 0.0, -1e9).astype(np.float32)[:, None, None, :]
         for i in range(self.layers):
             p = f"l{i}_"
+            # Only the STATE token reaches the heads, so the last block computes its
+            # output for that token alone (keys and values still span every token).
+            last = i == self.layers - 1
             h = _layer_norm(x, w[p + "ln1_w"], w[p + "ln1_b"])
             qkv = h @ w[p + "qkv_w"].T + w[p + "qkv_b"]  # (B,T,3d)
             q, k, v = np.split(qkv, 3, axis=-1)
-            q = q.reshape(B, T, H, dh).transpose(0, 2, 1, 3)
+            if last:
+                q = q[:, :1]
+                x = x[:, :1]
+            Tq = q.shape[1]
+            q = q.reshape(B, Tq, H, dh).transpose(0, 2, 1, 3)
             k = k.reshape(B, T, H, dh).transpose(0, 2, 3, 1)
             v = v.reshape(B, T, H, dh).transpose(0, 2, 1, 3)
-            scores = (q @ k) / np.sqrt(dh) + neg
+            scores = (q @ k) * np.float32(1.0 / np.sqrt(dh)) + neg
             scores -= scores.max(-1, keepdims=True)
             att = np.exp(scores)
             att /= att.sum(-1, keepdims=True)
-            out = (att @ v).transpose(0, 2, 1, 3).reshape(B, T, self.d)
+            out = (att @ v).transpose(0, 2, 1, 3).reshape(B, Tq, self.d)
             x = x + out @ w[p + "out_w"].T + w[p + "out_b"]
             h = _layer_norm(x, w[p + "ln2_w"], w[p + "ln2_b"])
             h = _gelu(h @ w[p + "ff1_w"].T + w[p + "ff1_b"])

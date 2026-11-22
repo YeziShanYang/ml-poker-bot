@@ -112,7 +112,9 @@ def evaluate(cards):
     cards = np.asarray(cards, dtype=np.int64)
     shape = cards.shape[:-1]
     flat = cards.reshape(-1, cards.shape[-1])
-    values = _NF_VALUES[np.searchsorted(_NF_KEYS, _RANK_KEY[flat].sum(axis=1))]
+    # Hands must not repeat a card; clipping only keeps a malformed row from raising.
+    index = np.minimum(np.searchsorted(_NF_KEYS, _RANK_KEY[flat].sum(axis=1)), len(_NF_KEYS) - 1)
+    values = _NF_VALUES[index]
     suit_counts = _SUIT_KEY[flat].sum(axis=1)
     flush_suit = np.full(len(flat), -1, dtype=np.int64)
     for s in range(4):
@@ -121,7 +123,7 @@ def evaluate(cards):
     if len(rows):
         sub = flat[rows]
         in_suit = _SUIT_OF[sub] == flush_suit[rows, None]
-        masks = (_RANK_BIT[sub] * in_suit).sum(axis=1)
+        masks = np.bitwise_or.reduce(_RANK_BIT[sub] * in_suit, axis=1)
         values[rows] = _FLUSH_VALUES[masks]
     return values.reshape(shape)
 
@@ -161,12 +163,13 @@ def combo_values(board):
     Combos that share a card with the board get -1.
     """
     board = np.asarray(board, dtype=np.int64)
-    hands = np.concatenate(
-        [COMBOS.astype(np.int64), np.broadcast_to(board, (N_COMBOS, len(board)))], axis=1
-    )
-    values = evaluate(hands)
     blocked = np.isin(COMBOS[:, 0], board) | np.isin(COMBOS[:, 1], board)
-    values[blocked] = -1
+    rows = np.nonzero(~blocked)[0]
+    hands = np.concatenate(
+        [COMBOS[rows].astype(np.int64), np.broadcast_to(board, (len(rows), len(board)))], axis=1
+    )
+    values = np.full(N_COMBOS, -1, dtype=np.int64)
+    values[rows] = evaluate(hands)
     return values
 
 
