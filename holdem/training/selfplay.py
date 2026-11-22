@@ -14,6 +14,13 @@ Decisions go through the production path: the engine's wire payload, the SDK's
 `GameState.from_turn_request`, `nlhe.obs.observe`, `nlhe.features.encode` and the
 NumPy transformer, batched across tables. Actions are sampled from the policy.
 
+With `tilt`, each past-checkpoint opponent gets a personality fixed for the session:
+logit offsets on folding and on aggression, an honesty term that ties aggression to
+hand strength (negative: bluff-heavy; positive: bets only good hands) and a sizing
+preference. Only non-learner seats are tilted, so PPO stays on-policy. With
+`record_range`, heads-up decisions also store the opponent's actual cards and the
+match memory, the training data for the range model.
+
 Rewards are chips won in the hand, in big blinds / REWARD_SCALE. In heads-up hands
 that end in an all-in before the river, the realized runout is replaced by its
 expectation over the remaining cards (exact on the flop and turn, 2,000 samples
@@ -38,7 +45,10 @@ from chipzen import GameState  # noqa: E402
 from nlhe import actions as A  # noqa: E402
 from nlhe import evaluator as E  # noqa: E402
 from nlhe import features as F  # noqa: E402
+from nlhe import cards as C  # noqa: E402
+from nlhe.memory import MatchMemory  # noqa: E402
 from nlhe.obs import observe, opponents_in_hand  # noqa: E402
+from nlhe.range_model import canonical_combo_index  # noqa: E402
 from nlhe.opponents import Tracker  # noqa: E402
 from nlhe.transformer import Transformer, masked_softmax  # noqa: E402
 from sim.engine import Hand, next_dealer  # noqa: E402
@@ -53,7 +63,26 @@ DEFAULT_CFG = {
     "p_heads_up": 0.75,
     "session_hands": (20, 150),
     "small_blind": 5, "big_blind": 10,
+    "tilt": False, "record_range": False,
 }
+
+
+def sample_tilt(rng):
+    """(fold offset, aggression offset, honesty, sizing preference) for one opponent."""
+    return (float(rng.normal(0, 0.8)), float(rng.normal(0, 0.8)), float(rng.normal(0, 1.5)),
+            float(rng.normal(0, 0.7)))
+
+
+def apply_tilt(logits, numeric, tilt):
+    fold, aggressive, honesty, size = tilt
+    out = logits.copy()
+    out[:, A.FOLD] += fold
+    strength = (numeric[:, 27] - 0.5) * 2.0  # equity vs one random hand, centred
+    out[:, A.SMALL:A.ALLIN + 1] += (aggressive + honesty * strength)[:, None]
+    out[:, A.SMALL] -= size
+    out[:, A.LARGE] += size
+    out[:, A.ALLIN] += 0.5 * size
+    return out
 
 _TABLES = None
 
@@ -118,7 +147,10 @@ class Store:
         self.done = 0
         self.stats = {}
 
-    def add(self, enc, act, logp, value, street):
+    def add(self, enc, act, logp, value, street, extra=None):
+        if extra is not None:
+            for k, v in extra.items():
+                self.cols.setdefault(k, []).append(v)
         cards, numeric, actions, action_valid, mask = enc
         c = self.cols
         c["cards"].append(cards.astype(np.int8))
@@ -192,6 +224,13 @@ class Session:
                 self.agents.append(("B", make_field_bot(name, seed * 31 + s, self.bb)))
                 self.names.append(name)
         self.hands_left = int(rng.integers(*cfg["session_hands"]))
+        self.uid = seed
+        self.tilts = {}
+        if cfg.get("tilt"):
+            for s, (kind_s, _) in enumerate(self.agents):
+                if kind_s == "P":
+                    self.tilts[s] = sample_tilt(rng)
+        self.memory = MatchMemory(tables().preflop) if cfg.get("record_range") else None
         self.tracker = Tracker()
         self.dealer = int(rng.integers(n))
         self.hand_number = 0
@@ -227,8 +266,27 @@ class Session:
         if self.kind == "self":
             store.record("self", 0.0, adjusted)
         self.tracker.update(hand.history)
+        if self.memory is not None:
+            self.memory.update(hand.result, hand.dealer, -1, self.bb,
+                               board=[C.name(c) for c in hand.full_board])
         self.stacks = list(hand.stacks)
         self.dealer = next_dealer(self.stacks, self.dealer)
+
+
+def range_record(sess, o, seat):
+    """The opponent's actual cards (canonical combo index) and match memory, heads-up."""
+    opponents = [x for x in sess.hand.live if x != seat]
+    if len(opponents) != 1:
+        return {"opp_combo": -1, "memory": np.zeros((24, 25), dtype=np.float16),
+                "memory_valid": np.zeros(24, dtype=bool), "session": sess.uid, "opp_kind": -1}
+    opp = opponents[0]
+    hole = sess.hand.hole[opp]
+    label = int(canonical_combo_index(o.hole, o.board)[C.COMBO_INDEX[hole[0], hole[1]]])
+    memory, valid = sess.memory.tokens(opp)
+    kind, _ = sess.agents[opp]
+    opp_kind = 0 if kind == "L" else (1 if opp in sess.tilts else (2 if kind == "P" else 3))
+    return {"opp_combo": label, "memory": memory.astype(np.float16), "memory_valid": valid,
+            "session": sess.uid, "opp_kind": opp_kind}
 
 
 def rollout(job):
@@ -292,6 +350,12 @@ def rollout(job):
             model = learner if kind == "L" else pool[ref]
             cols = [np.stack([enc[j][k] for j in idx]) for k in range(5)]
             logits, values = model.forward(cols[0], cols[1], cols[2], cols[3])
+            if kind == "P":
+                tilted = [pending[j].tilts.get(pending[j].hand.actor) for j in idx]
+                if any(t is not None for t in tilted):
+                    for r, t in enumerate(tilted):
+                        if t is not None:
+                            logits[r:r + 1] = apply_tilt(logits[r:r + 1], cols[1][r:r + 1], t)
             probs = masked_softmax(logits, cols[4])
             u = rng.random(len(idx))
             choice = (u[:, None] > np.cumsum(probs, axis=1)).sum(axis=1)
@@ -303,8 +367,11 @@ def rollout(job):
                 o = obs[j]
                 seat = sess.hand.actor
                 if kind == "L":
+                    extra = None
+                    if sess.memory is not None:
+                        extra = range_record(sess, o, seat)
                     k = store.add(enc[j], a, float(np.log(max(probs[r, a], 1e-12))),
-                                  float(values[r]), o.street)
+                                  float(values[r]), o.street, extra)
                     sess.buffers.setdefault(seat, []).append(k)
                 name, amount = A.to_chipzen(o, a)
                 sess.hand.act(seat, name, amount)

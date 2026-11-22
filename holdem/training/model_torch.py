@@ -117,3 +117,77 @@ def numpy_weights(model):
     buf = io.BytesIO()
     export_npz(model, buf)
     return buf.getvalue()
+
+
+class RangeTransformer(nn.Module):
+    """PyTorch twin of `nlhe.range_model.RangeModel` (policy tokens + match memory)."""
+
+    def __init__(self, d=64, heads=4, layers=2, ff=128, head=256):
+        super().__init__()
+        from nlhe.memory import F_MEMORY, MAX_MEMORY
+        from nlhe.cards import N_COMBOS
+        self.cfg = {"d": d, "heads": heads, "layers": layers, "ff": ff, "head": head}
+        self.card_emb = nn.Embedding(53, d)
+        self.kind_emb = nn.Embedding(N_KINDS + 1, d)
+        self.pos_emb = nn.Parameter(torch.zeros(MAX_TOKENS, d))
+        self.mem_pos = nn.Parameter(torch.zeros(MAX_MEMORY, d))
+        self.state_in = nn.Linear(F_STATE, d)
+        self.act_in = nn.Linear(F_ACTION, d)
+        self.mem_in = nn.Linear(F_MEMORY, d)
+        self.register_buffer("token_kinds", torch.as_tensor(TOKEN_KINDS), persistent=False)
+        self.blocks = nn.ModuleList([Block(d, heads, ff) for _ in range(layers)])
+        self.lnf = nn.LayerNorm(d)
+        self.head = nn.Linear(d + F_STATE, head)
+        # Factored output: logit(a, b) = card[a] + card[b] + class[class(a, b)] + combo[a, b].
+        # Combos that share a card or a starting-hand class share parameters.
+        from nlhe.cards import COMBO_CLASS, COMBOS
+        self.range = nn.Linear(head, 52 + 169 + N_COMBOS)
+        nn.init.zeros_(self.range.bias)
+        self.range.weight.data[52 + 169:].mul_(0.1)
+        self.register_buffer("combo_a", torch.as_tensor(COMBOS[:, 0].astype(np.int64)), persistent=False)
+        self.register_buffer("combo_b", torch.as_tensor(COMBOS[:, 1].astype(np.int64)), persistent=False)
+        self.register_buffer("combo_cls", torch.as_tensor(COMBO_CLASS.astype(np.int64) + 52), persistent=False)
+        for p in (self.pos_emb, self.mem_pos):
+            nn.init.normal_(p, std=0.02)
+
+    def forward(self, cards, numeric, actions, action_valid, memory, memory_valid):
+        B = cards.shape[0]
+        used = int(action_valid.sum(dim=1).max()) if B else 0
+        actions, action_valid = actions[:, :used], action_valid[:, :used]
+        mem_used = int(memory_valid.sum(dim=1).max()) if B else 0
+        memory, memory_valid = memory[:, :mem_used], memory_valid[:, :mem_used]
+        x = torch.cat([self.state_in(numeric)[:, None], self.card_emb(cards), self.act_in(actions)], dim=1)
+        T = x.shape[1]
+        x = x + self.kind_emb(self.token_kinds[:T])[None] + self.pos_emb[None, :T]
+        mem = self.mem_in(memory) + self.kind_emb.weight[N_KINDS] + self.mem_pos[None, :mem_used]
+        x = torch.cat([x, mem], dim=1)
+        valid = torch.cat([torch.ones(B, 1, dtype=torch.bool, device=cards.device),
+                           cards != NO_CARD, action_valid, memory_valid], dim=1)
+        neg = torch.where(valid, 0.0, -1e9)[:, None, None, :]
+        for block in self.blocks:
+            x = block(x, neg)
+        s = self.lnf(x[:, 0])
+        z = F.gelu(self.head(torch.cat([s, numeric], dim=-1)), approximate="tanh")
+        out = self.range(z)
+        return (out[:, self.combo_a] + out[:, self.combo_b] + out[:, self.combo_cls]
+                + out[:, 52 + 169:])
+
+
+def export_range_npz(model, path):
+    m = model
+    w = {"card_emb": m.card_emb.weight, "kind_emb": m.kind_emb.weight, "pos_emb": m.pos_emb,
+         "mem_pos": m.mem_pos, "state_w": m.state_in.weight, "state_b": m.state_in.bias,
+         "act_w": m.act_in.weight, "act_b": m.act_in.bias, "mem_w": m.mem_in.weight,
+         "mem_b": m.mem_in.bias, "lnf_w": m.lnf.weight, "lnf_b": m.lnf.bias,
+         "head_w": m.head.weight, "head_b": m.head.bias, "range_w": m.range.weight,
+         "range_b": m.range.bias}
+    for i, b in enumerate(m.blocks):
+        p = f"l{i}_"
+        w.update({p + "ln1_w": b.ln1.weight, p + "ln1_b": b.ln1.bias, p + "qkv_w": b.qkv.weight,
+                  p + "qkv_b": b.qkv.bias, p + "out_w": b.out.weight, p + "out_b": b.out.bias,
+                  p + "ln2_w": b.ln2.weight, p + "ln2_b": b.ln2.bias, p + "ff1_w": b.ff1.weight,
+                  p + "ff1_b": b.ff1.bias, p + "ff2_w": b.ff2.weight, p + "ff2_b": b.ff2.bias})
+    arrays = {k: v.detach().cpu().float().numpy() for k, v in w.items()}
+    arrays.update(cfg_d=np.int64(m.cfg["d"]), cfg_heads=np.int64(m.cfg["heads"]),
+                  cfg_layers=np.int64(m.cfg["layers"]))
+    np.savez(path, **arrays)

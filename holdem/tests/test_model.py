@@ -81,3 +81,25 @@ def test_batched_equity_matches_single():
     single = E.equity_vs_random(hole, board, 2, 40000, rng)
     batched = F.equity_batch([(hole, board, 2)], TABLES, rng, samples=40000)[0, 0]
     assert abs(single - batched) < 0.01
+
+
+def test_range_model_numpy_matches_torch():
+    from nlhe.memory import F_MEMORY, MAX_MEMORY
+    from nlhe.range_model import RangeModel
+    from training.model_torch import RangeTransformer, export_range_npz
+    torch.manual_seed(1)
+    model = RangeTransformer().eval()
+    for p in model.parameters():
+        p.data += 0.05 * torch.randn_like(p)
+    buf = io.BytesIO()
+    export_range_npz(model, buf)
+    buf.seek(0)
+    np_model = RangeModel(buf)
+    cards, numeric, actions, action_valid, _ = batch(random_decisions(64, seed=4))
+    rng = np.random.default_rng(0)
+    memory = rng.normal(size=(64, MAX_MEMORY, F_MEMORY)).astype(np.float32)
+    memory_valid = np.arange(MAX_MEMORY)[None, :] < rng.integers(0, MAX_MEMORY + 1, size=64)[:, None]
+    logits = np_model.forward(cards, numeric, actions, action_valid, memory, memory_valid)
+    with torch.no_grad():
+        t = model(*(torch.as_tensor(a) for a in (cards, numeric, actions, action_valid, memory, memory_valid)))
+    assert np.allclose(logits, t.numpy(), atol=3e-4)

@@ -44,6 +44,7 @@ class RiverPlayer:
     def __init__(self, policy):
         self.policy = policy
         self.ranges = RangeEstimator(policy)
+        self.opponent_from_model = False  # set when a range model supplies the opponent's range
         self.last = None  # diagnostics from the most recent solve
 
     def warm(self, o, tracker, small_blind, ante, deadline):
@@ -52,9 +53,13 @@ class RiverPlayer:
             return
         self.ranges.reset(_hand_key(o))
         opp = [s for s in o.active if s != o.seat][0]
-        self.ranges.ranges(o, tracker, small_blind, ante, [opp, o.seat], deadline=deadline)
+        seats = [o.seat] if self.opponent_from_model else [opp, o.seat]
+        self.ranges.ranges(o, tracker, small_blind, ante, seats, deadline=deadline)
 
-    def decide(self, o, tracker, small_blind, ante, deadline):
+    def decide(self, o, tracker, small_blind, ante, deadline, opponent_range=None):
+        """`opponent_range` (1,326 probabilities, e.g. from the range model) replaces the
+        Bayes estimate of the opponent's range when given; ours is always Bayes over our
+        own policy, which we know exactly."""
         if len(o.active) != 2 or len(o.board) != 5:
             return None
         me = o.seat
@@ -62,10 +67,10 @@ class RiverPlayer:
         self.ranges.reset(_hand_key(o))
         now = time.perf_counter()
         range_deadline = now + (deadline - now) * (1 - SOLVE_SHARE)
-        weights = self.ranges.ranges(o, tracker, small_blind, ante, [me, opp],
-                                     deadline=range_deadline)
+        seats = [me] if opponent_range is not None else [me, opp]
+        weights = self.ranges.ranges(o, tracker, small_blind, ante, seats, deadline=range_deadline)
         mine = weights[me]
-        theirs = weights[opp]
+        theirs = opponent_range if opponent_range is not None else weights[opp]
         combo = C.COMBO_INDEX[o.hole[0], o.hole[1]]
         if mine[combo] <= 0 or theirs.sum() <= 0:
             return None

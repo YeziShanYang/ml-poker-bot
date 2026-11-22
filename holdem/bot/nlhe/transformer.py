@@ -32,6 +32,41 @@ def _gelu(x):
     return 0.5 * x * (1.0 + np.tanh(inner))
 
 
+def encoder(w, x, valid, layers, heads, d):
+    """Pre-LayerNorm blocks over tokens `x` (B,T,d) with padding mask `valid` (B,T).
+
+    Returns the STATE token's output (B,1,d): only that token reaches the heads, so
+    the last block computes its output for that token alone (keys and values still
+    span every token)."""
+    B, T, _ = x.shape
+    H = heads
+    dh = d // H
+    neg = np.where(valid, 0.0, -1e9).astype(np.float32)[:, None, None, :]
+    for i in range(layers):
+        p = f"l{i}_"
+        last = i == layers - 1
+        h = _layer_norm(x, w[p + "ln1_w"], w[p + "ln1_b"])
+        qkv = h @ w[p + "qkv_w"].T + w[p + "qkv_b"]
+        q, k, v = np.split(qkv, 3, axis=-1)
+        if last:
+            q = q[:, :1]
+            x = x[:, :1]
+        Tq = q.shape[1]
+        q = q.reshape(B, Tq, H, dh).transpose(0, 2, 1, 3)
+        k = k.reshape(B, T, H, dh).transpose(0, 2, 3, 1)
+        v = v.reshape(B, T, H, dh).transpose(0, 2, 1, 3)
+        scores = (q @ k) * np.float32(1.0 / np.sqrt(dh)) + neg
+        scores -= scores.max(-1, keepdims=True)
+        att = np.exp(scores)
+        att /= att.sum(-1, keepdims=True)
+        out = (att @ v).transpose(0, 2, 1, 3).reshape(B, Tq, d)
+        x = x + out @ w[p + "out_w"].T + w[p + "out_b"]
+        h = _layer_norm(x, w[p + "ln2_w"], w[p + "ln2_b"])
+        h = _gelu(h @ w[p + "ff1_w"].T + w[p + "ff1_b"])
+        x = x + h @ w[p + "ff2_w"].T + w[p + "ff2_b"]
+    return x
+
+
 class Transformer:
     def __init__(self, path):
         data = np.load(path, allow_pickle=False)
@@ -60,33 +95,7 @@ class Transformer:
         x = x + w["pos_emb"][:T][None]
         valid = np.concatenate(
             [np.ones((B, 1), dtype=bool), cards != NO_CARD, action_valid], axis=1)
-        H = self.heads
-        dh = self.d // H
-        neg = np.where(valid, 0.0, -1e9).astype(np.float32)[:, None, None, :]
-        for i in range(self.layers):
-            p = f"l{i}_"
-            # Only the STATE token reaches the heads, so the last block computes its
-            # output for that token alone (keys and values still span every token).
-            last = i == self.layers - 1
-            h = _layer_norm(x, w[p + "ln1_w"], w[p + "ln1_b"])
-            qkv = h @ w[p + "qkv_w"].T + w[p + "qkv_b"]  # (B,T,3d)
-            q, k, v = np.split(qkv, 3, axis=-1)
-            if last:
-                q = q[:, :1]
-                x = x[:, :1]
-            Tq = q.shape[1]
-            q = q.reshape(B, Tq, H, dh).transpose(0, 2, 1, 3)
-            k = k.reshape(B, T, H, dh).transpose(0, 2, 3, 1)
-            v = v.reshape(B, T, H, dh).transpose(0, 2, 1, 3)
-            scores = (q @ k) * np.float32(1.0 / np.sqrt(dh)) + neg
-            scores -= scores.max(-1, keepdims=True)
-            att = np.exp(scores)
-            att /= att.sum(-1, keepdims=True)
-            out = (att @ v).transpose(0, 2, 1, 3).reshape(B, Tq, self.d)
-            x = x + out @ w[p + "out_w"].T + w[p + "out_b"]
-            h = _layer_norm(x, w[p + "ln2_w"], w[p + "ln2_b"])
-            h = _gelu(h @ w[p + "ff1_w"].T + w[p + "ff1_b"])
-            x = x + h @ w[p + "ff2_w"].T + w[p + "ff2_b"]
+        x = encoder(w, x, valid, self.layers, self.heads, self.d)
         s = _layer_norm(x[:, 0], w["lnf_w"], w["lnf_b"])
         z = _gelu(np.concatenate([s, numeric], axis=-1) @ w["head_w"].T + w["head_b"])
         logits = z @ w["pol_w"].T + w["pol_b"]

@@ -30,13 +30,16 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+from nlhe import cards as C  # noqa: E402
 from nlhe.actions import to_chipzen  # noqa: E402
+from nlhe.memory import MatchMemory  # noqa: E402
 from nlhe.obs import big_blind_from_history, observe, opponents_in_hand  # noqa: E402
 from nlhe.opponents import Tracker  # noqa: E402
 from nlhe.policy import Policy  # noqa: E402
 
 DECISION_BUDGET_S = 1.5  # river: range estimation + solving; the platform clock is 5 s end to end
 WARM_BUDGET_S = 0.6      # flop and turn: scoring the betting ahead of the river
+RANGE_UNIFORM_SHARE = 0.05  # mixed into the range model's prediction to hedge model error
 
 
 def safe_default(state):
@@ -65,9 +68,19 @@ def legal_action(state, name, amount):
 
 
 class TransformerBot(Bot):
-    def __init__(self, models=None, seed=None, solver=True, verbose=False, summary=True):
+    def __init__(self, models=None, seed=None, solver=True, verbose=False, summary=True,
+                 range_model=True):
         models = Path(models) if models else HERE / "models"
         self.policy = Policy(models / "policy.npz", models / "tables.npz", seed=seed)
+        self.range_model = None
+        if range_model and (models / "range.npz").exists():
+            from nlhe.range_model import RangeModel
+            self.range_model = RangeModel(models / "range.npz")
+        self.memory = MatchMemory(self.policy.tables.preflop)
+        self.my_seat = None
+        self.dealer = None
+        self.board = []
+        self.last_range = None  # the most recent predicted opponent range (for display)
         self.solver_enabled = solver
         self.verbose = verbose
         self.summary = summary  # print counters at match end (shows in the Chipzen match log)
@@ -76,6 +89,7 @@ class TransformerBot(Bot):
             try:
                 from nlhe.river import RiverPlayer
                 self.river = RiverPlayer(self.policy)
+                self.river.opponent_from_model = self.range_model is not None
             except Exception as exc:  # noqa: BLE001 - run without the solver rather than not at all
                 print(f"river solver unavailable: {exc!r}", file=sys.stderr)
         self.tracker = Tracker()
@@ -93,14 +107,28 @@ class TransformerBot(Bot):
         self.big_blind = int(config.get("big_blind", 0) or 0)
         self.ante = int(config.get("ante", 0) or 0)
         self.tracker = Tracker()
+        self.memory = MatchMemory(self.policy.tables.preflop)
+        if "your_seat" in match_info:
+            self.my_seat = int(match_info["your_seat"])
 
     def on_reconnected(self, message):
         self.on_match_start(message)
+
+    def on_round_start(self, message):
+        state = message.get("state") or {}
+        self.dealer = state.get("dealer_seat")
+        self.board = []
+        super().on_round_start(message)
+
+    def on_phase_change(self, message):
+        self.board = list((message.get("state") or {}).get("board") or [])
 
     def on_round_result(self, message):
         try:
             result = message.get("result") or {}
             self.tracker.update(result.get("action_history") or [])
+            me = self.my_seat if self.my_seat is not None else -1
+            self.memory.update(result, self.dealer, me, self.big_blind or 1, board=self.board)
         except Exception:  # noqa: BLE001
             self.stats["errors"] += 1
 
@@ -144,10 +172,19 @@ class TransformerBot(Bot):
         sb, bb = self._blinds(state)
         o = observe(state, bb)
         opponent = self.tracker.features(opponents_in_hand(o))
-        probs, value, _ = self.policy.evaluate(o, opponent)
+        probs, value, enc = self.policy.evaluate(o, opponent)
         choice = self.policy.choose(probs)
         name, amount = to_chipzen(o, choice)
         self.last = {"probs": probs, "value_bb": value, "solver": None}
+        opponent_range = None
+        if self.range_model is not None and len(o.active) == 2:
+            opp = [s for s in o.active if s != o.seat][0]
+            mem, mem_valid = self.memory.tokens(opp)
+            predicted = self.range_model.predict(o, enc, mem, mem_valid)
+            live = ~C.blocked_mask(list(o.hole) + list(o.board))
+            opponent_range = ((1 - RANGE_UNIFORM_SHARE) * predicted
+                              + RANGE_UNIFORM_SHARE * live / live.sum())
+            self.last_range = opponent_range
         if self.river is not None and o.street in (1, 2) and len(o.active) == 2:
             try:  # score the betting now so the river decision has time to solve
                 self.river.warm(o, self.tracker, sb, self.ante, deadline=start + WARM_BUDGET_S)
@@ -157,7 +194,8 @@ class TransformerBot(Bot):
             self.stats["solver_eligible"] += 1
             try:
                 solved = self.river.decide(o, self.tracker, sb, self.ante,
-                                           deadline=start + DECISION_BUDGET_S)
+                                           deadline=start + DECISION_BUDGET_S,
+                                           opponent_range=opponent_range)
             except Exception as exc:  # noqa: BLE001
                 solved = None
                 if self.verbose:
