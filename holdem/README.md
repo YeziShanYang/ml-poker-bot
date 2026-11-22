@@ -1,0 +1,370 @@
+# Hold'em transformer bot for Chipzen
+
+A no-limit Texas hold'em bot for [Chipzen](https://chipzen.ai), built on the
+[chipzen-sdk](https://github.com/chipzen-ai/chipzen-sdk). Two small transformers run
+in NumPy inside the bot container. The range model reads the hand and the match so
+far and predicts each opponent's hole cards as a distribution over all 1,326 combos.
+The policy reads the same tokens plus its equity against those predicted ranges and
+picks from a mixed strategy; it was trained by self-play PPO. On the river, when two
+players remain, a CFR solver re-solves the rest of the hand from both players' ranges
+and leans toward the opponent's observed tendencies as evidence accumulates.
+
+This folder is separate from the three-card tournament bot in the rest of the
+repository and shares no code with it.
+
+## The game and the objective
+
+Chipzen tables seat 2 to 6 players, and most bot-vs-bot play is heads-up.
+Matches are elimination freezeouts: play continues until one bot holds every chip.
+A hosted bot gets 5 s per decision end to end, 0.5 vCPU, 256 MB of memory and a
+200 MB image, and the SDK's validator allows numpy but not PyTorch.
+
+With one prize for the last player standing, a player's chance of winning the
+match equals their share of the chips (the first-place term of the
+Malmuth-Harville model). Expected chips per hand is therefore the right per-hand
+objective, and it is the training reward. Blinds, stacks and the action format
+come from the
+[poker protocol](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/protocol/POKER-GAME-STATE-PROTOCOL.md).
+`bot/nlhe/engine.py` implements its rules, including the uncapped `min_raise`, the
+short big blind convention, incomplete all-in raises that do not reopen betting,
+and odd-chip order, and it reproduces the protocol's worked example frame by frame.
+
+## How a decision is made
+
+```
+TransformerBot.decide(GameState)                              bot/bot.py
+ ├─ observe            rebuild bets, contributions, positions from action_history  nlhe/obs.py
+ ├─ tracker            opponents' VPIP, raise, re-raise, aggression, fold-to-bet   nlhe/opponents.py
+ ├─ range model        per opponent: distribution over their 1,326 combos          nlhe/range_model.py
+ │                     -> pot share against all of them, read concentration         nlhe/reads.py
+ ├─ policy             transformer over the hand's tokens -> 6 action probabilities nlhe/policy.py
+ ├─ flop/turn, heads-up: pre-score our own betting for the river (0.6 s budget)
+ ├─ river, heads-up    our range by Bayes over the policy, theirs from the range
+ │                     model, then a CFR re-solve                                 nlhe/river.py
+ └─ legal_action       only actions in valid_actions; any exception checks or folds
+```
+
+The six actions are fold, check/call, three raise sizes and all-in. A raise of
+fraction f goes to the current bet plus f times the pot after calling, with
+f = 0.33, 0.75 and 1.25. Heads-up that gives opens of 2, 2.5 and 3.5 big blinds and
+bets of a third, three quarters and one and a quarter of the pot after the flop.
+
+## The transformer
+
+Each decision becomes up to 40 tokens: a state token, seven card slots (hole
+cards, flop, turn, river) and one token per entry in the hand's action history,
+blinds included. The state token carries the numbers that describe the spot now:
+street, pot and price, stacks and stack-to-pot ratio, position, players left to
+act, a Monte Carlo pot share against random hands (a table preflop), the made-hand
+class, board texture, and the six opponent-tendency features. That vector also
+goes straight to the output heads, so the present facts reach the decision without
+passing through attention. Each action token records who acted (us or an
+opponent, and their position), the street, the action type, its size relative to
+the pot and in big blinds, the actor's stack afterwards and an all-in flag. Suits
+are relabelled by order of appearance, so suit-isomorphic spots look the same.
+
+The network is a pre-LayerNorm encoder: width 64, 4 heads, 2 layers, 93 k
+parameters, with a policy head and a value head. It trains in PyTorch
+(`training/model_torch.py`) and runs in NumPy in the bot
+(`bot/nlhe/transformer.py`). A test checks that the two agree to within 2e-4 on
+random positions. One decision takes about 0.3 ms.
+
+## Training
+
+`training/ppo.py` runs clipped PPO on Apple MPS with eight rollout workers. The
+workers decide through the production path: the engine's wire payload, the SDK's
+`GameState` parser, the shared feature code and the NumPy model. Each table is a
+session of 20 to 150 hands with stacks carrying over, so the tendency features
+build up as they would in a match. Tables are heads-up three times in four,
+otherwise 3 to 6 seats, at depths from 8 to 250 big blinds. Sessions are
+self-play, play against snapshots of earlier weights, or play against rule bots
+in assorted styles. The independent rival described below is never a training
+opponent.
+
+The reward is chips won in the hand. When a heads-up hand ends in an all-in before
+the river, the realized runout is replaced by its expectation over the remaining
+cards (exact on the flop and turn, 2,000 samples preflop), which removes that luck
+from the learning signal without biasing it. Advantages use GAE with λ = 0.95
+within each player's decisions in a hand, and the entropy bonus decays from 0.02
+to 0.003. Throughput is about 18 k decisions per second on a 10-core M4.
+
+The blueprint trained for 155 iterations, about 15 M decisions. Field-bot sessions
+were cut from 25% to 10% at iteration 75, after it beat every field bot but still lost
+to the held-out rival. Measured head to head (1,000 duplicate pairs), iteration 95
+beat iteration 45 by +82 ± 56 bb/100, but iteration 150 against 95 was +2 ± 60, so
+training had plateaued and stopped.
+
+To measure exploitability, a copy of the policy was trained for 40 iterations only
+against the frozen iteration-150 policy. That exploiter beat it by +236 ± 92 bb/100.
+It folded 5% of the time preflop where the policy folds 33%, calling 60%, and then made
+small bets after the flop, which the policy folded to too often. Its margin is a lower
+bound on how exploitable the blueprint is within this action abstraction.
+
+The shipped policy continued from iteration 150 for 60 iterations with the range-read
+inputs, opponents given session personalities, and that exploiter in the opponent
+pool. Head to head it is even with iteration 150 (−25 ± 56), and paired against the
+rival and field bots every difference is within noise. It is harder to exploit: it
+breaks even against the old exploiter (+5 ± 94), and a fresh exploiter trained the
+same way beats it by +125 ± 60 bb/100, about half the earlier margin.
+
+## Range model
+
+`bot/nlhe/range_model.py` predicts one opponent's hole cards. Its input is the
+policy's token sequence for the current decision, a flag on each action that opponent
+took, a few facts about them now (position, stack, bet this street, share of the pot,
+whether they hold the betting lead) and up to 24 match-memory tokens
+(`bot/nlhe/memory.py`). Each memory token summarizes one earlier hand of that
+opponent: preflop entry and raising, per-street aggression and folds to bets, the
+largest bet relative to the pot, and, when their cards were shown, how strong the
+hand was. In a multiway pot the model runs once per opponent.
+
+The output is a distribution over combos, factored into a score per card and a score
+per starting-hand class. A first version with a free score per combo memorized its
+training sessions and got worse on held-out sessions every epoch; the factored head,
+dropout, randomly hidden memory tokens and early stopping fixed that.
+
+It is trained by supervised learning on simulated hands where everyone's cards are
+known (`training/train_range.py`). The loss is the cross-entropy of the actual combo
+plus the cross-entropy of its made-hand class on the board (pair, two pair, set and
+so on), so the model is rewarded for getting the strength picture right even when the
+exact cards are uncertain. Opponents in the data include copies of the policy with a
+personality fixed for the session (fold and aggression offsets, an honesty term that
+ties aggression to hand strength, a sizing preference), earlier checkpoints, the
+exploiter described above and rule bots. Sessions are split into train, validation
+and test sets, so no match appears in two of them.
+
+On 80 k held-out decisions from sessions the model never saw, it puts 6.92 nats of
+cross-entropy on the actual combo against 7.05 for a uniform guess (6.74 against 6.90
+on the river), and 0.896 nats on the made-hand class against 0.943 for the board's
+base rates. The reads are calibrated: the smallest set of combos holding 80% of the
+predicted probability contains the actual hand 78% of the time, and 50% sets 46% of
+the time. On the river, half the probability sits on about 270 of the roughly 1,000
+possible combos. When the opponent has bet or raised on the current street it
+predicts two pair or better 21.7% of the time against 24.8% actual, and 17.4% against
+15.3% when they have not. The direction is right and the separation is too small.
+
+A model trained without match memory scores the same (6.926 against 6.922, and 6.911
+against 6.907 after 12 or more remembered hands). So far the current hand's betting
+carries nearly all the information this model extracts; the memory stays in because
+it costs nothing in accuracy.
+
+Against real opponents the comparison is mixed. Heads-up from the flop on, scored by
+the probability given to the opponent's actual hand (nats, lower is better):
+
+| Opponent | Range model | Bayes over the policy | Uniform |
+| --- | --- | --- | --- |
+| Held-out rival | 6.77 | 6.88 | 6.95 |
+| Calling station | 6.95 | 7.08 | 6.95 |
+| Maniac | 6.99 | 7.28 | 6.96 |
+| Copy of the policy | 6.79 | 6.55 | 6.96 |
+
+Against a copy of itself the Bayes estimate wins, since it uses the exact opponent
+policy. Against the rival, which neither model has seen, the range model wins.
+Before per-opponent calibration (`bot/nlhe/calibration.py`), both methods scored
+worse than uniform against the station (7.00) and the maniac (7.20), because both
+read betting as strength. The calibrator scores every read of an opponent against the
+hands they later show down, under three versions of the read (as predicted, flattened
+halfway, uniform), and keeps a running posterior over the three for that opponent.
+Only hands that reach showdown are scored, which slows how fast the weights move
+but not which way they move.
+
+`bot/nlhe/reads.py` turns the predictions into three policy inputs: pot share
+against all opponents' ranges together (exact heads-up on the river, otherwise 64
+sampled deals with one combo per opponent and no shared cards), whether a read
+exists, and how concentrated it is. `play.py --reveal` prints the bot's read of your
+hand as you play.
+
+## River solver and opponent modeling
+
+`bot/nlhe/river_solver.py` runs Discounted CFR over all 1,326 hole-card combos at
+once. Card removal is exact: combos are sorted by strength, and the reach an
+opponent has on hands a combo beats is a prefix sum minus the prefix sums over
+combos sharing either card, plus the combo itself. In the polarized toy game it
+reproduces the theoretical bluff share B/(P+2B) and calling frequency P/(P+B).
+On full ranges, 300 iterations take about 0.35 s on an M4 and leave about 0.1% of
+the pot in exploitability.
+
+The opponent's range comes from the range model. Our own range comes from
+`bot/nlhe/ranges.py`: each of our earlier decisions is replayed through the engine to
+rebuild what we saw, and every combo we could hold is weighted by the policy's
+probability of the action we took, with a 5% floor. We know our own policy exactly,
+so this is the range an opponent who knew our strategy would assign us.
+
+The opponent is modelled from their match statistics compared with ours: logit
+offsets on folding and on aggressive actions, shrunk toward zero while the sample
+is small. These offsets are used twice. A bet from a player who bets more than we
+do counts as weaker evidence in their range. In the solve, the opponent is treated
+as a restricted Nash response (Johanson, Zinkevich and Bowling, 2007): with weight
+p they play their equilibrium strategy tilted by the offsets, and otherwise they
+play soundly. p is 0.85 times the confidence, which is hands seen divided by hands
+seen plus 30. In the toy game the hero's strategy barely moves below p of about
+0.6, and its worst-case cost there is under 0.3% of the pot, so the exploitation
+stays cheap.
+
+The solve starts from the current decision with the ranges taken as given and has
+no safety gadget, so it is an approximate equilibrium (or restricted response) of
+an abstracted river subgame, not of the whole game.
+
+## Evaluation
+
+`sim/harness.py` drives `chipzen.Bot` objects with the same messages and hook
+order as the SDK client. Each seat has private random streams, so a bot playing
+itself on mirrored decks scores exactly zero. `sim/evaluate.py` plays duplicate
+heads-up matches at 100 big blinds: the same decks twice with seats swapped, each
+pair counted as one unit for the 95% interval.
+
+The field (`field/styles.py`) holds the SDK's example bots (tight-aggressive,
+calling, random) and equity-threshold bots in six styles. `field/rival/` is a
+rule-based bot written separately from the protocol alone, with
+range-weighted equity, push/fold charts and positional ranges. It is kept out of
+training as a held-out opponent.
+
+Results for the shipped configuration (policy, calibrated range reads, gated river
+solver), heads-up duplicate at 100 big blinds, bb/100 with 95% intervals:
+
+| Opponent | bb/100 | Pairs |
+| --- | --- | --- |
+| Held-out rival (range-aware Monte Carlo) | +56 ± 85 | 600 |
+| SDK tight-aggressive example | +402 ± 190 | 400 |
+| SDK calling example | +1,555 ± 246 | 400 |
+| SDK random example | +1,869 ± 349 | 400 |
+| Nit | +143 ± 177 | 400 |
+| Tight-aggressive (equity thresholds) | +216 ± 182 | 400 |
+| Loose-aggressive | +225 ± 170 | 400 |
+| Push/fold | +278 ± 192 | 400 |
+| Maniac | +350 ± 150 | 600 |
+| Calling station | +835 ± 205 | 600 |
+
+It beats every threshold bot, including the ones that run Monte Carlo equity against
+random hands, and breaks even with the rival, which narrows ranges from the betting.
+In 200 heads-up freezeouts against the rival it won 96 (48% ± 7%), 49 hands per
+win on average.
+
+At a six-seat table with the rival, the tight-aggressive, loose-aggressive and
+calling-station bots and the SDK example, it finished first in 35 of 100 freezeouts
+(35% ± 9%, against an even share of 17%).
+
+The match length matters for reading these numbers. Treating a freezeout as a random
+walk with drift μ and standard deviation σ per hand from equal stacks of x chips, the
+chance of winning is about 1 / (1 + exp(-2μx/σ²)). With x = 100 big blinds and
+σ ≈ 10-13 big blinds per hand, winning 90% of matches takes an edge of roughly 110-190
+bb/100, the margin this bot has over the threshold bots. A 30 bb/100 edge, large
+against a competent opponent, gives about 60%.
+
+Decision time, measured on the M4's efficiency cores with nothing else running
+(150 hands against the rival): median 25 ms, maximum 1.38 s, with CPU time equal to
+wall time. River decisions spend their whole budget on solving by design; flop and
+turn decisions spend up to 0.6 s scoring our own range. Everything else takes a few
+milliseconds. The platform's 0.5 vCPU has not been measured directly.
+
+## Playing against it
+
+```sh
+python holdem/play.py              # heads-up, 100 big blinds each
+python holdem/play.py --reveal     # also show the bot's action probabilities and cards
+```
+
+## Entering it on Chipzen
+
+Remote play from your own machine, with an external-API token in `chipzen.toml`:
+
+```sh
+chipzen run-external holdem/bot/bot.py
+```
+
+A hosted (uploaded) bot is a container image built from `holdem/bot/`, following
+the SDK's IP-protected starter: the strategy modules are compiled with Cython and
+the image runs as a non-root user.
+
+```sh
+chipzen-sdk validate holdem/bot/ --check-connectivity
+cd holdem/bot && docker build -t holdem-transformer:v1 .
+docker run --rm --entrypoint id holdem-transformer:v1     # must not print uid=0
+docker save holdem-transformer:v1 | gzip > holdem-transformer.tar.gz
+```
+
+The validator passes, including the mock-server protocol checks, and the compiled
+modules play legally in local matches. The Docker image itself has not been built
+here.
+
+## Reproducing
+
+```sh
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install numpy==2.5.5 torch chipzen-bot==0.7.1 pytest
+pytest holdem/tests
+python holdem/training/build_tables.py                    # preflop equity table
+python holdem/training/ppo.py --out holdem/training/runs/v1 --iters 150
+python holdem/training/train_range.py --policy holdem/training/runs/v1/policy_0150.npz \
+    --out holdem/training/runs/range
+python holdem/training/ppo.py --out holdem/training/runs/v2 \
+    --init-from holdem/training/runs/v1/checkpoint.pt \
+    --range-model holdem/training/runs/range/range_memory.npz --tilt --iters 60
+cp holdem/training/runs/v2/policy_latest.npz holdem/bot/models/policy.npz
+cp holdem/training/runs/range/range_memory.npz holdem/bot/models/range.npz
+python holdem/sim/evaluate.py
+```
+
+The trained weights (`bot/models/policy.npz` and `bot/models/range.npz`) are not in
+the repository. The commands above are a shortened version of the runs described in
+Training, which also changed the session mix partway and seeded the opponent pool
+with earlier checkpoints and an exploiter (`--p-self`, `--p-pool`, `--pool-init`).
+The bot and its Dockerfile expect the weights in `bot/models/`.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `bot/` | The upload folder: `bot.py`, the `nlhe` package, `models/`, Dockerfile |
+| `bot/nlhe/` | Cards, evaluator, rules engine, features, transformer, ranges, river solver |
+| `training/` | PyTorch model, self-play rollouts, PPO, preflop table builder |
+| `sim/` | Match harness and duplicate evaluation |
+| `field/` | Opponent bots, including the held-out rival |
+| `tests/` | Engine, evaluator, harness, model equivalence, ranges and solver tests |
+| `play.py` | Terminal game against the bot |
+
+## Limitations
+
+- The policy's action abstraction has three raise sizes and all-in. The river
+  solver uses two pot fractions and all-in.
+- Only the river is re-solved. Flop and turn play is the policy alone.
+- The solve is not safe in the subgame-solving sense, and its exploitability is
+  measured inside its own subgame and abstraction.
+- The opponent model has two numbers per opponent and street type. It sees how
+  often a player folds or raises, not how their sizing or timing relates to hand
+  strength.
+- Latency was measured on the M4's efficiency cores, not on the platform's 0.5 vCPU.
+  River decisions are capped at about 1.5 s by deadlines checked during range
+  scoring and solving.
+- The solver gate's threshold was chosen after seeing results against the station
+  and the maniac, from a gap between their measured offsets (1.5-2.0) and those of
+  sound players (0.0-0.85). It has not been tested on a fresh set of opponents.
+
+## Next steps
+
+These are ordered by expected effect on match results.
+
+1. Real opponents. The range-aware Monte Carlo rival is the strongest opponent here,
+   and the bot only breaks even against it. Playing on Chipzen through
+   `chipzen run-external` would give real hand histories to profile (who folds to
+   what, which sizes mean what) and a field to add to training.
+2. League training with fresh exploiters. A newly trained exploiter still wins
+   +125 bb/100. Alternating rounds (train an exploiter against the current policy,
+   then train the policy against a pool that includes every exploiter so far) should
+   push that margin down round by round, and the margin is the measure.
+3. A training objective that converges. PPO stopped improving after about 100
+   iterations. Magnetic mirror descent (a KL penalty toward a slowly moving reference
+   policy) or deploying a time-averaged policy, as in NFSP, are the standard fixes for
+   last-iterate cycling in two-player zero-sum games.
+4. Capacity and actions. The policy has 93 k parameters and three raise sizes. A
+   wider, deeper model and more sizes (min-raise, half pot, pot, double pot) need more
+   rollout throughput, which scales with CPU cores.
+5. Endgames as teaching targets. River solves could train the policy's river
+   decisions and its value head, and a depth-limited turn solve could use the value
+   head at the river boundary.
+6. Match memory. It adds no measurable accuracy yet; per-opponent calibration does
+   the adapting. Raw past-hand action tokens instead of summaries, more varied
+   opponents and longer training are the next things to try.
+7. Deployment. Build the image, check it is under 200 MB, pass Chipzen review, and
+   read decision times and replays from real matches.
+

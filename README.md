@@ -6,6 +6,12 @@
 
 ## Overview
 
+`holdem/` holds a separate bot for standard no-limit Texas hold'em on
+[Chipzen](https://chipzen.ai): a transformer policy trained by self-play PPO, a
+transformer range model and a heads-up river solver. See
+[`holdem/README.md`](holdem/README.md). The rest of this README covers the three-card
+tournament bot.
+
 A no-limit hold'em tournament bot for a three-card variant with a hidden discard and a public
 reveal after the flop, built in one day for the No Limit 2026 poker-bot tournament (November 2026).
 Each scored round played thousands of eight-player sit-and-go tables across about 127 entries.
@@ -179,6 +185,7 @@ for this kind of competition are in [`docs/GAME_THEORY_LESSONS.md`](docs/GAME_TH
 | `research/` | Event-time model experiments (shove and per-seat call models, river likelihoods) and their outputs |
 | `reports/` | Per-version paired test reports and the leaderboard |
 | `tests/` | Unit and scenario tests, and the decision-equivalence check against the submitted c016 |
+| `holdem/` | The Chipzen hold'em bot, its training pipeline and evaluation tools ([README](holdem/README.md)) |
 
 ## Setup
 
