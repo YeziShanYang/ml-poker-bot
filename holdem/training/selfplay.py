@@ -46,6 +46,7 @@ from nlhe import actions as A  # noqa: E402
 from nlhe import evaluator as E  # noqa: E402
 from nlhe import features as F  # noqa: E402
 from nlhe import cards as C  # noqa: E402
+from nlhe.calibration import ReadCalibrator  # noqa: E402
 from nlhe.memory import MatchMemory  # noqa: E402
 from nlhe.obs import observe, opponents_in_hand  # noqa: E402
 from nlhe.range_model import RangeModel, canonical_combo_index, target_inputs  # noqa: E402
@@ -242,6 +243,7 @@ class Session:
                     self.tilts[s] = sample_tilt(rng)
         keep_memory = cfg.get("record_range") or cfg.get("range_model") is not None
         self.memory = MatchMemory(tables().preflop) if keep_memory else None
+        self.calibrators = {}  # observer seat -> ReadCalibrator, as each bot keeps its own
         self.tracker = Tracker()
         self.dealer = int(rng.integers(n))
         self.hand_number = 0
@@ -265,6 +267,8 @@ class Session:
                          self.hand_number)
         self.hand.bb = self.bb
         self.buffers = {}
+        for cal in self.calibrators.values():
+            cal.new_hand()
 
     def finish_hand(self, rng, store):
         hand = self.hand
@@ -280,6 +284,11 @@ class Session:
         if self.memory is not None:
             self.memory.update(hand.result, hand.dealer, -1, self.bb,
                                board=[C.name(c) for c in hand.full_board])
+        for observer, cal in self.calibrators.items():
+            for entry in hand.result["showdown"]:
+                if entry["seat"] != observer:
+                    a, b = hand.hole[entry["seat"]]
+                    cal.showdown(entry["seat"], int(C.COMBO_INDEX[a, b]))
         self.stacks = list(hand.stacks)
         self.dealer = next_dealer(self.stacks, self.dealer)
 
@@ -381,8 +390,12 @@ def rollout(job):
         if range_model is not None:
             users = [j for j, sess in enumerate(pending) if sess.agents[sess.hand.actor][0] != "B"]
             if users:
-                results = read_batch(range_model, [(obs[j], enc[j], pending[j].memory.tokens)
-                                                   for j in users], rng)
+                items = []
+                for j in users:
+                    sess = pending[j]
+                    cal = sess.calibrators.setdefault(sess.hand.actor, ReadCalibrator())
+                    items.append((obs[j], enc[j], sess.memory.tokens, cal))
+                results = read_batch(range_model, items, rng)
                 for j, (_, read) in zip(users, results):
                     if read is not None:
                         F.set_read(enc[j][1], enc[j][1][27], read)

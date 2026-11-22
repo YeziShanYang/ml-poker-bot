@@ -78,3 +78,25 @@ def test_tendency_bias_signs():
     fold, aggressive = tendency_bias(maniac, us, street=2)
     assert aggressive > 0 and fold < 0
     assert tendency_bias(us, us, street=1) == (0.0, 0.0)
+
+
+def test_calibrator_flattens_reads_that_miss_revealed_hands():
+    from nlhe.calibration import ReadCalibrator
+    live = np.ones(C.N_COMBOS, dtype=bool)
+    confident = np.full(C.N_COMBOS, 1e-4)
+    confident[:50] = 1.0
+    confident /= confident.sum()
+    cal = ReadCalibrator()
+    assert np.allclose(cal.weights(1), [0.6, 0.25, 0.15])
+    rng = np.random.default_rng(0)
+    for _ in range(15):  # the opponent keeps showing hands the read considered unlikely
+        cal.new_hand()
+        cal.adjust(1, confident)
+        cal.showdown(1, int(rng.integers(200, C.N_COMBOS)))
+    w = cal.weights(1)
+    assert w[2] > 0.9  # trust has moved to the uniform read
+    for _ in range(15):  # a different opponent whose hands match the read
+        cal.new_hand()
+        cal.adjust(2, confident)
+        cal.showdown(2, int(rng.integers(0, 50)))
+    assert cal.weights(2)[0] > 0.9

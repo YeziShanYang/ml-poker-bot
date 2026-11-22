@@ -109,21 +109,25 @@ def equity_vs_ranges(hole, board, ranges, rng, samples=EQUITY_SAMPLES):
 
 
 def read_batch(model, items, rng):
-    """items: list of (obs, enc, memory lookup: seat -> (memory, valid)).
+    """items: list of (obs, enc, memory lookup: seat -> (memory, valid), calibrator or None).
 
     Returns, per decision, ({opponent seat: range}, (pot share vs those ranges,
-    mean concentration))."""
+    mean concentration)). With a `calibration.ReadCalibrator`, each raw prediction is
+    recorded for later scoring and replaced by its calibrated version."""
     rows, owner = [], []
-    for i, (o, enc, memory_of) in enumerate(items):
+    for i, item in enumerate(items):
+        o, enc, memory_of = item[:3]
         for t in opponents_in_hand(o):
             rows.append((o, enc, t, memory_of(t)))
             owner.append((i, t))
     probs = predicted_ranges(model, rows)
     per = [dict() for _ in items]
     for (i, t), p in zip(owner, probs):
-        per[i][t] = p
+        calibrator = items[i][3] if len(items[i]) > 3 else None
+        per[i][t] = calibrator.adjust(t, p) if calibrator is not None else p
     out = []
-    for (o, _, _), ranges in zip(items, per):
+    for item, ranges in zip(items, per):
+        o = item[0]
         if not ranges:
             out.append((ranges, None))
             continue

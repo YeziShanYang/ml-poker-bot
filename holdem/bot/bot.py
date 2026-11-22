@@ -31,6 +31,8 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from nlhe.actions import to_chipzen  # noqa: E402
+from nlhe import cards as C  # noqa: E402
+from nlhe.calibration import ReadCalibrator  # noqa: E402
 from nlhe.memory import MatchMemory  # noqa: E402
 from nlhe.reads import read_batch  # noqa: E402
 from nlhe.obs import big_blind_from_history, observe, opponents_in_hand  # noqa: E402
@@ -76,6 +78,7 @@ class TransformerBot(Bot):
             from nlhe.range_model import RangeModel
             self.range_model = RangeModel(models / "range.npz")
         self.memory = MatchMemory(self.policy.tables.preflop)
+        self.calibrator = ReadCalibrator()
         self.my_seat = None
         self.dealer = None
         self.board = []
@@ -107,6 +110,7 @@ class TransformerBot(Bot):
         self.ante = int(config.get("ante", 0) or 0)
         self.tracker = Tracker()
         self.memory = MatchMemory(self.policy.tables.preflop)
+        self.calibrator = ReadCalibrator()
         if "your_seat" in match_info:
             self.my_seat = int(match_info["your_seat"])
 
@@ -117,6 +121,7 @@ class TransformerBot(Bot):
         state = message.get("state") or {}
         self.dealer = state.get("dealer_seat")
         self.board = []
+        self.calibrator.new_hand()
         super().on_round_start(message)
 
     def on_phase_change(self, message):
@@ -128,6 +133,11 @@ class TransformerBot(Bot):
             self.tracker.update(result.get("action_history") or [])
             me = self.my_seat if self.my_seat is not None else -1
             self.memory.update(result, self.dealer, me, self.big_blind or 1, board=self.board)
+            for entry in result.get("showdown") or []:
+                cards = entry.get("hole_cards") or []
+                if entry.get("seat") != me and len(cards) == 2:
+                    a, b = C.parse(cards[0]), C.parse(cards[1])
+                    self.calibrator.showdown(entry["seat"], int(C.COMBO_INDEX[a, b]))
         except Exception:  # noqa: BLE001
             self.stats["errors"] += 1
 
@@ -161,7 +171,8 @@ class TransformerBot(Bot):
         """The range model's read of every opponent in the hand.
 
         Returns ({seat: range}, (pot share against them, concentration)), or None."""
-        ranges, read = read_batch(self.range_model, [(o, enc, self.memory.tokens)],
+        ranges, read = read_batch(self.range_model,
+                                  [(o, enc, self.memory.tokens, self.calibrator)],
                                   self.policy.rng)[0]
         return (ranges, read) if read is not None else None
 
