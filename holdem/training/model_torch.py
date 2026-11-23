@@ -347,3 +347,59 @@ def export_query_npz(model, path):
                   cfg_pub_layers=np.int64(m.cfg["pub_layers"]),
                   cfg_hand_layers=np.int64(len(m.cross)))
     np.savez(path, **arrays)
+
+
+def load_query_npz(model, path):
+    """Load weights written by `export_query_npz` back into a HandQueryPolicy."""
+    data = np.load(path, allow_pickle=False)
+    t = lambda k: torch.as_tensor(data[k])  # noqa: E731
+    m = model
+    pairs = [(m.card_emb.weight, "card_emb"), (m.kind_emb.weight, "kind_emb"), (m.pos_emb, "pos_emb"),
+             (m.pub_in.weight, "pub_w"), (m.pub_in.bias, "pub_b"), (m.act_in.weight, "act_w"),
+             (m.act_in.bias, "act_b"), (m.hand_cards.weight, "hcard_w"), (m.hand_cards.bias, "hcard_b"),
+             (m.ln_mem.weight, "lnm_w"), (m.ln_mem.bias, "lnm_b"), (m.lnf.weight, "lnf_w"),
+             (m.lnf.bias, "lnf_b"), (m.pol.weight, "pol_w"), (m.pol.bias, "pol_b"),
+             (m.val.weight, "val_w"), (m.val.bias, "val_b"), (m.hand_in.bias, "hand_b")]
+    for i, b in enumerate(m.blocks):
+        p = f"l{i}_"
+        pairs += [(b.ln1.weight, p + "ln1_w"), (b.ln1.bias, p + "ln1_b"), (b.qkv.weight, p + "qkv_w"),
+                  (b.qkv.bias, p + "qkv_b"), (b.out.weight, p + "out_w"), (b.out.bias, p + "out_b"),
+                  (b.ln2.weight, p + "ln2_w"), (b.ln2.bias, p + "ln2_b"), (b.ff1.weight, p + "ff1_w"),
+                  (b.ff1.bias, p + "ff1_b"), (b.ff2.weight, p + "ff2_w"), (b.ff2.bias, p + "ff2_b")]
+    for i, b in enumerate(m.cross):
+        p = f"x{i}_"
+        pairs += [(b.ln_q.weight, p + "lnq_w"), (b.ln_q.bias, p + "lnq_b"), (b.q.weight, p + "q_w"),
+                  (b.q.bias, p + "q_b"), (b.kv.weight, p + "kv_w"), (b.kv.bias, p + "kv_b"),
+                  (b.out.weight, p + "out_w"), (b.out.bias, p + "out_b"), (b.ln2.weight, p + "ln2_w"),
+                  (b.ln2.bias, p + "ln2_b"), (b.ff1.weight, p + "ff1_w"), (b.ff1.bias, p + "ff1_b"),
+                  (b.ff2.weight, p + "ff2_w"), (b.ff2.bias, p + "ff2_b")]
+    with torch.no_grad():
+        for param, key in pairs:
+            param.copy_(t(key))
+        # Hand-feature inputs may have been added since the file was written: new columns
+        # (and their head columns) start at zero, which keeps the old outputs.
+        hw = t("hand_w")
+        m.hand_in.weight.zero_()
+        m.hand_in.weight[:, :hw.shape[1]] = hw
+        hd = t("head_w")
+        d = m.cfg["d"]
+        from nlhe.query_features import F_PUBLIC
+        old_hand = hd.shape[1] - 2 * d - F_PUBLIC
+        m.head.weight.zero_()
+        m.head.weight[:, :2 * d + F_PUBLIC + old_hand] = hd
+        m.head.bias.copy_(t("head_b"))
+
+
+def export_policy(model, path):
+    """Write either architecture's NumPy weights."""
+    if isinstance(model, HandQueryPolicy):
+        export_query_npz(model, path)
+    else:
+        export_npz(model, path)
+
+
+def policy_bytes(model):
+    import io
+    buf = io.BytesIO()
+    export_policy(model, buf)
+    return buf.getvalue()

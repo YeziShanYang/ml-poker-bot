@@ -53,6 +53,7 @@ from nlhe.range_model import RangeModel, canonical_combo_index, target_inputs  #
 from nlhe.reads import read_batch  # noqa: E402
 from nlhe.query_features import canonical_hands, hand_features, public_inputs  # noqa: E402
 from nlhe.opponents import Tracker  # noqa: E402
+from nlhe.query_model import QueryModel  # noqa: E402
 from nlhe.transformer import Transformer, masked_softmax  # noqa: E402
 from sim.engine import Hand, next_dealer  # noqa: E402
 
@@ -78,11 +79,11 @@ def sample_tilt(rng):
             float(rng.normal(0, 0.7)))
 
 
-def apply_tilt(logits, numeric, tilt):
+def apply_tilt(logits, eq_hu, tilt):
     fold, aggressive, honesty, size = tilt
     out = logits.copy()
     out[:, A.FOLD] += fold
-    strength = (numeric[:, 27] - 0.5) * 2.0  # equity vs one random hand, centred
+    strength = (eq_hu - 0.5) * 2.0  # equity vs one random hand, centred
     out[:, A.SMALL:A.ALLIN + 1] += (aggressive + honesty * strength)[:, None]
     out[:, A.SMALL] -= size
     out[:, A.LARGE] += size
@@ -145,8 +146,7 @@ class Store:
     """Training samples from learner decisions, with GAE filled in at hand end."""
 
     def __init__(self):
-        self.cols = {k: [] for k in ("cards", "numeric", "actions", "action_valid", "mask",
-                                     "act", "logp", "value", "street")}
+        self.cols = {k: [] for k in ("mask", "act", "logp", "value", "street")}
         self.adv = []
         self.ret = []
         self.done = 0
@@ -168,13 +168,15 @@ class Store:
         for k, v in row.items():
             r.setdefault(k, []).append(v)
 
-    def add(self, enc, act, logp, value, street):
-        cards, numeric, actions, action_valid, mask = enc
+    def add(self, inputs, mask, act, logp, value, street):
+        """`inputs`: the learner's model inputs by name (transformer or hand-query)."""
         c = self.cols
-        c["cards"].append(cards.astype(np.int8))
-        c["numeric"].append(numeric)
-        c["actions"].append(actions.astype(np.float16))
-        c["action_valid"].append(action_valid)
+        for k, v in inputs.items():
+            if k in ("cards", "board", "hand_cards"):
+                v = v.astype(np.int8)
+            elif k == "actions":
+                v = v.astype(np.float16)
+            c.setdefault(k, []).append(v)
         c["mask"].append(mask)
         c["act"].append(act)
         c["logp"].append(logp)
@@ -340,13 +342,32 @@ def range_records(sess, o, enc, seat):
     return rows
 
 
+def load_model(weights):
+    """A transformer policy or a hand-query policy, recognized from its weight names."""
+    files = np.load(io.BytesIO(weights), allow_pickle=False).files
+    return QueryModel(io.BytesIO(weights)) if "hcard_w" in files else Transformer(io.BytesIO(weights))
+
+
+TRANSFORMER_INPUTS = ("cards", "numeric", "actions", "action_valid")
+QUERY_INPUTS = ("board", "pub", "actions", "action_valid", "hand_cards", "hand_feats")
+
+
+def query_inputs(o, enc_j, eq_j, opponent):
+    """Hand-query inputs for the acting hand, with the range read from `enc_j` if any."""
+    board, pub, actions, valid, mask = public_inputs(o, opponent)
+    read = (enc_j[1][52], enc_j[1][54]) if enc_j[1][53] > 0 else None
+    cards = canonical_hands([o.hole], o.board)[0]
+    feats = hand_features([o.hole], o.board, eq_j[0], eq_j[1], read)[0]
+    return (board, pub, actions, valid, cards, feats), mask
+
+
 def rollout(job):
     """Play until `target` learner decisions have finished hands. Returns arrays + stats."""
     weights, pool_weights, seed, target, cfg = job
     cfg = dict(DEFAULT_CFG, **(cfg or {}))
     rng = np.random.default_rng(seed)
-    learner = Transformer(io.BytesIO(weights))
-    pool = [Transformer(io.BytesIO(w)) for w in pool_weights]
+    learner = load_model(weights)
+    pool = [load_model(w) for w in pool_weights]
     range_model = RangeModel(io.BytesIO(cfg["range_model"])) if cfg.get("range_model") else None
     store = Store()
     sessions = []
@@ -412,20 +433,30 @@ def rollout(job):
             groups.setdefault(("L", 0) if kind == "L" else ("P", ref), []).append(j)
         for (kind, ref), idx in groups.items():
             model = learner if kind == "L" else pool[ref]
-            cols = [np.stack([enc[j][k] for j in idx]) for k in range(5)]
-            logits, values = model.forward(cols[0], cols[1], cols[2], cols[3])
+            if isinstance(model, QueryModel):
+                built = [query_inputs(obs[j], enc[j], eq[j], enc_opp[j]) for j in idx]
+                names = QUERY_INPUTS
+                inputs = [np.stack([b[0][k] for b in built]) for k in range(6)]
+                masks = np.stack([b[1] for b in built])
+                eq_hu = inputs[5][:, 1]
+            else:
+                names = TRANSFORMER_INPUTS
+                inputs = [np.stack([enc[j][k] for j in idx]) for k in range(4)]
+                masks = np.stack([enc[j][4] for j in idx])
+                eq_hu = inputs[1][:, 27]
+            logits, values = model.forward(*inputs)
             if kind == "P":
                 tilted = [pending[j].tilts.get(pending[j].hand.actor) for j in idx]
                 if any(t is not None for t in tilted):
                     for r, t in enumerate(tilted):
                         if t is not None:
-                            logits[r:r + 1] = apply_tilt(logits[r:r + 1], cols[1][r:r + 1], t)
-            probs = masked_softmax(logits, cols[4])
+                            logits[r:r + 1] = apply_tilt(logits[r:r + 1], eq_hu[r:r + 1], t)
+            probs = masked_softmax(logits, masks)
             u = rng.random(len(idx))
             choice = (u[:, None] > np.cumsum(probs, axis=1)).sum(axis=1)
             for r, j in enumerate(idx):
                 a = int(choice[r])
-                if a >= A.N_ACTIONS or not cols[4][r, a]:
+                if a >= A.N_ACTIONS or not masks[r, a]:
                     a = int(np.argmax(probs[r]))
                 sess = pending[j]
                 o = obs[j]
@@ -434,14 +465,16 @@ def rollout(job):
                     if cfg.get("record_range"):
                         for row in range_records(sess, o, enc[j], seat):
                             store.add_range(enc[j], o.street, row)
-                    k = store.add(enc[j], a, float(np.log(max(probs[r, a], 1e-12))),
-                                  float(values[r]), o.street)
+                    k = store.add({nm: inputs[c][r] for c, nm in enumerate(names)}, masks[r], a,
+                                  float(np.log(max(probs[r, a], 1e-12))), float(values[r]), o.street)
                     if cfg.get("record_query"):
                         board, pub, _, _, _ = public_inputs(o, enc_opp[j])
                         store.add_query({
                             "board": board.astype(np.int8), "pub": pub,
                             "hand_cards": canonical_hands([o.hole], o.board)[0].astype(np.int8),
-                            "hand_feats": hand_features([o.hole], o.board, eq[j][0], eq[j][1])[0],
+                            "hand_feats": hand_features(
+                                [o.hole], o.board, eq[j][0], eq[j][1],
+                                (enc[j][1][52], enc[j][1][54]) if enc[j][1][53] > 0 else None)[0],
                             "teacher": probs[r].astype(np.float32), "session": sess.uid,
                         })
                     sess.buffers.setdefault(seat, []).append(k)

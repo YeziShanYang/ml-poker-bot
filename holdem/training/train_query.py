@@ -51,10 +51,22 @@ def generate(teacher, pool, range_model, decisions, workers, seed):
     return data
 
 
-def to_device(data, idx, device):
+READ_DROPOUT = 0.3  # share of training rows whose range read is hidden
+
+
+def to_device(data, idx, device, rng=None):
     out = {}
     for k in INPUTS + ("mask", "teacher", "ret"):
         v = data[k][idx]
+        if k == "hand_feats" and rng is not None:
+            # Hide the read on some rows (slot back to equity vs a random hand, flag 0) so
+            # the network also plays without one, as when it models an opponent's past
+            # decisions for range estimation.
+            v = v.copy()
+            hide = rng.random(len(v)) < READ_DROPOUT
+            v[hide, 12] = v[hide, 1]
+            v[hide, 13] = 0.0
+            v[hide, 14] = 0.0
         if v.dtype == np.float16:
             v = v.astype(np.float32)
         if k in ("board", "hand_cards"):
@@ -100,7 +112,7 @@ def train(data, splits, device, head, epochs, batch, lr, seed):
         model.train()
         order = rng.permutation(splits["train"])
         for start in range(0, len(order) - batch + 1, batch):
-            ce, _, _, _, vl = losses(model, to_device(data, order[start:start + batch], device))
+            ce, _, _, _, vl = losses(model, to_device(data, order[start:start + batch], device, rng))
             loss = ce.mean() + 0.5 * vl.mean()
             opt.zero_grad()
             loss.backward()

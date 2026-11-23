@@ -19,6 +19,7 @@ class QueryModel:
         self.heads = int(data["cfg_heads"])
         self.pub_layers = int(data["cfg_pub_layers"])
         self.hand_layers = int(data["cfg_hand_layers"])
+        self.n_hand = self.w["hand_w"].shape[1]  # older models read fewer hand features
 
     def encode(self, board, pub, actions, action_valid):
         """Public memory (B, T, d) and its attention offsets (B, 1, 1, T)."""
@@ -39,6 +40,7 @@ class QueryModel:
     def decode(self, mem, neg, pub, hand_cards, hand_feats):
         """mem (B,T,d); hand_cards (B,N,2); hand_feats (B,N,F) -> logits (B,N,A), value (B,N)."""
         w = self.w
+        hand_feats = hand_feats[..., :self.n_hand]
         B, N = hand_cards.shape[:2]
         d, H = self.d, self.heads
         dh = d // H

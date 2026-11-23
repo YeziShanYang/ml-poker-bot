@@ -48,8 +48,8 @@ VALUE_SCALE = 20.0  # the value head predicts big blinds / 20 (training REWARD_S
 class QueryPolicy(Policy):
     """The hand-query network as the deciding policy (same interface as `Policy`).
 
-    Range reads are not inputs of this network; a `reader` is still called so the
-    river solver gets the opponent's predicted range."""
+    The `reader`'s read (pot share against the opponent's predicted range and its
+    concentration) is a per-hand input; its ranges are passed back for the solver."""
 
     def __init__(self, model_path, tables_path, seed=None):
         from .query_model import QueryModel
@@ -61,15 +61,14 @@ class QueryPolicy(Policy):
         from .query_features import canonical_hands, hand_features, public_inputs
         eq_multi, eq_hu = F.equity_pair(o, self.tables, self.rng)
         board, pub, actions, valid, mask = public_inputs(o, opponent)
+        predicted, read = None, None
+        if reader is not None:
+            result = reader(o, F.encode(o, eq_multi, eq_hu, opponent))
+            if result is not None:
+                predicted, read = result
         cards = canonical_hands([o.hole], o.board)
-        feats = hand_features([o.hole], o.board, eq_multi, eq_hu)
+        feats = hand_features([o.hole], o.board, eq_multi, eq_hu, read)
         logits, value = self.model.forward(board[None], pub[None], actions[None], valid[None],
                                            cards, feats)
         probs = masked_softmax(logits, mask[None])[0]
-        predicted = None
-        if reader is not None:
-            enc = F.encode(o, eq_multi, eq_hu, opponent)
-            result = reader(o, enc)
-            if result is not None:
-                predicted = result[0]
         return probs, float(value[0]) * VALUE_SCALE, (board, pub, actions, valid, mask), predicted

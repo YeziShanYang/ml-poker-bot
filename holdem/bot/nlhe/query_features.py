@@ -27,7 +27,7 @@ from .actions import legal_mask
 HAND_DEPENDENT = (26, 27) + tuple(range(28, 37)) + (40,)
 PUBLIC_IDX = np.array([i for i in range(52) if i not in HAND_DEPENDENT])
 F_PUBLIC = len(PUBLIC_IDX)  # 40
-F_HAND = 12
+F_HAND = 15  # pot shares (2), made-hand class (9), flush draw, range read (3)
 RUNOUTS = 16
 CARD_COMBOS = np.array([np.flatnonzero(C.CARD_IN_COMBO[c]) for c in range(52)])  # (52, 51)
 
@@ -85,12 +85,20 @@ def _draws_and_classes(holes, board):
     return feats
 
 
-def hand_features(holes, board, eq_multi, eq_hu):
-    """(N, F_HAND) from precomputed pot shares."""
+def hand_features(holes, board, eq_multi, eq_hu, read=None):
+    """(N, F_HAND) from precomputed pot shares.
+
+    `read` is (pot share against the opponent's predicted range, its concentration)
+    for the hand being played, or None when there is no read (then the slot holds the
+    pot share against a random hand and the flag is 0, as in `features.set_read`)."""
     out = np.zeros((len(holes), F_HAND), dtype=np.float32)
     out[:, 0] = eq_multi
     out[:, 1] = eq_hu
-    out[:, 2:] = _draws_and_classes(np.asarray(holes, dtype=np.int64), list(board))
+    out[:, 2:12] = _draws_and_classes(np.asarray(holes, dtype=np.int64), list(board))
+    if read is None:
+        out[:, 12] = eq_hu
+    else:
+        out[:, 12], out[:, 13], out[:, 14] = read[0], 1.0, read[1]
     return out
 
 

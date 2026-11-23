@@ -25,23 +25,29 @@ for _p in (HOLDEM / "bot", HOLDEM):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from training.model_torch import (PolicyTransformer, export_npz, load_widened,  # noqa: E402
-                                  numpy_weights)
+from training.model_torch import (HandQueryPolicy, PolicyTransformer, export_policy,  # noqa: E402
+                                  load_query_npz, load_widened, policy_bytes)
 from training.selfplay import REWARD_SCALE, rollout  # noqa: E402
 
 
-def to_device(data, device):
-    return {
-        "cards": torch.as_tensor(data["cards"].astype(np.int64), device=device),
-        "numeric": torch.as_tensor(data["numeric"], device=device),
-        "actions": torch.as_tensor(data["actions"].astype(np.float32), device=device),
-        "action_valid": torch.as_tensor(data["action_valid"], device=device),
-        "mask": torch.as_tensor(data["mask"], device=device),
-        "act": torch.as_tensor(data["act"].astype(np.int64), device=device),
-        "logp": torch.as_tensor(data["logp"].astype(np.float32), device=device),
-        "adv": torch.as_tensor(data["adv"], device=device),
-        "ret": torch.as_tensor(data["ret"], device=device),
-    }
+TRANSFORMER_INPUTS = ("cards", "numeric", "actions", "action_valid")
+QUERY_INPUTS = ("board", "pub", "actions", "action_valid", "hand_cards", "hand_feats")
+
+
+def input_names(model):
+    return QUERY_INPUTS if isinstance(model, HandQueryPolicy) else TRANSFORMER_INPUTS
+
+
+def to_device(data, device, names):
+    out = {}
+    for k in names + ("mask", "act", "logp", "adv", "ret"):
+        v = data[k]
+        if k in ("cards", "board", "hand_cards", "act"):
+            v = v.astype(np.int64)
+        elif v.dtype in (np.float16, np.float64):
+            v = v.astype(np.float32)
+        out[k] = torch.as_tensor(v, device=device)
+    return out
 
 
 def ppo_update(model, opt, data, args, entropy_coef):
@@ -55,8 +61,7 @@ def ppo_update(model, opt, data, args, entropy_coef):
         batches = 0
         for start in range(0, n, args.minibatch):
             i = perm[start:start + args.minibatch]
-            logits, value = model(data["cards"][i], data["numeric"][i], data["actions"][i],
-                                  data["action_valid"][i])
+            logits, value = model(*(data[k][i] for k in input_names(model)))
             logits = logits.masked_fill(~data["mask"][i], -1e9)
             logp_all = Fn.log_softmax(logits, dim=-1)
             logp = logp_all.gather(1, data["act"][i][:, None])[:, 0]
@@ -151,13 +156,22 @@ def main():
     ap.add_argument("--layers", type=int, default=2)
     ap.add_argument("--heads", type=int, default=4)
     ap.add_argument("--ff", type=int, default=128)
+    ap.add_argument("--arch", choices=("transformer", "query"), default="transformer")
+    ap.add_argument("--init-npz", default=None, help="start a hand-query policy from exported weights")
+    ap.add_argument("--ema", type=float, default=0.0,
+                    help="per-iteration weight moving average; snapshots and exports use it")
     args = ap.parse_args()
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     device = "mps" if torch.backends.mps.is_available() else "cpu"
     torch.manual_seed(args.seed)
-    model = PolicyTransformer(d=args.d, heads=args.heads, layers=args.layers, ff=args.ff)
+    if args.arch == "query":
+        model = HandQueryPolicy(d=args.d, heads=args.heads, ff=args.ff)
+        if args.init_npz:
+            load_query_npz(model, args.init_npz)
+    else:
+        model = PolicyTransformer(d=args.d, heads=args.heads, layers=args.layers, ff=args.ff)
     start_iter = 0
     pool = []
     if args.resume:
@@ -175,6 +189,9 @@ def main():
         frozen = [Path(f).read_bytes() for f in args.frozen_opponents.split(",")]
         pool = frozen
     model.to(device)
+    import copy
+    ema_model = copy.deepcopy(model).cpu()
+    ema_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
     opt = torch.optim.Adam(model.parameters(), lr=args.lr)
     if args.resume and "opt" in ck:
         opt.load_state_dict(ck["opt"])
@@ -185,7 +202,7 @@ def main():
     with ctx.Pool(args.workers) as workers:
         for it in range(start_iter, args.iters):
             t0 = time.time()
-            weights = numpy_weights(model)
+            weights = policy_bytes(model)
             chosen = [pool[int(j)] for j in rng.choice(len(pool), size=min(4, len(pool)), replace=False)] if pool else []
             cfg = {"tables": args.tables, "p_self": args.p_self, "p_pool": args.p_pool,
                    "p_heads_up": args.p_heads_up, "tilt": args.tilt, "range_model": range_bytes}
@@ -197,7 +214,13 @@ def main():
             frac = min(1.0, it / max(1, args.iters - 1))
             entropy_coef = args.entropy_start + frac * (args.entropy_end - args.entropy_start)
             model.train()
-            stats = ppo_update(model, opt, to_device(data, device), args, entropy_coef)
+            stats = ppo_update(model, opt, to_device(data, device, input_names(model)), args, entropy_coef)
+            if args.ema > 0:
+                with torch.no_grad():
+                    for k, v in model.state_dict().items():
+                        if v.dtype.is_floating_point:
+                            ema_state[k].mul_(args.ema).add_(v.detach().cpu(), alpha=1 - args.ema)
+                ema_model.load_state_dict(ema_state)
             t2 = time.time()
             record = {
                 "iter": it, "samples": int(len(data["act"])),
@@ -214,13 +237,18 @@ def main():
             print(f"it {it} n={record['samples']} roll {record['rollout_s']}s learn {record['learn_s']}s "
                   f"ent {stats['ent']:.3f} kl {stats['kl']:.4f} vl {stats['vl']:.3f} | {field}", flush=True)
             if (it + 1) % args.snapshot == 0:
+                snap = policy_bytes(ema_model) if args.ema > 0 else weights
                 if frozen is None:
-                    pool.append(weights)
+                    pool.append(snap)
                     pool = pool[-args.pool_size:]
-                export_npz(model, out / f"policy_{it + 1:04d}.npz")
+                export_policy(model, out / f"policy_{it + 1:04d}.npz")
+                if args.ema > 0:
+                    export_policy(ema_model, out / f"policy_ema_{it + 1:04d}.npz")
                 torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "iter": it,
                             "pool": pool, "cfg": model.cfg}, out / "checkpoint.pt")
-            export_npz(model, out / "policy_latest.npz")
+            export_policy(model, out / "policy_latest.npz")
+            if args.ema > 0:
+                export_policy(ema_model, out / "policy_ema_latest.npz")
 
 
 if __name__ == "__main__":
