@@ -12,3 +12,5 @@ hand-history/
 # Trained hold'em weights are kept out of the repository.
 holdem/bot/models/policy.npz
 holdem/bot/models/range.npz
+
+holdem/bot/models/query.npz

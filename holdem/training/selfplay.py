@@ -51,6 +51,7 @@ from nlhe.memory import MatchMemory  # noqa: E402
 from nlhe.obs import observe, opponents_in_hand  # noqa: E402
 from nlhe.range_model import RangeModel, canonical_combo_index, target_inputs  # noqa: E402
 from nlhe.reads import read_batch  # noqa: E402
+from nlhe.query_features import canonical_hands, hand_features, public_inputs  # noqa: E402
 from nlhe.opponents import Tracker  # noqa: E402
 from nlhe.transformer import Transformer, masked_softmax  # noqa: E402
 from sim.engine import Hand, next_dealer  # noqa: E402
@@ -67,6 +68,7 @@ DEFAULT_CFG = {
     "small_blind": 5, "big_blind": 10,
     "tilt": False, "record_range": False,
     "range_model": None,  # bytes of a range-model .npz: adds range-read features heads-up
+    "record_query": False,  # also store hand-query inputs and the full action distribution
 }
 
 
@@ -150,6 +152,11 @@ class Store:
         self.done = 0
         self.stats = {}
         self.range_cols = {}
+        self.query_cols = {}
+
+    def add_query(self, row):
+        for k, v in row.items():
+            self.query_cols.setdefault(k, []).append(v)
 
     def add_range(self, enc, street, row):
         r = self.range_cols
@@ -385,8 +392,8 @@ def rollout(job):
                                              dealer_seat=hand.dealer)
             obs.append(observe(gs, sess.bb))
         eq = F.equity_batch([F.equity_request(o) for o in obs], tables(), rng)
-        enc = [F.encode(o, e[0], e[1], sess.tracker.features(opponents_in_hand(o)))
-               for o, e, sess in zip(obs, eq, pending)]
+        enc_opp = [sess.tracker.features(opponents_in_hand(o)) for o, sess in zip(obs, pending)]
+        enc = [F.encode(o, e[0], e[1], f) for o, e, f in zip(obs, eq, enc_opp)]
         if range_model is not None:
             users = [j for j, sess in enumerate(pending) if sess.agents[sess.hand.actor][0] != "B"]
             if users:
@@ -429,6 +436,14 @@ def rollout(job):
                             store.add_range(enc[j], o.street, row)
                     k = store.add(enc[j], a, float(np.log(max(probs[r, a], 1e-12))),
                                   float(values[r]), o.street)
+                    if cfg.get("record_query"):
+                        board, pub, _, _, _ = public_inputs(o, enc_opp[j])
+                        store.add_query({
+                            "board": board.astype(np.int8), "pub": pub,
+                            "hand_cards": canonical_hands([o.hole], o.board)[0].astype(np.int8),
+                            "hand_feats": hand_features([o.hole], o.board, eq[j][0], eq[j][1])[0],
+                            "teacher": probs[r].astype(np.float32), "session": sess.uid,
+                        })
                     sess.buffers.setdefault(seat, []).append(k)
                 name, amount = A.to_chipzen(o, a)
                 sess.hand.act(seat, name, amount)
@@ -439,6 +454,10 @@ def rollout(job):
         for idxs in sess.buffers.values():
             finished[idxs] = False
     data = {k: v[finished] for k, v in data.items()}
+    if cfg.get("record_query"):
+        q = {k: np.stack(v) if isinstance(v[0], np.ndarray) else np.array(v)
+             for k, v in store.query_cols.items()}
+        data["query"] = {k: v[finished] for k, v in q.items()}
     if cfg.get("record_range"):
         data["range"] = {k: np.stack(v) if isinstance(v[0], np.ndarray) else np.array(v)
                          for k, v in store.range_cols.items()}

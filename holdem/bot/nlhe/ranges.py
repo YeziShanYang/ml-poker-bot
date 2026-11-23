@@ -122,6 +122,7 @@ class RangeEstimator:
         self.policy = policy
         self.cache = {}
         self.hand_key = None
+        self.chunk = CHUNK
 
     def reset(self, hand_key):
         if hand_key != self.hand_key:
@@ -182,10 +183,10 @@ class RangeEstimator:
             like = table[C.COMBO_CLASS]
         else:
             rows = np.flatnonzero(live & ~C.blocked_mask(view.board))
-            for start in range(0, len(rows), CHUNK):
+            for start in range(0, len(rows), self.chunk):
                 if deadline is not None and start and time.perf_counter() > deadline:
                     return like, False
-                part = rows[start:start + CHUNK]
+                part = rows[start:start + self.chunk]
                 holes = [tuple(int(x) for x in C.COMBOS[r]) for r in part]
                 probs = self._probs(view, holes, opponent, bias)
                 like[part] = EPS + (1 - EPS) * probs[:, action]
@@ -236,3 +237,29 @@ class RangeEstimator:
 
 __all__ = ["RangeEstimator", "replay_views", "tendency_bias", "observed_action",
            "CALL", "MEDIUM", "LARGE"]
+
+
+class QueryRangeEstimator(RangeEstimator):
+    """The same Bayes ranges, with action probabilities from the hand-query network.
+
+    For each past decision the public state is encoded once and every candidate hand
+    is scored in one batched pass (`query_model.QueryModel`), instead of one full
+    forward pass per hand."""
+
+    def __init__(self, policy, query_model):
+        super().__init__(policy)
+        self.query = query_model
+        self.chunk = C.N_COMBOS  # one batched pass covers every hand
+
+    def _probs(self, view, holes, opponent, bias):
+        from .query_features import all_hand_inputs, public_inputs
+        board, pub, actions, valid, mask = public_inputs(view, opponent)
+        hcards, hfeats = all_hand_inputs(view, np.asarray(holes, dtype=np.int64),
+                                         self.policy.tables, self.policy.rng)
+        mem, neg = self.query.encode(board[None], pub[None], actions[None], valid[None])
+        logits, _ = self.query.decode(mem, neg, pub[None], hcards[None], hfeats[None])
+        logits = logits[0]
+        fold_bias, aggressive_bias = bias
+        logits[:, FOLD] += fold_bias
+        logits[:, SMALL:ALLIN + 1] += aggressive_bias
+        return masked_softmax(logits, np.broadcast_to(mask, logits.shape))

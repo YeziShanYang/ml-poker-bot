@@ -78,9 +78,17 @@ def legal_action(state, name, amount):
 
 class TransformerBot(Bot):
     def __init__(self, models=None, seed=None, solver=True, verbose=False, summary=True,
-                 range_model=True):
+                 range_model=True, query=True):
         models = Path(models) if models else HERE / "models"
-        self.policy = Policy(models / "policy.npz", models / "tables.npz", seed=seed)
+        # The hand-query network, when present, decides; it also gives exact one-pass
+        # Bayes ranges over our own policy for the river solver.
+        self.query_model = None
+        if query and (models / "query.npz").exists():
+            from nlhe.policy import QueryPolicy
+            self.policy = QueryPolicy(models / "query.npz", models / "tables.npz", seed=seed)
+            self.query_model = self.policy.model
+        else:
+            self.policy = Policy(models / "policy.npz", models / "tables.npz", seed=seed)
         self.range_model = None
         if range_model and (models / "range.npz").exists():
             from nlhe.range_model import RangeModel
@@ -100,6 +108,9 @@ class TransformerBot(Bot):
                 from nlhe.river import RiverPlayer
                 self.river = RiverPlayer(self.policy)
                 self.river.opponent_from_model = self.range_model is not None
+                if self.query_model is not None:
+                    from nlhe.ranges import QueryRangeEstimator
+                    self.river.ranges = QueryRangeEstimator(self.policy, self.query_model)
             except Exception as exc:  # noqa: BLE001 - run without the solver rather than not at all
                 print(f"river solver unavailable: {exc!r}", file=sys.stderr)
         self.tracker = Tracker()
