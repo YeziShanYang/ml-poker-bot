@@ -39,7 +39,8 @@ def _bot_factory(spec, seed):
             # The hand-query model is used only when the spec names one, so a bot given a
             # transformer policy file is that policy alone.
             b = TransformerBot(models=spec.get("models"), seed=seed, solver=spec.get("solver", True),
-                               summary=False, query=bool(spec.get("query")))
+                               summary=False, query=bool(spec.get("query") or spec.get("query_ranges")),
+                               fixed_work=spec.get("fixed_work", False))
             if spec.get("query"):
                 from nlhe.policy import QueryPolicy
                 from nlhe.ranges import QueryRangeEstimator
@@ -101,6 +102,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--policy", default=str(HOLDEM / "bot" / "models" / "policy.npz"))
     ap.add_argument("--no-solver", action="store_true")
+    ap.add_argument("--fixed-work", action="store_true",
+                    help="solver runs a fixed number of iterations with no clock, so runs repeat exactly")
     ap.add_argument("--query-policy", default=None, help="hand-query model .npz as the hero's policy")
     ap.add_argument("--query-ranges", default=None,
                     help="hand-query model .npz used only for the hero's river ranges")
@@ -115,10 +118,11 @@ def main():
     args = ap.parse_args()
 
     hero = {"kind": "transformer", "policy": args.policy, "solver": not args.no_solver,
-            "query": args.query_policy, "query_ranges": args.query_ranges}
+            "query": args.query_policy, "query_ranges": args.query_ranges,
+            "fixed_work": args.fixed_work}
     if args.baseline:
         opponents = [{"kind": "transformer", "policy": args.baseline, "solver": not args.no_solver,
-                      "name": Path(args.baseline).name}]
+                      "name": Path(args.baseline).name, "fixed_work": args.fixed_work}]
     else:
         opponents = [{"kind": "field", "name": n} for n in args.opponents.split(",")]
     per = args.hands // args.chunks

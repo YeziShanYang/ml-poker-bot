@@ -45,6 +45,9 @@ class RiverPlayer:
         self.policy = policy
         self.ranges = RangeEstimator(policy)
         self.opponent_from_model = False  # set when a range model supplies the opponent's range
+        # Fixed-work mode (for reproducible evaluation): ignore the clock, score every
+        # past decision and run exactly this many solver iterations.
+        self.fixed_iterations = None
         self.last = None  # diagnostics from the most recent solve
 
     def warm(self, o, tracker, small_blind, ante, deadline):
@@ -54,6 +57,8 @@ class RiverPlayer:
         self.ranges.reset(_hand_key(o))
         opp = [s for s in o.active if s != o.seat][0]
         seats = [o.seat] if self.opponent_from_model else [opp, o.seat]
+        if self.fixed_iterations:
+            deadline = None
         self.ranges.ranges(o, tracker, small_blind, ante, seats, deadline=deadline)
 
     def decide(self, o, tracker, small_blind, ante, deadline, opponent_range=None):
@@ -66,7 +71,7 @@ class RiverPlayer:
         opp = [s for s in o.active if s != me][0]
         self.ranges.reset(_hand_key(o))
         now = time.perf_counter()
-        range_deadline = now + (deadline - now) * (1 - SOLVE_SHARE)
+        range_deadline = None if self.fixed_iterations else now + (deadline - now) * (1 - SOLVE_SHARE)
         seats = [me] if opponent_range is not None else [me, opp]
         weights = self.ranges.ranges(o, tracker, small_blind, ante, seats, deadline=range_deadline)
         mine = weights[me]
@@ -80,7 +85,7 @@ class RiverPlayer:
         increment = o.min_raise - o.current_bet if o.current_bet > 0 else o.bb
         level = o.bets[me] == o.bets[opp]
         remaining = deadline - time.perf_counter()
-        if remaining < 0.05:
+        if remaining < 0.05 and not self.fixed_iterations:
             return None
         solution = solve_river(
             E.combo_values(list(o.board)),
@@ -93,8 +98,8 @@ class RiverPlayer:
             bet_fractions=BET_FRACTIONS,
             min_raise_increment=max(1, increment),
             opponent_checked=level and opp in o.acted_street,
-            iterations=300,
-            time_limit_s=max(0.05, remaining * 0.9),
+            iterations=self.fixed_iterations or 300,
+            time_limit_s=None if self.fixed_iterations else max(0.05, remaining * 0.9),
             exploit_player=1 if exploit > 0.01 else None,
             opponent_bias={"fold": fold_bias, "passive": 0.0, "aggressive": aggressive_bias},
             exploit_weight=exploit if exploit > 0.01 else 0.0,

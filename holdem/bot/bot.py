@@ -49,6 +49,7 @@ WARM_BUDGET_S = 0.6      # flop and turn: scoring the betting ahead of the river
 # local tests, players close to sound measured 0.0-0.85 and a calling station or
 # maniac 1.5-2.0 after 100 hands; the solver lost 430 bb/100 to the station.
 SOLVER_MAX_OFFSET = 1.0
+FIXED_SOLVER_ITERATIONS = 200  # fixed-work (reproducible) evaluation mode
 
 
 def safe_default(state):
@@ -78,7 +79,7 @@ def legal_action(state, name, amount):
 
 class TransformerBot(Bot):
     def __init__(self, models=None, seed=None, solver=True, verbose=False, summary=True,
-                 range_model=True, query=True, query_policy=False):
+                 range_model=True, query=True, query_policy=False, fixed_work=False):
         models = Path(models) if models else HERE / "models"
         # The transformer policy decides. The hand-query network (a distilled copy of it),
         # when present, computes our own range for the river solver in one batched pass
@@ -116,6 +117,8 @@ class TransformerBot(Bot):
                 if self.query_model is not None:
                     from nlhe.ranges import QueryRangeEstimator
                     self.river.ranges = QueryRangeEstimator(self.policy, self.query_model)
+                if fixed_work:
+                    self.river.fixed_iterations = FIXED_SOLVER_ITERATIONS
             except Exception as exc:  # noqa: BLE001 - run without the solver rather than not at all
                 print(f"river solver unavailable: {exc!r}", file=sys.stderr)
         self.tracker = Tracker()
