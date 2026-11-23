@@ -34,3 +34,26 @@ def test_global_random_isolated_between_seats():
     assert a["decisions"][0] > 0 and b["decisions"][0] > 0
     # Hands where seat 1 folds immediately in both runs are identical for seat 0.
     assert len(first_a) > 0
+
+
+def test_bot_tracks_escalating_blinds():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bot"))
+    from bot import TransformerBot
+
+    seen = []
+
+    class Watching(TransformerBot):
+        def _decide(self, state, start):
+            seen.append((state.hand_number, self._blinds(state)[1]))
+            return super()._decide(state, start)
+
+    bot = Watching(seed=0, solver=False, summary=False)
+    out = play_match([bot, make("station", 1)], seed=2, starting_stack=20000, max_hands=45,
+                     escalate_every=20)
+    assert out["errors"] == [0, 0]
+    by_hand = dict(seen)
+    assert all(bb == 10 for h, bb in by_hand.items() if h <= 20)
+    assert all(bb == 20 for h, bb in by_hand.items() if 20 < h <= 40)
+    assert all(bb == 40 for h, bb in by_hand.items() if h > 40)

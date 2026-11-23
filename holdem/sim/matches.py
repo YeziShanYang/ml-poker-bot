@@ -24,7 +24,7 @@ for _p in (HOLDEM / "bot", HOLDEM):
 
 
 def run(job):
-    policy, solver, opponents, seed, max_hands = job
+    policy, solver, opponents, seed, max_hands, escalate_every = job
     from bot import TransformerBot
     from field.styles import make
     from nlhe.policy import Policy
@@ -40,7 +40,8 @@ def run(job):
     n = len(others) + 1
     hero_seat = seed % n
     bots = others[:hero_seat] + [hero] + others[hero_seat:]
-    out = play_match(bots, seed=seed, first_dealer=(seed // n) % n, max_hands=max_hands)
+    out = play_match(bots, seed=seed, first_dealer=(seed // n) % n, max_hands=max_hands,
+                     escalate_every=escalate_every)
     stacks = out["stacks"]
     won = stacks[hero_seat] == max(stacks) and stacks.count(max(stacks)) == 1
     return {"won": bool(won), "hands": out["hands"], "errors": out["errors"][hero_seat],
@@ -57,10 +58,12 @@ def main():
     ap.add_argument("--max-hands", type=int, default=1000)
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--seed", type=int, default=100)
+    ap.add_argument("--escalate-every", type=int, default=None,
+                    help="double the blinds every N hands, as Chipzen tournaments escalate them")
     args = ap.parse_args()
     opponents = args.table.split(",") if args.table else [args.opponent]
-    jobs = [(args.policy, not args.no_solver, opponents, args.seed + i, args.max_hands)
-            for i in range(args.matches)]
+    jobs = [(args.policy, not args.no_solver, opponents, args.seed + i, args.max_hands,
+             args.escalate_every) for i in range(args.matches)]
     with mp.get_context("spawn").Pool(args.workers) as pool:
         results = pool.map(run, jobs)
     wins = np.array([r["won"] for r in results], dtype=float)

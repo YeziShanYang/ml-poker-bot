@@ -143,9 +143,22 @@ def _seat_seeds(seed, n):
     return [stable_seed(seed, "seat", s) for s in range(n)]
 
 
+def blinds_at(hand_number, small_blind, big_blind, escalate_every=None, factor=2.0):
+    """Blinds for a hand under an optional schedule that multiplies them every N hands."""
+    if not escalate_every:
+        return small_blind, big_blind
+    level = (hand_number - 1) // escalate_every
+    return int(round(small_blind * factor ** level)), int(round(big_blind * factor ** level))
+
+
 def play_match(bots, seed, starting_stack=1000, small_blind=5, big_blind=10, ante=0,
-               max_hands=None, first_dealer=0, timeout_ms=5000):
-    """Elimination match. `bots[s]` sits in seat s. Returns a summary dict."""
+               max_hands=None, first_dealer=0, timeout_ms=5000, escalate_every=None,
+               escalate_factor=2.0):
+    """Elimination match. `bots[s]` sits in seat s. Returns a summary dict.
+
+    With `escalate_every`, blinds are multiplied by `escalate_factor` every that many
+    hands, as Chipzen tournaments and longer matches escalate them; `match_start` still
+    reports the starting blinds."""
     seats = [Seat(b, sd) for b, sd in zip(bots, _seat_seeds(seed, len(bots)))]
     config = {"variant": "nlhe", "starting_stack": starting_stack,
               "small_blind": small_blind, "big_blind": big_blind, "ante": ante}
@@ -156,7 +169,8 @@ def play_match(bots, seed, starting_stack=1000, small_blind=5, big_blind=10, ant
     hands = 0
     while sum(1 for x in stacks if x > 0) > 1 and (max_hands is None or hands < max_hands):
         hands += 1
-        hand = Hand(stacks, dealer, small_blind, big_blind, ante, _deck(deck_rng), hands)
+        sb, bb = blinds_at(hands, small_blind, big_blind, escalate_every, escalate_factor)
+        hand = Hand(stacks, dealer, sb, bb, ante, _deck(deck_rng), hands)
         play_hand(hand, seats, timeout_ms)
         stacks = list(hand.stacks)
         dealer = next_dealer(stacks, dealer)

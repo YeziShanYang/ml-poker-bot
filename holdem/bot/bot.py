@@ -160,6 +160,7 @@ class TransformerBot(Bot):
             result = message.get("result") or {}
             self.tracker.update(result.get("action_history") or [])
             me = self.my_seat if self.my_seat is not None else -1
+            self.observe_blinds(result.get("action_history") or [])
             self.memory.update(result, self.dealer, me, self.big_blind or 1, board=self.board)
             for entry in result.get("showdown") or []:
                 cards = entry.get("hole_cards") or []
@@ -205,14 +206,26 @@ class TransformerBot(Bot):
         return (ranges, read) if read is not None else None
 
     def _blinds(self, state):
+        """The current hand's blinds.
+
+        Chipzen escalates blinds during tournaments and longer matches, and a turn
+        carries no blind field, so they are read from this hand's posted blinds. A
+        short-stacked seat can post less than the full blind; blinds never fall, so a
+        running maximum over the match ignores those short posts."""
+        self.observe_blinds(state.action_history or [])
         bb = self.big_blind or big_blind_from_history(state.action_history or [], 1)
-        sb = self.small_blind
-        if not sb:
-            for h in state.action_history or []:
-                if h.get("action") == "post_small_blind":
-                    sb = int(h.get("amount", 0))
-            sb = sb or max(1, bb // 2)
+        sb = self.small_blind or max(1, bb // 2)
         return sb, bb
+
+    def observe_blinds(self, history):
+        for h in history:
+            kind = h.get("action")
+            if kind == "post_big_blind":
+                self.big_blind = max(self.big_blind, int(h.get("amount", 0)))
+            elif kind == "post_small_blind":
+                self.small_blind = max(self.small_blind, int(h.get("amount", 0)))
+            elif kind != "post_ante":
+                break
 
     def _decide(self, state, start):
         sb, bb = self._blinds(state)
