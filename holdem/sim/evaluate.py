@@ -36,17 +36,26 @@ def _bot_factory(spec, seed):
         from bot import TransformerBot
 
         def build():
+            # The hand-query model is used only when the spec names one, so a bot given a
+            # transformer policy file is that policy alone.
             b = TransformerBot(models=spec.get("models"), seed=seed, solver=spec.get("solver", True),
-                               summary=False)
+                               summary=False, query=bool(spec.get("query")))
             if spec.get("query"):
                 from nlhe.policy import QueryPolicy
+                from nlhe.ranges import QueryRangeEstimator
                 b.policy = QueryPolicy(spec["query"], HOLDEM / "bot" / "models" / "tables.npz", seed=seed)
                 if b.river is not None:
                     b.river.policy = b.policy
-                    b.river.ranges.policy = b.policy
+                    b.river.ranges = QueryRangeEstimator(b.policy, b.policy.model)
             elif spec.get("policy"):
                 from nlhe.policy import Policy
                 b.policy = Policy(spec["policy"], HOLDEM / "bot" / "models" / "tables.npz", seed=seed)
+            if spec.get("query_ranges") and b.river is not None:
+                # Transformer policy decides; the hand-query model only supplies our river range.
+                from nlhe.query_model import QueryModel
+                from nlhe.ranges import QueryRangeEstimator
+                b.river.policy = b.policy
+                b.river.ranges = QueryRangeEstimator(b.policy, QueryModel(spec["query_ranges"]))
                 if b.river is not None:
                     b.river.policy = b.policy
                     b.river.ranges.policy = b.policy  # RiverPlayer and its RangeEstimator
@@ -93,6 +102,8 @@ def main():
     ap.add_argument("--policy", default=str(HOLDEM / "bot" / "models" / "policy.npz"))
     ap.add_argument("--no-solver", action="store_true")
     ap.add_argument("--query-policy", default=None, help="hand-query model .npz as the hero's policy")
+    ap.add_argument("--query-ranges", default=None,
+                    help="hand-query model .npz used only for the hero's river ranges")
     ap.add_argument("--baseline", default=None, help="evaluate against another policy file instead")
     ap.add_argument("--opponents", default=",".join(OPPONENTS))
     ap.add_argument("--hands", type=int, default=400)
@@ -104,7 +115,7 @@ def main():
     args = ap.parse_args()
 
     hero = {"kind": "transformer", "policy": args.policy, "solver": not args.no_solver,
-            "query": args.query_policy}
+            "query": args.query_policy, "query_ranges": args.query_ranges}
     if args.baseline:
         opponents = [{"kind": "transformer", "policy": args.baseline, "solver": not args.no_solver,
                       "name": Path(args.baseline).name}]
