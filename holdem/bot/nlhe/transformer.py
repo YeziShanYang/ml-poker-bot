@@ -67,6 +67,27 @@ def encoder(w, x, valid, layers, heads, d):
     return x
 
 
+def encoder_full(w, x, neg, layers, heads, d):
+    """Pre-LayerNorm self-attention blocks returning every token's output (B, T, d)."""
+    B, T, _ = x.shape
+    dh = d // heads
+    for i in range(layers):
+        p = f"l{i}_"
+        h = _layer_norm(x, w[p + "ln1_w"], w[p + "ln1_b"])
+        q, k, v = np.split(h @ w[p + "qkv_w"].T + w[p + "qkv_b"], 3, axis=-1)
+        q = q.reshape(B, T, heads, dh).transpose(0, 2, 1, 3)
+        k = k.reshape(B, T, heads, dh).transpose(0, 2, 3, 1)
+        v = v.reshape(B, T, heads, dh).transpose(0, 2, 1, 3)
+        s = (q @ k) * np.float32(1.0 / np.sqrt(dh)) + neg
+        s -= s.max(-1, keepdims=True)
+        a = np.exp(s)
+        a /= a.sum(-1, keepdims=True)
+        x = x + (a @ v).transpose(0, 2, 1, 3).reshape(B, T, d) @ w[p + "out_w"].T + w[p + "out_b"]
+        h = _gelu(_layer_norm(x, w[p + "ln2_w"], w[p + "ln2_b"]) @ w[p + "ff1_w"].T + w[p + "ff1_b"])
+        x = x + h @ w[p + "ff2_w"].T + w[p + "ff2_b"]
+    return x
+
+
 class Transformer:
     def __init__(self, path):
         data = np.load(path, allow_pickle=False)

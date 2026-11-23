@@ -223,3 +223,127 @@ def load_widened(model, state_dict):
         else:
             raise ValueError(f"cannot widen {key}: {tuple(value.shape)} -> {tuple(target.shape)}")
     model.load_state_dict(own)
+
+
+class CrossBlock(nn.Module):
+    """Hand tokens attend to the encoded public tokens (pre-LayerNorm)."""
+
+    def __init__(self, d, heads, ff):
+        super().__init__()
+        self.heads = heads
+        self.ln_q = nn.LayerNorm(d)
+        self.q = nn.Linear(d, d)
+        self.kv = nn.Linear(d, 2 * d)
+        self.out = nn.Linear(d, d)
+        self.ln2 = nn.LayerNorm(d)
+        self.ff1 = nn.Linear(d, ff)
+        self.ff2 = nn.Linear(ff, d)
+
+    def forward(self, x, mem, neg):
+        # x (B, N, d) hand tokens; mem (B, T, d) public tokens (already normalized); neg (B,1,1,T)
+        B, N, D = x.shape
+        T = mem.shape[1]
+        H = self.heads
+        q = self.q(self.ln_q(x)).view(B, N, H, D // H).transpose(1, 2)
+        k, v = self.kv(mem).chunk(2, dim=-1)
+        k = k.view(B, T, H, D // H).transpose(1, 2)
+        v = v.view(B, T, H, D // H).transpose(1, 2)
+        att = (q @ k.transpose(-1, -2) / (D // H) ** 0.5 + neg).softmax(-1)
+        x = x + self.out((att @ v).transpose(1, 2).reshape(B, N, D))
+        return x + self.ff2(F.gelu(self.ff1(self.ln2(x)), approximate="tanh"))
+
+
+class HandQueryPolicy(nn.Module):
+    """Policy/value network whose hole cards enter only through per-hand query tokens.
+
+    The public tokens (state numbers, board cards, the hand's actions) are encoded once;
+    each hand token then cross-attends to them (hand_head="attn") or is combined with
+    the pooled public encoding by an MLP (hand_head="mlp"). One pass therefore scores
+    any number of hands for the same public state."""
+
+    def __init__(self, d=64, heads=4, pub_layers=2, hand_layers=1, ff=128, head=128,
+                 hand_head="attn"):
+        super().__init__()
+        from nlhe.query_features import F_HAND, F_PUBLIC
+        self.cfg = {"d": d, "heads": heads, "pub_layers": pub_layers, "hand_layers": hand_layers,
+                    "ff": ff, "head": head, "hand_head": hand_head}
+        self.card_emb = nn.Embedding(53, d)
+        self.kind_emb = nn.Embedding(3, d)  # public state, board card, action
+        self.pos_emb = nn.Parameter(torch.zeros(1 + 5 + 32, d))
+        self.pub_in = nn.Linear(F_PUBLIC, d)
+        self.act_in = nn.Linear(F_ACTION, d)
+        self.hand_cards = nn.Linear(2 * d, d)
+        self.hand_in = nn.Linear(F_HAND, d)
+        self.blocks = nn.ModuleList([Block(d, heads, ff) for _ in range(pub_layers)])
+        self.ln_mem = nn.LayerNorm(d)
+        self.cross = nn.ModuleList([CrossBlock(d, heads, ff) for _ in range(hand_layers)]) \
+            if hand_head == "attn" else nn.ModuleList()
+        self.lnf = nn.LayerNorm(d)
+        self.head = nn.Linear(2 * d + F_PUBLIC + F_HAND, head)
+        self.pol = nn.Linear(head, N_ACTIONS)
+        self.val = nn.Linear(head, 1)
+        nn.init.normal_(self.pos_emb, std=0.02)
+        nn.init.normal_(self.card_emb.weight, std=0.1)
+        nn.init.zeros_(self.pol.bias)
+        self.pol.weight.data.mul_(0.01)
+        kinds = [0] + [1] * 5 + [2] * 32
+        self.register_buffer("kinds", torch.as_tensor(kinds), persistent=False)
+
+    def encode_public(self, board, pub, actions, action_valid):
+        B = board.shape[0]
+        used = int(action_valid.sum(dim=1).max()) if B else 0
+        x = torch.cat([self.pub_in(pub)[:, None], self.card_emb(board), self.act_in(actions[:, :used])], 1)
+        T = x.shape[1]
+        x = x + self.kind_emb(self.kinds[:T])[None] + self.pos_emb[None, :T]
+        valid = torch.cat([torch.ones(B, 1, dtype=torch.bool, device=board.device),
+                           board != NO_CARD, action_valid[:, :used]], 1)
+        neg = torch.where(valid, 0.0, -1e9)[:, None, None, :]
+        for block in self.blocks:
+            x = block(x, neg)
+        return self.ln_mem(x), neg
+
+    def decode_hands(self, mem, neg, pub, hand_cards, hand_feats):
+        # hand_cards (B, N, 2), hand_feats (B, N, F_HAND) -> logits (B, N, A), value (B, N)
+        emb = self.card_emb(hand_cards)  # (B, N, 2, d)
+        q = self.hand_cards(emb.flatten(-2)) + self.hand_in(hand_feats)
+        for block in self.cross:
+            q = block(q, mem, neg)
+        N = q.shape[1]
+        pooled = mem[:, :1].expand(-1, N, -1)
+        z = torch.cat([self.lnf(q), pooled, pub[:, None].expand(-1, N, -1), hand_feats], -1)
+        z = F.gelu(self.head(z), approximate="tanh")
+        return self.pol(z), self.val(z)[..., 0]
+
+    def forward(self, board, pub, actions, action_valid, hand_cards, hand_feats):
+        mem, neg = self.encode_public(board, pub, actions, action_valid)
+        logits, value = self.decode_hands(mem, neg, pub, hand_cards[:, None], hand_feats[:, None])
+        return logits[:, 0], value[:, 0]
+
+
+def export_query_npz(model, path):
+    m = model
+    w = {"card_emb": m.card_emb.weight, "kind_emb": m.kind_emb.weight, "pos_emb": m.pos_emb,
+         "pub_w": m.pub_in.weight, "pub_b": m.pub_in.bias, "act_w": m.act_in.weight,
+         "act_b": m.act_in.bias, "hcard_w": m.hand_cards.weight, "hcard_b": m.hand_cards.bias,
+         "hand_w": m.hand_in.weight, "hand_b": m.hand_in.bias, "lnm_w": m.ln_mem.weight,
+         "lnm_b": m.ln_mem.bias, "lnf_w": m.lnf.weight, "lnf_b": m.lnf.bias,
+         "head_w": m.head.weight, "head_b": m.head.bias, "pol_w": m.pol.weight,
+         "pol_b": m.pol.bias, "val_w": m.val.weight, "val_b": m.val.bias}
+    for i, b in enumerate(m.blocks):
+        p = f"l{i}_"
+        w.update({p + "ln1_w": b.ln1.weight, p + "ln1_b": b.ln1.bias, p + "qkv_w": b.qkv.weight,
+                  p + "qkv_b": b.qkv.bias, p + "out_w": b.out.weight, p + "out_b": b.out.bias,
+                  p + "ln2_w": b.ln2.weight, p + "ln2_b": b.ln2.bias, p + "ff1_w": b.ff1.weight,
+                  p + "ff1_b": b.ff1.bias, p + "ff2_w": b.ff2.weight, p + "ff2_b": b.ff2.bias})
+    for i, b in enumerate(m.cross):
+        p = f"x{i}_"
+        w.update({p + "lnq_w": b.ln_q.weight, p + "lnq_b": b.ln_q.bias, p + "q_w": b.q.weight,
+                  p + "q_b": b.q.bias, p + "kv_w": b.kv.weight, p + "kv_b": b.kv.bias,
+                  p + "out_w": b.out.weight, p + "out_b": b.out.bias, p + "ln2_w": b.ln2.weight,
+                  p + "ln2_b": b.ln2.bias, p + "ff1_w": b.ff1.weight, p + "ff1_b": b.ff1.bias,
+                  p + "ff2_w": b.ff2.weight, p + "ff2_b": b.ff2.bias})
+    arrays = {k: v.detach().cpu().float().numpy() for k, v in w.items()}
+    arrays.update(cfg_d=np.int64(m.cfg["d"]), cfg_heads=np.int64(m.cfg["heads"]),
+                  cfg_pub_layers=np.int64(m.cfg["pub_layers"]),
+                  cfg_hand_layers=np.int64(len(m.cross)))
+    np.savez(path, **arrays)

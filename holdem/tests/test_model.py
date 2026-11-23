@@ -108,3 +108,49 @@ def test_range_model_numpy_matches_torch():
     with torch.no_grad():
         t = model(*(torch.as_tensor(a) for a in args))
     assert np.allclose(logits, t.numpy(), atol=3e-4)
+
+
+def _query_batch(obs, seed=0):
+    from nlhe.query_features import hand_features, public_inputs, canonical_hands
+    rng = np.random.default_rng(seed)
+    eq = F.equity_batch([F.equity_request(o) for o in obs], TABLES, rng)
+    pubs = [public_inputs(o) for o in obs]
+    board, pub, actions, valid, mask = [np.stack(c) for c in zip(*pubs)]
+    cards = np.stack([canonical_hands([o.hole], o.board)[0] for o in obs])
+    feats = np.stack([hand_features([o.hole], o.board, e[0], e[1])[0] for o, e in zip(obs, eq)])
+    return board, pub, actions, valid, cards, feats
+
+
+def test_query_model_numpy_matches_torch_and_all_hands_matches_single():
+    from nlhe import cards as C
+    from nlhe.query_features import all_hand_inputs, public_inputs
+    from nlhe.query_model import QueryModel
+    from training.model_torch import HandQueryPolicy, export_query_npz
+    for head in ("attn", "mlp"):
+        torch.manual_seed(2)
+        model = HandQueryPolicy(hand_head=head).eval()
+        for p in model.parameters():
+            p.data += 0.05 * torch.randn_like(p)
+        buf = io.BytesIO()
+        export_query_npz(model, buf)
+        buf.seek(0)
+        np_model = QueryModel(buf)
+        obs = random_decisions(80, seed=6)
+        args = _query_batch(obs)
+        logits, value = np_model.forward(*args)
+        with torch.no_grad():
+            t_logits, t_value = model(*(torch.as_tensor(a) for a in args))
+        assert np.allclose(logits, t_logits.numpy(), atol=3e-4)
+        assert np.allclose(value, t_value.numpy(), atol=3e-4)
+        # One encoding scoring many hands gives each hand the same output as its own pass.
+        o = next(x for x in obs if len(x.board) >= 3)
+        live = ~C.blocked_mask(list(o.board))
+        holes = C.COMBOS[live][:40].astype(np.int64)
+        rng = np.random.default_rng(0)
+        hcards, hfeats = all_hand_inputs(o, holes, TABLES, rng)
+        board, pub, actions, valid, _ = public_inputs(o)
+        mem, neg = np_model.encode(board[None], pub[None], actions[None], valid[None])
+        all_logits, _ = np_model.decode(mem, neg, pub[None], hcards[None], hfeats[None])
+        one = np.stack([np_model.forward(board[None], pub[None], actions[None], valid[None],
+                                         hcards[i:i + 1], hfeats[i:i + 1])[0][0] for i in range(10)])
+        assert np.allclose(all_logits[0, :10], one, atol=1e-4)
