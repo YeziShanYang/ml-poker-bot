@@ -419,6 +419,17 @@ opponent pool, beats it by 116 ± 20 but still folds 69% after limping: once a p
 trains against a fixed exploiter, that exploiter no longer measures how exploitable it
 is.
 
+`sim/match_risk.py` plays duplicate freezeouts with per-hand records. Against the
+field bots the shipped configuration wins far fewer freezeouts than its chip margins
+suggest: 87% against the SDK's tight-aggressive example and 62-74% against the other
+eight (luck-adjusted; 200 pairs each, 100 for the SDK calling and random examples),
+and 51% against the rival (400 pairs). Most lost matches end on an all-in the bot
+chose. It puts its whole stack at risk 40 to 80 times per 100 matches, with average
+equity against the opponent's actual cards of 0.49 to 0.75. It won 19-67% of the
+matches in which it took at least one such all-in at 40-60% equity, against 54-90% of
+the others. Training rewards chips, and a call that wins chips on average can lose a
+match the bot was likely to win.
+
 Decision time, measured on the M4's efficiency cores with nothing else running
 (150 hands against the rival): median 25 ms, maximum 1.38 s, with CPU time equal to
 wall time. River decisions spend their whole budget on solving by design; flop and
@@ -502,6 +513,7 @@ python holdem/sim/evaluate.py
 python holdem/sim/matches.py --opponent rival --matches 400 --fixed-work   # freezeouts
 python holdem/sim/table_eval.py --fixed-work                               # six seats
 python holdem/sim/leaks.py --opponent rival --hands 12000                  # where chips go
+python holdem/sim/match_risk.py                                            # how matches are lost
 holdem/training/league.sh                       # league rounds, confirmation and report
 CONFIRM_ONLY=1 holdem/training/league.sh        # confirmation and report for an existing run
 holdem/training/refine.sh                       # refine one checkpoint, confirm, report
