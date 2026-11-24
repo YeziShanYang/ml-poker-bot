@@ -225,6 +225,25 @@ floor keeps every bot in the draw. Only heads-up results are credited to a singl
 Both scripts skip finished steps when rerun, and `training/fetch_run.sh` copies a
 run's report, results and candidate weights from the cluster.
 
+`ppo.py --privileged-critic` adds a value head used only in training. Besides the
+shared features, it reads the learner's pot share against the actual cards of the
+opponents still in the hand (exact on the turn and river, 128 sampled runouts before)
+and the number of those opponents. Its output is the GAE baseline. The policy head
+never sees these inputs, and the head reads the shared features detached, so the only
+change to the policy's training is in the advantages. The head starts as a copy of the
+ordinary value head, which keeps training as before.
+
+In a 30-iteration comparison from the third league round with the same seed and
+settings, the privileged run's raw advantage spread was 3% lower over the run and 6%
+lower over its last five iterations, at no measurable rollout cost. Over 2,400
+duplicate pairs per opponent with fixed work, its policy beat the ordinary run's
+against the loose-aggressive bot (+92 ± 77 bb/100), the maniac (+119 ± 94) and the
+calling station (+144 ± 95), and at the weak six-seat table (+87 ± 75, 1,200 decks).
+Against the rival the two were even (−5 ± 48). Each arm is a single training run, so
+these intervals leave out run-to-run training variance. Both runs lost ground against
+the weak bots relative to their starting policy over those 30 iterations, the ordinary
+run more (maniac −226 ± 92, station −206 ± 93).
+
 ## Range model
 
 `bot/nlhe/range_model.py` predicts one opponent's hole cards. Its input is the
