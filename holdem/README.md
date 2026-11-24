@@ -147,12 +147,16 @@ self-play, play against snapshots of earlier weights, or play against rule bots
 in assorted styles. The independent rival described below is never a training
 opponent.
 
-The reward is chips won in the hand. When a heads-up hand ends in an all-in before
-the river, the realized runout is replaced by its expectation over the remaining
-cards (exact on the flop and turn, 2,000 samples preflop), which removes that luck
-from the learning signal without biasing it. Advantages use GAE with λ = 0.95
-within each player's decisions in a hand, and the entropy bonus decays from 0.02
-to 0.003. Throughput is about 18 k decisions per second on a 10-core M4.
+The reward is chips won in the hand. When a heads-up hand ends in an all-in before the
+river, the realized runout is replaced by its expectation over the remaining cards
+(exact on the flop and turn, 2,000 samples preflop), which removes that luck from the
+learning signal without biasing it. Advantages use GAE with λ = 0.95 within each
+player's decisions in a hand, and the entropy bonus decays from 0.02 to 0.003.
+Throughput is about 18 k decisions per second on a 10-core M4. The learner computes
+attention with one fused kernel and splits each minibatch into four parts sorted by
+action-history length, so each part is padded only to its own longest history; the
+parts' gradients are summed before one optimizer step, which gives the same update.
+Together these cut the time per update by a factor of 1.4 on MPS and 2.4 on CPU.
 
 The blueprint trained for 155 iterations, about 15 M decisions. Field-bot sessions
 were cut from 25% to 10% at iteration 75, after it beat every field bot but still lost

@@ -52,41 +52,58 @@ def to_device(data, device, names):
 
 
 def ppo_update(model, opt, data, args, entropy_coef):
+    """Clipped-PPO epochs over `data`.
+
+    Each minibatch is sorted by action-history length and split into
+    `args.micro_batches` parts. The model pads a batch to its longest history, so
+    the parts carry less padding; their losses are weighted by their share of the
+    minibatch and their gradients summed before one optimizer step, which gives
+    the same update as the unsplit minibatch up to float rounding.
+    """
     n = len(data["act"])
     adv = data["adv"]
     adv = (adv - adv.mean()) / (adv.std() + 1e-8)
+    lengths = data["action_valid"].sum(1)
+    parts = max(1, getattr(args, "micro_batches", 1))
+    names = input_names(model)
     stats = {"pl": 0.0, "vl": 0.0, "ent": 0.0, "kl": 0.0, "clip": 0.0, "steps": 0}
     for epoch in range(args.epochs):
         perm = torch.randperm(n, device=adv.device)
         epoch_kl = 0.0
         batches = 0
         for start in range(0, n, args.minibatch):
-            i = perm[start:start + args.minibatch]
-            logits, value = model(*(data[k][i] for k in input_names(model)))
-            logits = logits.masked_fill(~data["mask"][i], -1e9)
-            logp_all = Fn.log_softmax(logits, dim=-1)
-            logp = logp_all.gather(1, data["act"][i][:, None])[:, 0]
-            ratio = torch.exp(logp - data["logp"][i])
-            a = adv[i]
-            pl = -torch.min(ratio * a, ratio.clamp(1 - args.clip, 1 + args.clip) * a).mean()
-            vl = Fn.smooth_l1_loss(value, data["ret"][i])
-            p = logp_all.exp()
-            ent = -(p * logp_all).masked_fill(~data["mask"][i], 0.0).sum(-1).mean()
-            loss = pl + args.vf * vl - entropy_coef * ent
+            idx = perm[start:start + args.minibatch]
+            if parts > 1:
+                idx = idx[torch.argsort(lengths[idx], stable=True)]
+            m = len(idx)
             opt.zero_grad()
-            loss.backward()
+            step = {"pl": 0.0, "vl": 0.0, "ent": 0.0, "kl": 0.0, "clip": 0.0}
+            for i in torch.tensor_split(idx, min(parts, m)):
+                w = len(i) / m
+                logits, value = model(*(data[k][i] for k in names))
+                logits = logits.masked_fill(~data["mask"][i], -1e9)
+                logp_all = Fn.log_softmax(logits, dim=-1)
+                logp = logp_all.gather(1, data["act"][i][:, None])[:, 0]
+                ratio = torch.exp(logp - data["logp"][i])
+                a = adv[i]
+                pl = -torch.min(ratio * a, ratio.clamp(1 - args.clip, 1 + args.clip) * a).mean()
+                vl = Fn.smooth_l1_loss(value, data["ret"][i])
+                p = logp_all.exp()
+                ent = -(p * logp_all).masked_fill(~data["mask"][i], 0.0).sum(-1).mean()
+                ((pl + args.vf * vl - entropy_coef * ent) * w).backward()
+                with torch.no_grad():
+                    step["pl"] += w * pl.item()
+                    step["vl"] += w * vl.item()
+                    step["ent"] += w * ent.item()
+                    step["kl"] += w * (data["logp"][i] - logp).mean().item()
+                    step["clip"] += w * ((ratio - 1).abs() > args.clip).float().mean().item()
             torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
             opt.step()
-            with torch.no_grad():
-                kl = (data["logp"][i] - logp).mean().item()
-                stats["pl"] += pl.item()
-                stats["vl"] += vl.item()
-                stats["ent"] += ent.item()
-                stats["kl"] += kl
-                stats["clip"] += ((ratio - 1).abs() > args.clip).float().mean().item()
-                stats["steps"] += 1
-                epoch_kl += kl
-                batches += 1
+            for key, v in step.items():
+                stats[key] += v
+            stats["steps"] += 1
+            epoch_kl += step["kl"]
+            batches += 1
         if epoch_kl / max(1, batches) > args.target_kl:
             break
     k = max(1, stats.pop("steps"))
@@ -164,6 +181,8 @@ def main():
     ap.add_argument("--tilt", action="store_true",
                     help="give past-checkpoint opponents a personality fixed per session")
     ap.add_argument("--seed", type=int, default=2026)
+    ap.add_argument("--micro-batches", type=int, default=4,
+                    help="split each minibatch into this many length-sorted parts (same update, less padding)")
     ap.add_argument("--torch-threads", type=int, default=None,
                     help="CPU threads for the learner (rollout workers use NumPy only)")
     ap.add_argument("--d", type=int, default=64)

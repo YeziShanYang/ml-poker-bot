@@ -31,14 +31,10 @@ class Block(nn.Module):
     def forward(self, x, neg):
         B, T, D = x.shape
         H = self.heads
-        h = self.ln1(x)
-        q, k, v = self.qkv(h).chunk(3, dim=-1)
-        q = q.view(B, T, H, D // H).transpose(1, 2)
-        k = k.view(B, T, H, D // H).transpose(1, 2)
-        v = v.view(B, T, H, D // H).transpose(1, 2)
-        scores = q @ k.transpose(-1, -2) / (D // H) ** 0.5 + neg
-        att = scores.softmax(-1)
-        x = x + self.drop(self.out((att @ v).transpose(1, 2).reshape(B, T, D)))
+        # softmax(q k^T / sqrt(d) + neg) v as one fused kernel (same result as the explicit form)
+        q, k, v = self.qkv(self.ln1(x)).view(B, T, 3, H, D // H).permute(2, 0, 3, 1, 4)
+        att = F.scaled_dot_product_attention(q, k, v, attn_mask=neg)
+        x = x + self.drop(self.out(att.transpose(1, 2).reshape(B, T, D)))
         x = x + self.drop(self.ff2(F.gelu(self.ff1(self.ln2(x)), approximate="tanh")))
         return x
 
