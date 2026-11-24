@@ -14,3 +14,4 @@ holdem/bot/models/policy.npz
 holdem/bot/models/range.npz
 
 holdem/bot/models/query.npz
+holdem/bot/models/pushfold.npz

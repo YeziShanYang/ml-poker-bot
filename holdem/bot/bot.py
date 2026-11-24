@@ -30,7 +30,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from nlhe.actions import to_chipzen  # noqa: E402
+from nlhe.actions import ALLIN, CALL, FOLD, to_chipzen  # noqa: E402
 from nlhe import cards as C  # noqa: E402
 from nlhe.calibration import ReadCalibrator  # noqa: E402
 from nlhe.match_log import opponent_lines, result_line, stack_line  # noqa: E402
@@ -50,6 +50,8 @@ WARM_BUDGET_S = 0.6      # flop and turn: scoring the betting ahead of the river
 # local tests, players close to sound measured 0.0-0.85 and a calling station or
 # maniac 1.5-2.0 after 100 hands; the solver lost 430 bb/100 to the station.
 SOLVER_MAX_OFFSET = 1.0
+PUSHFOLD_MAX_BB = 0  # effective stack (bb) at or below which the jam/fold table decides; 0 is off
+PUSHFOLD_SPOTS = ("jam", "call")  # button first to act, big blind facing an all-in
 FIXED_SOLVER_ITERATIONS = 200  # fixed-work (reproducible) evaluation mode
 
 
@@ -80,7 +82,8 @@ def legal_action(state, name, amount):
 
 class TransformerBot(Bot):
     def __init__(self, models=None, seed=None, solver=True, verbose=False, summary=True,
-                 range_model=True, query=True, query_policy=False, fixed_work=False):
+                 range_model=True, query=True, query_policy=False, fixed_work=False,
+                 pushfold_bb=PUSHFOLD_MAX_BB, pushfold_spots=PUSHFOLD_SPOTS):
         models = Path(models) if models else HERE / "models"
         # The transformer policy decides. The hand-query network (a distilled copy of it),
         # when present, computes our own range for the river solver in one batched pass
@@ -96,6 +99,12 @@ class TransformerBot(Bot):
             self.policy.model = self.query_model
         else:
             self.policy = Policy(models / "policy.npz", models / "tables.npz", seed=seed)
+        # Heads-up at short stacks, the first preflop decision (jam or fold as the button,
+        # call or fold against a jam as the big blind) comes from the jam/fold equilibrium.
+        self.pushfold = None
+        if pushfold_bb and (models / "pushfold.npz").exists():
+            from nlhe.pushfold import PushFold
+            self.pushfold = PushFold(models / "pushfold.npz", pushfold_bb, pushfold_spots)
         self.range_model = None
         if range_model and (models / "range.npz").exists():
             from nlhe.range_model import RangeModel
@@ -130,7 +139,7 @@ class TransformerBot(Bot):
         self.small_blind = 0
         self.big_blind = 0
         self.ante = 0
-        self.stats = {"decisions": 0, "errors": 0, "solver_eligible": 0, "solver_used": 0,
+        self.stats = {"decisions": 0, "errors": 0, "pushfold": 0, "solver_eligible": 0, "solver_used": 0,
                       "solver_skipped_unbalanced": 0,
                       "solver_changed": 0, "solver_failed": 0, "max_ms": 0.0, "total_ms": 0.0}
 
@@ -191,6 +200,7 @@ class TransformerBot(Bot):
         s = self.stats
         n = max(1, s["decisions"])
         print(f"match summary: {s['decisions']} decisions, {s['errors']} errors, "
+              f"jam/fold table {s['pushfold']}, "
               f"solver eligible {s['solver_eligible']} used {s['solver_used']} "
               f"skipped (opponent unbalanced) {s['solver_skipped_unbalanced']} "
               f"changed {s['solver_changed']} failed {s['solver_failed']}, "
@@ -255,6 +265,17 @@ class TransformerBot(Bot):
     def _decide(self, state, start):
         sb, bb = self._blinds(state)
         o = observe(state, bb)
+        if self.pushfold is not None:
+            table = self.pushfold.decide(o, self.policy.rng, self.ante)
+            if table is not None:
+                self.stats["pushfold"] += 1
+                probs = [0.0] * 6
+                p = self.pushfold.last[2]
+                probs[ALLIN if self.pushfold.last[0] == "jam" else CALL] = p
+                probs[FOLD] = 1 - p
+                self.last = {"probs": probs, "value_bb": None, "solver": None, "pushfold": self.pushfold.last}
+                self.last_range = None
+                return legal_action(state, *to_chipzen(o, table))
         opponent = self.tracker.features(opponents_in_hand(o))
         reader = self._reader if self.range_model is not None else None
         probs, value, enc, ranges = self.policy.evaluate(o, opponent, reader)

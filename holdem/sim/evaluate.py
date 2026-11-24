@@ -1,8 +1,10 @@
 """Heads-up duplicate evaluation of a bot against the field and the held-out rival.
 
-For each opponent, `--hands` duplicate pairs at 100 big blinds: the same decks are
-played twice with the seats swapped, and each pair is one independent unit for the
-95% interval. Results are in big blinds per 100 hands for the bot under test.
+For each opponent, `--hands` duplicate pairs at 100 big blinds (or each depth in
+`--stack-bb 10,20,100`): the same decks are played twice with the seats swapped, and
+each pair is one independent unit for the 95% interval. Results are in big blinds
+per 100 hands for the bot under test, raw and with all-in luck removed (`sim.luck`;
+same expectation, less noise).
 
     python holdem/sim/evaluate.py --policy holdem/bot/models/policy.npz --hands 500
     python holdem/sim/evaluate.py --policy A.npz --baseline B.npz   # paired A vs B
@@ -40,7 +42,9 @@ def _bot_factory(spec, seed):
             # transformer policy file is that policy alone.
             b = TransformerBot(models=spec.get("models"), seed=seed, solver=spec.get("solver", True),
                                summary=False, query=bool(spec.get("query") or spec.get("query_ranges")),
-                               fixed_work=spec.get("fixed_work", False))
+                               fixed_work=spec.get("fixed_work", False),
+                               pushfold_bb=spec.get("pushfold") or 0,
+                               pushfold_spots=tuple((spec.get("pushfold_spots") or "jam,call").split(",")))
             if spec.get("query"):
                 from nlhe.policy import QueryPolicy
                 from nlhe.ranges import QueryRangeEstimator
@@ -73,6 +77,7 @@ def run_one(job):
                          stack_bb=stack_bb)
     ms = out["decide_ms_a"]
     return {"opponent": opponent.get("name") or opponent.get("policy"), "a": out["a"].tolist(),
+            "adjusted": out["a_adjusted"].tolist(), "stack_bb": stack_bb,
             "errors": out["errors_a"], "mean_ms": float(np.mean(ms)) if ms else 0.0,
             "max_ms": float(np.max(ms)) if ms else 0.0, "seconds": time.time() - t}
 
@@ -92,7 +97,12 @@ def compare(path_a, path_b):
         x, y = np.array(a[name]["per_pair_chips"]), np.array(b[name]["per_pair_chips"])
         n = min(len(x), len(y))
         mean, half = bb100(x[:n] - y[:n])
-        print(f"{name:>14}: {mean:+8.1f} ± {half:6.1f} bb/100 paired difference ({n} pairs)")
+        line = f"{name:>14}: {mean:+8.1f} ± {half:6.1f} bb/100 paired difference ({n} pairs)"
+        if "per_pair_adjusted" in a[name] and "per_pair_adjusted" in b[name]:
+            xa, ya = np.array(a[name]["per_pair_adjusted"]), np.array(b[name]["per_pair_adjusted"])
+            mean, half = bb100(xa[:n] - ya[:n])
+            line += f"; luck-adjusted {mean:+8.1f} ± {half:6.1f}"
+        print(line)
 
 
 def main():
@@ -108,10 +118,16 @@ def main():
     ap.add_argument("--query-ranges", default=None,
                     help="hand-query model .npz used only for the hero's river ranges")
     ap.add_argument("--baseline", default=None, help="evaluate against another policy file instead")
+    ap.add_argument("--baseline-query-ranges", default=None,
+                    help="hand-query model for the baseline's river ranges (the shipped setting)")
+    ap.add_argument("--pushfold", type=float, default=0.0,
+                    help="hero uses the jam/fold table at or below this many big blinds (0: off)")
+    ap.add_argument("--pushfold-spots", default="jam,call", help="which jam/fold spots the table plays")
+    ap.add_argument("--baseline-pushfold", type=float, default=0.0)
     ap.add_argument("--opponents", default=",".join(OPPONENTS))
     ap.add_argument("--hands", type=int, default=400)
     ap.add_argument("--chunks", type=int, default=2, help="seed chunks per opponent (parallelism)")
-    ap.add_argument("--stack-bb", type=int, default=100)
+    ap.add_argument("--stack-bb", default="100", help="effective stack in big blinds; a comma list runs each")
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--out", default=None)
@@ -119,33 +135,39 @@ def main():
 
     hero = {"kind": "transformer", "policy": args.policy, "solver": not args.no_solver,
             "query": args.query_policy, "query_ranges": args.query_ranges,
-            "fixed_work": args.fixed_work}
+            "fixed_work": args.fixed_work, "pushfold": args.pushfold, "pushfold_spots": args.pushfold_spots}
     if args.baseline:
         opponents = [{"kind": "transformer", "policy": args.baseline, "solver": not args.no_solver,
-                      "name": Path(args.baseline).name, "fixed_work": args.fixed_work}]
+                      "name": Path(args.baseline).name, "fixed_work": args.fixed_work,
+                      "query_ranges": args.baseline_query_ranges, "pushfold": args.baseline_pushfold}]
     else:
         opponents = [{"kind": "field", "name": n} for n in args.opponents.split(",")]
     per = args.hands // args.chunks
-    jobs = [(hero, opp, args.seed + 1000 * c, per, args.stack_bb)
-            for opp in opponents for c in range(args.chunks)]
+    depths = [float(d) if "." in d else int(d) for d in str(args.stack_bb).split(",")]
+    jobs = [(hero, opp, args.seed + 1000 * c, per, d)
+            for d in depths for opp in opponents for c in range(args.chunks)]
     with mp.get_context("spawn").Pool(args.workers) as pool:
         results = pool.map(run_one, jobs)
     merged = {}
     for r in results:
-        m = merged.setdefault(r["opponent"], {"a": [], "errors": 0, "max_ms": 0.0, "ms": []})
+        key = r["opponent"] if len(depths) == 1 else f"{r['opponent']}@{r['stack_bb']}bb"
+        m = merged.setdefault(key, {"a": [], "adj": [], "errors": 0, "max_ms": 0.0, "ms": []})
         m["a"] += r["a"]
+        m["adj"] += r["adjusted"]
         m["errors"] += r["errors"]
         m["max_ms"] = max(m["max_ms"], r["max_ms"])
         m["ms"].append(r["mean_ms"])
     report = {}
     for name, m in merged.items():
         mean, half = bb100(m["a"])
-        report[name] = {"bb_per_100": round(mean, 1), "ci95": round(half, 1), "pairs": len(m["a"]),
-                        "per_pair_chips": m["a"],
+        amean, ahalf = bb100(m["adj"])
+        report[name] = {"bb_per_100": round(mean, 1), "ci95": round(half, 1),
+                        "bb_per_100_adjusted": round(amean, 1), "ci95_adjusted": round(ahalf, 1),
+                        "pairs": len(m["a"]), "per_pair_chips": m["a"], "per_pair_adjusted": m["adj"],
                         "errors": m["errors"], "mean_ms": round(float(np.mean(m["ms"])), 1),
                         "max_ms": round(m["max_ms"], 1)}
-        print(f"{name:>14}: {mean:+8.1f} ± {half:6.1f} bb/100  ({len(m['a'])} pairs, "
-              f"errors {m['errors']}, max {m['max_ms']:.0f} ms)", flush=True)
+        print(f"{name:>18}: {mean:+8.1f} ± {half:6.1f} bb/100, luck-adjusted {amean:+8.1f} ± {ahalf:6.1f} "
+              f"({len(m['a'])} pairs, errors {m['errors']}, max {m['max_ms']:.0f} ms)", flush=True)
     if args.out:
         Path(args.out).write_text(json.dumps({"policy": args.policy, "solver": not args.no_solver,
                                               "hands": args.hands, "results": report}, indent=2))

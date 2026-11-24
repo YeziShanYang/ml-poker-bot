@@ -117,7 +117,11 @@ class HumanBot(Bot):
         if last:
             from nlhe.actions import NAMES
             mix = ", ".join(f"{n} {p:.0%}" for n, p in zip(NAMES, last["probs"]) if p >= 0.005)
-            print(f"      policy: {mix}; hand value {last['value_bb']:+.1f} BB")
+            if last.get("pushfold"):
+                kind, depth, _ = last["pushfold"]
+                print(f"      jam/fold table ({kind}, {depth:.1f} BB deep): {mix}")
+            else:
+                print(f"      policy: {mix}; hand value {last['value_bb']:+.1f} BB")
             if last.get("read"):
                 print(f"      bot's read of you: {last['read']}")
             if last["solver"]:

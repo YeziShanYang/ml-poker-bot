@@ -17,6 +17,8 @@ Two formats:
 - `play_match`: an elimination freezeout (Chipzen bot-vs-bot), optional hand cap.
 - `play_cash`: every hand starts from fixed stacks, for low-variance chip rates.
 `duplicate` runs a format twice on the same decks with the two bots' seats swapped.
+Both formats also report each seat's all-in luck (`sim.luck`), which evaluation
+subtracts to remove the noise of all-in runouts without biasing the result.
 """
 
 import random
@@ -27,6 +29,7 @@ import numpy as np
 from chipzen import GameState
 
 from .engine import Hand, next_dealer
+from .luck import allin_luck
 
 
 class SeatRandom:
@@ -164,20 +167,28 @@ def play_match(bots, seed, starting_stack=1000, small_blind=5, big_blind=10, ant
               "small_blind": small_blind, "big_blind": big_blind, "ante": ante}
     _match_start(seats, config, timeout_ms)
     deck_rng = np.random.default_rng(stable_seed(seed, "deck"))
+    luck_rng = np.random.default_rng(stable_seed(seed, "luck"))
     stacks = [starting_stack] * len(bots)
     dealer = first_dealer
     hands = 0
+    luck = [0.0] * len(bots)
+    depths = []  # effective stack in big blinds at the start of each hand
     while sum(1 for x in stacks if x > 0) > 1 and (max_hands is None or hands < max_hands):
         hands += 1
         sb, bb = blinds_at(hands, small_blind, big_blind, escalate_every, escalate_factor)
+        live = sorted(x for x in stacks if x > 0)
+        depths.append(live[-2] / bb)
         hand = Hand(stacks, dealer, sb, bb, ante, _deck(deck_rng), hands)
         play_hand(hand, seats, timeout_ms)
+        if len(hand.live) == 2:
+            for s, x in allin_luck(hand, luck_rng).items():
+                luck[s] += x
         stacks = list(hand.stacks)
         dealer = next_dealer(stacks, dealer)
     for seat in seats:
         seat.call("on_match_end", {"type": "match_end", "final_stacks": stacks})
     leader = max(range(len(stacks)), key=lambda s: stacks[s])
-    return {"stacks": stacks, "hands": hands, "winner": leader,
+    return {"stacks": stacks, "hands": hands, "winner": leader, "luck": luck, "depths": depths,
             "errors": [s.errors for s in seats], "decisions": [s.decisions for s in seats],
             "decide_ms": [s.decide_ms for s in seats]}
 
@@ -190,17 +201,21 @@ def play_cash(bots, seed, hands, stack_bb=100, small_blind=5, big_blind=10, ante
     """
     n = len(bots)
     seats = [Seat(b, sd) for b, sd in zip(bots, _seat_seeds(seed, n))]
-    start = stack_bb * big_blind
+    start = int(round(stack_bb * big_blind))
     config = {"variant": "nlhe", "starting_stack": start, "small_blind": small_blind,
               "big_blind": big_blind, "ante": ante}
     _match_start(seats, config, timeout_ms)
     deck_rng = np.random.default_rng(stable_seed(seed, "deck"))
+    luck_rng = np.random.default_rng(stable_seed(seed, "luck"))
     results = np.zeros((hands, n), dtype=np.int64)
+    luck = np.zeros((hands, n))
     for h in range(hands):
         hand = Hand([start] * n, h % n, small_blind, big_blind, ante, _deck(deck_rng), h + 1)
         play_hand(hand, seats, timeout_ms)
         results[h] = np.array(hand.stacks) - start
-    return {"results": results, "errors": [s.errors for s in seats],
+        for s, x in allin_luck(hand, luck_rng).items():
+            luck[h, s] = x
+    return {"results": results, "luck": luck, "errors": [s.errors for s in seats],
             "decisions": [s.decisions for s in seats],
             "decide_ms": [s.decide_ms for s in seats]}
 
@@ -209,12 +224,14 @@ def duplicate_cash(make_a, make_b, seed, hands, **kw):
     """Heads-up duplicate: A in seat 0 then seat 1 on the same decks.
 
     Returns A's average chip result per hand over the two seatings (array of length
-    `hands`; each entry is one independent duplicate pair) plus diagnostics.
+    `hands`; each entry is one independent duplicate pair), the same with all-in
+    luck removed (`a_adjusted`, see `sim.luck`) and diagnostics.
     """
     first = play_cash([make_a(), make_b()], seed, hands, **kw)
     second = play_cash([make_b(), make_a()], seed, hands, **kw)
     a = (first["results"][:, 0] + second["results"][:, 1]) / 2
-    return {"a": a, "errors_a": first["errors"][0] + second["errors"][1],
+    luck = (first["luck"][:, 0] + second["luck"][:, 1]) / 2
+    return {"a": a, "a_adjusted": a - luck, "errors_a": first["errors"][0] + second["errors"][1],
             "errors_b": first["errors"][1] + second["errors"][0],
             "decide_ms_a": first["decide_ms"][0] + second["decide_ms"][1]}
 
