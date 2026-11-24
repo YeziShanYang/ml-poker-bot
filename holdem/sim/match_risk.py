@@ -187,6 +187,7 @@ def main():
     ap.add_argument("--opponents", default=",".join(DEFAULT_PAIRS))
     ap.add_argument("--pairs", type=int, default=None, help="pairs per opponent (default: DEFAULT_PAIRS)")
     ap.add_argument("--policy", default=None)
+    ap.add_argument("--no-solver", action="store_true", help="the bot under test plays the river with its policy")
     ap.add_argument("--tournament", type=float, default=0.0,
                     help="veto all-ins that lower the match-win chance by more than this (0: off)")
     ap.add_argument("--workers", type=int, default=8)
@@ -196,7 +197,7 @@ def main():
     if args.load:
         results = [tuple(r) for r in json.loads(Path(args.load).read_text())["results"]]
     else:
-        hero = {"kind": "transformer", "policy": args.policy, "solver": True, "fixed_work": True,
+        hero = {"kind": "transformer", "policy": args.policy, "solver": not args.no_solver, "fixed_work": True,
                 "query_ranges": str(HOLDEM / "bot" / "models" / "query.npz"), "tournament": args.tournament or None}
         jobs = []
         for name in args.opponents.split(","):

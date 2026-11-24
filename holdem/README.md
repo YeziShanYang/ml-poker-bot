@@ -342,6 +342,15 @@ The solve starts from the current decision with the ranges taken as given and ha
 no safety gadget, so it is an approximate equilibrium (or restricted response) of
 an abstracted river subgame, not of the whole game.
 
+Measured later on identical cards with fixed work, the solver cost more than it
+gained. The bot with the solver lost 36 ± 24 bb/100 to its own policy playing alone
+(4,000 pairs), and turning the solver off changed its results by +32 ± 30 against the
+rival, +89 ± 50 against the SDK tight-aggressive example, +98 ± 37 against
+tight-aggressive, +103 ± 45 against loose-aggressive, +58 ± 57 against the calling
+station and −4 ± 48 against the maniac (4,800 pairs each, luck-adjusted). Without it
+the slowest decision takes about 0.1 s instead of 0.7 to 1.4 s. The solver is off by
+default (`SOLVER = False` in `bot/bot.py`); the policy plays the river.
+
 ## Evaluation
 
 `sim/harness.py` drives `chipzen.Bot` objects with the same messages and hook
@@ -374,8 +383,8 @@ rule-based bot written separately from the protocol alone, with
 range-weighted equity, push/fold charts and positional ranges. It is kept out of
 training as a held-out opponent.
 
-Results for the shipped configuration (policy, calibrated range reads, gated river
-solver), heads-up duplicate at 100 big blinds, bb/100 with 95% intervals:
+Results for the configuration shipped before the solver was turned off (policy, calibrated
+range reads, gated river solver), heads-up duplicate at 100 big blinds, bb/100 with 95% intervals:
 
 | Opponent | bb/100 | Pairs |
 | --- | --- | --- |
@@ -637,7 +646,7 @@ predicted range, and moving in also counts an estimated fold probability (postfl
 fold-to-bet rate, or one minus preflop VPIP) with the opponent calling with the
 strongest part of their range. When folding gives a match-win chance higher by more
 than 0.02, the bot folds, or checks when that is free. The layer never forces an
-all-in. It is off by default.
+all-in. It is on by default.
 
 Measured with `sim/match_risk.py --tournament 0.02` on the same seeds as the baseline
 (luck-adjusted change in freezeout win rate, 95% intervals): the SDK tight-aggressive
@@ -650,3 +659,13 @@ tight-aggressive example. In cash hands at 100 big blinds it gives up chips: 643
 bb/100 against the SDK random example and 136 ± 81 against the SDK tight-aggressive
 example, with the other differences within noise (1,200 pairs each). Decision times
 stayed within the range measured without the layer.
+
+The configuration now shipped has the river solver off and the tournament layer on.
+Against the earlier configuration (solver on, layer off), on the same seeds, its
+freezeout win rate changed by +4.3 ± 3.9 points against the rival (to 56%), +8.3 ± 2.9
+against the SDK tight-aggressive example (95%), +11.2 ± 3.8 against tight-aggressive
+(80%), +7.1 ± 4.4 against loose-aggressive (73%), +17.8 ± 4.0 against the nit (80%),
+−0.8 ± 4.0 against the maniac (71%), +14.0 ± 4.0 against the calling station (86%),
++14.5 ± 4.4 against push/fold, +10.3 ± 5.0 against the SDK calling example and
++2.6 ± 4.7 against the SDK random example (luck-adjusted). The slowest decision in
+those matches took 32 ms.

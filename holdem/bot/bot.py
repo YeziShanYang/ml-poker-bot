@@ -54,10 +54,14 @@ WARM_BUDGET_S = 0.6      # flop and turn: scoring the betting ahead of the river
 # local tests, players close to sound measured 0.0-0.85 and a calling station or
 # maniac 1.5-2.0 after 100 hands; the solver lost 430 bb/100 to the station.
 SOLVER_MAX_OFFSET = 1.0
+# The river solver is off by default: with it on, the bot lost 36 bb/100 to its own
+# policy playing alone and 58-103 bb/100 against four field bots, paired on the same
+# cards, and it won fewer freezeouts (see README, Evaluation).
+SOLVER = False
 PUSHFOLD_MAX_BB = 0  # effective stack (bb) at or below which the jam/fold table decides; 0 is off
 PUSHFOLD_SPOTS = ("jam", "call")  # button first to act, big blind facing an all-in
 FIXED_SOLVER_ITERATIONS = 200  # fixed-work (reproducible) evaluation mode
-TOURNAMENT = False  # heads-up veto on stack-risking all-ins that lower the chance of winning the match
+TOURNAMENT = True  # heads-up veto on stack-risking all-ins that lower the chance of winning the match
 TOURNAMENT_MARGIN = 0.02  # veto only when folding is better by more than this in match-win probability
 
 
@@ -87,7 +91,7 @@ def legal_action(state, name, amount):
 
 
 class TransformerBot(Bot):
-    def __init__(self, models=None, seed=None, solver=True, verbose=False, summary=True,
+    def __init__(self, models=None, seed=None, solver=SOLVER, verbose=False, summary=True,
                  range_model=True, query=True, query_policy=False, fixed_work=False,
                  pushfold_bb=PUSHFOLD_MAX_BB, pushfold_spots=PUSHFOLD_SPOTS,
                  tournament=TOURNAMENT, tournament_margin=TOURNAMENT_MARGIN):
