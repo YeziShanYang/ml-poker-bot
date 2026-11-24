@@ -70,7 +70,31 @@ DEFAULT_CFG = {
     "tilt": False, "record_range": False,
     "range_model": None,  # bytes of a range-model .npz: adds range-read features heads-up
     "record_query": False,  # also store hand-query inputs and the full action distribution
+    "field_weights": None,  # {field bot name: sampling weight}; None draws them uniformly
 }
+
+
+def adaptive_field_weights(ema, names=FIELD_NAMES, cap=1000.0, floor=0.25):
+    """Field-bot sampling weights from the policy's moving-average result against each bot.
+
+    w = max(floor, 1 - clip(ema / cap, 0, 1)): bots the policy beats by `cap` bb/100 or
+    more are drawn `floor` times as often as bots it does not beat, and none drops out.
+    Bots without a result yet get weight 1."""
+    return {n: 1.0 if ema.get(n) is None else max(floor, 1.0 - min(1.0, max(0.0, ema[n] / cap)))
+            for n in names}
+
+
+def update_field_ema(ema, results, decay=0.9, names=FIELD_NAMES):
+    """Fold one iteration's training results ('name/hu' and 'name/multi' entries, as
+    `ppo.summarize_stats` reports them) into the per-bot moving averages of bb/100."""
+    out = dict(ema)
+    for n in names:
+        rows = [results[k] for k in (f"{n}/hu", f"{n}/multi") if results.get(k, {}).get("hands", 0) > 0]
+        if not rows:
+            continue
+        value = sum(r["bb_per_100"] * r["hands"] for r in rows) / sum(r["hands"] for r in rows)
+        out[n] = value if out.get(n) is None else decay * out[n] + (1 - decay) * value
+    return out
 
 
 def sample_tilt(rng):
@@ -232,6 +256,10 @@ class Session:
         learner = int(rng.integers(n))
         self.agents = []
         self.names = []
+        weights = cfg.get("field_weights")
+        if weights:
+            p_field = np.array([float(weights.get(nm, 1.0)) for nm in FIELD_NAMES])
+            p_field /= p_field.sum()
         for s in range(n):
             if kind == "self" or s == learner:
                 self.agents.append(("L", None))
@@ -240,7 +268,8 @@ class Session:
                 self.agents.append(("P", int(rng.integers(n_pool))))
                 self.names.append("pool")
             else:
-                name = FIELD_NAMES[int(rng.integers(len(FIELD_NAMES)))]
+                name = FIELD_NAMES[int(rng.choice(len(FIELD_NAMES), p=p_field)) if weights
+                                   else int(rng.integers(len(FIELD_NAMES)))]
                 self.agents.append(("B", make_field_bot(name, seed * 31 + s, self.bb)))
                 self.names.append(name)
         self.hands_left = int(rng.integers(*cfg["session_hands"]))

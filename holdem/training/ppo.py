@@ -27,7 +27,8 @@ for _p in (HOLDEM / "bot", HOLDEM):
 
 from training.model_torch import (HandQueryPolicy, PolicyTransformer, export_policy,  # noqa: E402
                                   load_query_npz, load_widened, policy_bytes)
-from training.selfplay import REWARD_SCALE, rollout  # noqa: E402
+from training.selfplay import (REWARD_SCALE, adaptive_field_weights, rollout,  # noqa: E402
+                               update_field_ema)
 
 
 TRANSFORMER_INPUTS = ("cards", "numeric", "actions", "action_valid")
@@ -149,6 +150,15 @@ def main():
     ap.add_argument("--p-self", type=float, default=0.55)
     ap.add_argument("--p-pool", type=float, default=0.20, help="the rest of the sessions are field bots")
     ap.add_argument("--p-heads-up", type=float, default=0.75)
+    ap.add_argument("--field-adaptive", action="store_true",
+                    help="draw field bots less often the more the policy beats them (none drops out)")
+    ap.add_argument("--field-cap", type=float, default=1000.0,
+                    help="bb/100 against a field bot at which its weight reaches the floor")
+    ap.add_argument("--field-floor", type=float, default=0.25, help="smallest field-bot sampling weight")
+    ap.add_argument("--field-decay", type=float, default=0.9,
+                    help="decay of the per-bot moving average of training bb/100")
+    ap.add_argument("--time-limit-s", type=float, default=None,
+                    help="stop after the iteration that passes this many seconds; saves checkpoint.pt on exit")
     ap.add_argument("--range-model", default=None,
                     help="range-model .npz: heads-up decisions get range-read features")
     ap.add_argument("--tilt", action="store_true",
@@ -168,7 +178,7 @@ def main():
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    device = "mps" if torch.backends.mps.is_available() else "cpu"
+    device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
     if args.torch_threads:
         torch.set_num_threads(args.torch_threads)
     torch.manual_seed(args.seed)
@@ -205,19 +215,27 @@ def main():
     rng = np.random.default_rng(args.seed)
     range_bytes = Path(args.range_model).read_bytes() if args.range_model else None
     ctx = mp.get_context("spawn")
+    run_start = time.time()
+    last_it = saved_it = None
+    field_ema = dict(ck.get("field_ema", {})) if args.resume else {}
     with ctx.Pool(args.workers) as workers:
         for it in range(start_iter, args.iters):
             t0 = time.time()
             weights = policy_bytes(model)
+            field_weights = (adaptive_field_weights(field_ema, cap=args.field_cap, floor=args.field_floor)
+                             if args.field_adaptive else None)
             chosen = [pool[int(j)] for j in rng.choice(len(pool), size=min(4, len(pool)), replace=False)] if pool else []
             cfg = {"tables": args.tables, "p_self": args.p_self, "p_pool": args.p_pool,
-                   "p_heads_up": args.p_heads_up, "tilt": args.tilt, "range_model": range_bytes}
+                   "p_heads_up": args.p_heads_up, "tilt": args.tilt, "range_model": range_bytes,
+                   "field_weights": field_weights}
             jobs = [(weights, chosen, int(rng.integers(2**31)), args.samples, cfg)
                     for _ in range(args.workers)]
             results = workers.map(rollout, jobs)
             t1 = time.time()
             data = {k: np.concatenate([r[0][k] for r in results]) for k in results[0][0]}
             frac = min(1.0, it / max(1, args.iters - 1))
+            if args.time_limit_s:  # schedules follow whichever limit is closer
+                frac = max(frac, min(1.0, (time.time() - run_start) / args.time_limit_s))
             entropy_coef = args.entropy_start + frac * (args.entropy_end - args.entropy_start)
             lr = args.lr if args.lr_end is None else args.lr + frac * (args.lr_end - args.lr)
             for group in opt.param_groups:
@@ -240,6 +258,10 @@ def main():
                 "results": summarize_stats([r[1] for r in results]),
                 "mix": action_mix(data),
             }
+            if args.field_adaptive:
+                record["field_weights"] = {k: round(v, 3) for k, v in field_weights.items()}
+                field_ema = update_field_ema(field_ema, record["results"], args.field_decay)
+                record["field_ema"] = {k: round(v, 1) for k, v in field_ema.items()}
             with open(out / "log.jsonl", "a") as f:
                 f.write(json.dumps(record) + "\n")
             field = {k: v["bb_per_100"] for k, v in record["results"].items() if k not in ("self",)}
@@ -254,10 +276,18 @@ def main():
                 if args.ema > 0:
                     export_policy(ema_model, out / f"policy_ema_{it + 1:04d}.npz")
                 torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "iter": it,
-                            "pool": pool, "cfg": model.cfg}, out / "checkpoint.pt")
+                            "pool": pool, "cfg": model.cfg, "field_ema": field_ema}, out / "checkpoint.pt")
+                saved_it = it
             export_policy(model, out / "policy_latest.npz")
             if args.ema > 0:
                 export_policy(ema_model, out / "policy_ema_latest.npz")
+            last_it = it
+            if args.time_limit_s and time.time() - run_start >= args.time_limit_s:
+                print(f"time limit of {args.time_limit_s:.0f}s reached after iteration {it}", flush=True)
+                break
+    if last_it is not None and saved_it != last_it:  # keep the final state resumable
+        torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "iter": last_it,
+                    "pool": pool, "cfg": model.cfg, "field_ema": field_ema}, out / "checkpoint.pt")
 
 
 if __name__ == "__main__":
