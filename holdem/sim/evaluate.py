@@ -32,6 +32,17 @@ OPPONENTS = ("rival", "sdk_tag", "sdk_call", "sdk_random", "nit", "tag", "lag", 
              "station", "pushfold")
 
 
+def _tournament_args(value):
+    """Bot arguments for a spec's "tournament" entry: a model path, a veto margin, or off."""
+    if not value:
+        return {}
+    if isinstance(value, str):
+        return {"tournament": value}
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return {"tournament": True, "tournament_margin": float(value)}
+    return {"tournament": True}
+
+
 def _bot_factory(spec, seed):
     from field.styles import make
     if spec["kind"] == "transformer":
@@ -44,7 +55,8 @@ def _bot_factory(spec, seed):
                                summary=False, query=bool(spec.get("query") or spec.get("query_ranges")),
                                fixed_work=spec.get("fixed_work", False),
                                pushfold_bb=spec.get("pushfold") or 0,
-                               pushfold_spots=tuple((spec.get("pushfold_spots") or "jam,call").split(",")))
+                               pushfold_spots=tuple((spec.get("pushfold_spots") or "jam,call").split(",")),
+                               **_tournament_args(spec.get("tournament")))
             if spec.get("query"):
                 from nlhe.policy import QueryPolicy
                 from nlhe.ranges import QueryRangeEstimator
@@ -124,6 +136,8 @@ def main():
                     help="hero uses the jam/fold table at or below this many big blinds (0: off)")
     ap.add_argument("--pushfold-spots", default="jam,call", help="which jam/fold spots the table plays")
     ap.add_argument("--baseline-pushfold", type=float, default=0.0)
+    ap.add_argument("--tournament", type=float, default=0.0,
+                    help="hero vetoes all-ins that lower its match-win chance by more than this (0: off)")
     ap.add_argument("--opponents", default=",".join(OPPONENTS))
     ap.add_argument("--hands", type=int, default=400)
     ap.add_argument("--chunks", type=int, default=2, help="seed chunks per opponent (parallelism)")
@@ -135,7 +149,8 @@ def main():
 
     hero = {"kind": "transformer", "policy": args.policy, "solver": not args.no_solver,
             "query": args.query_policy, "query_ranges": args.query_ranges,
-            "fixed_work": args.fixed_work, "pushfold": args.pushfold, "pushfold_spots": args.pushfold_spots}
+            "fixed_work": args.fixed_work, "pushfold": args.pushfold, "pushfold_spots": args.pushfold_spots,
+            "tournament": args.tournament or None}
     if args.baseline:
         opponents = [{"kind": "transformer", "policy": args.baseline, "solver": not args.no_solver,
                       "name": Path(args.baseline).name, "fixed_work": args.fixed_work,

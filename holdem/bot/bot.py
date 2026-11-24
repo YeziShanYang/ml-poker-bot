@@ -11,7 +11,10 @@ Decision flow (`TransformerBot.decide`):
    betting and re-solves the remaining betting with CFR, biased toward the
    opponent's observed tendencies as far as the evidence supports. The solver's
    action replaces the policy's when the solve completes within the time budget.
-4. A legality layer turns the choice into an action in `valid_actions`; any
+4. Optionally (`TOURNAMENT`), heads-up, an action that would put a whole stack in
+   the middle is checked against `nlhe.tournament`: when folding gives a better chance
+   of winning the match than committing, the bot folds (or checks if that is free).
+5. A legality layer turns the choice into an action in `valid_actions`; any
    exception anywhere falls back to check, else fold, and is counted.
 
 The platform injects CHIPZEN_WS_URL and CHIPZEN_TOKEN (or CHIPZEN_TICKET).
@@ -23,6 +26,7 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 from chipzen import Action, Bot
 from chipzen.client import run_bot
 
@@ -53,6 +57,8 @@ SOLVER_MAX_OFFSET = 1.0
 PUSHFOLD_MAX_BB = 0  # effective stack (bb) at or below which the jam/fold table decides; 0 is off
 PUSHFOLD_SPOTS = ("jam", "call")  # button first to act, big blind facing an all-in
 FIXED_SOLVER_ITERATIONS = 200  # fixed-work (reproducible) evaluation mode
+TOURNAMENT = False  # heads-up veto on stack-risking all-ins that lower the chance of winning the match
+TOURNAMENT_MARGIN = 0.02  # veto only when folding is better by more than this in match-win probability
 
 
 def safe_default(state):
@@ -83,7 +89,8 @@ def legal_action(state, name, amount):
 class TransformerBot(Bot):
     def __init__(self, models=None, seed=None, solver=True, verbose=False, summary=True,
                  range_model=True, query=True, query_policy=False, fixed_work=False,
-                 pushfold_bb=PUSHFOLD_MAX_BB, pushfold_spots=PUSHFOLD_SPOTS):
+                 pushfold_bb=PUSHFOLD_MAX_BB, pushfold_spots=PUSHFOLD_SPOTS,
+                 tournament=TOURNAMENT, tournament_margin=TOURNAMENT_MARGIN):
         models = Path(models) if models else HERE / "models"
         # The transformer policy decides. The hand-query network (a distilled copy of it),
         # when present, computes our own range for the river solver in one batched pass
@@ -105,6 +112,16 @@ class TransformerBot(Bot):
         if pushfold_bb and (models / "pushfold.npz").exists():
             from nlhe.pushfold import PushFold
             self.pushfold = PushFold(models / "pushfold.npz", pushfold_bb, pushfold_spots)
+        # Heads-up, all-ins that lower the chance of winning the match are vetoed.
+        # `tournament` may be True (models/tournament.npz) or a path to a model file.
+        self.tournament = None
+        self.tournament_margin = float(tournament_margin)
+        if tournament:
+            path = Path(tournament) if isinstance(tournament, (str, Path)) else models / "tournament.npz"
+            if path.exists():
+                from nlhe.tournament import TournamentModel
+                self.tournament = TournamentModel(path)
+        self.tournament_rng = np.random.default_rng(None if seed is None else seed + 7)  # keeps policy sampling unchanged
         self.range_model = None
         if range_model and (models / "range.npz").exists():
             from nlhe.range_model import RangeModel
@@ -141,7 +158,8 @@ class TransformerBot(Bot):
         self.ante = 0
         self.stats = {"decisions": 0, "errors": 0, "pushfold": 0, "solver_eligible": 0, "solver_used": 0,
                       "solver_skipped_unbalanced": 0,
-                      "solver_changed": 0, "solver_failed": 0, "max_ms": 0.0, "total_ms": 0.0}
+                      "solver_changed": 0, "solver_failed": 0, "tournament_checked": 0, "tournament_vetoes": 0,
+                      "max_ms": 0.0, "total_ms": 0.0}
 
     # ------------------------------------------------------------ match hooks
     def on_match_start(self, match_info):
@@ -204,6 +222,7 @@ class TransformerBot(Bot):
               f"solver eligible {s['solver_eligible']} used {s['solver_used']} "
               f"skipped (opponent unbalanced) {s['solver_skipped_unbalanced']} "
               f"changed {s['solver_changed']} failed {s['solver_failed']}, "
+              f"all-ins checked {s['tournament_checked']} vetoed {s['tournament_vetoes']}, "
               f"mean {s['total_ms'] / n:.1f} ms, max {s['max_ms']:.1f} ms", file=sys.stderr)
         try:
             lines = [result_line(results or {}, self.my_seat)]
@@ -297,7 +316,7 @@ class TransformerBot(Bot):
             offsets = tendency_bias(self.tracker.rates(opp), self.tracker.rates(o.seat), 3)
             if max(abs(offsets[0]), abs(offsets[1])) > SOLVER_MAX_OFFSET:
                 self.stats["solver_skipped_unbalanced"] += 1
-                return legal_action(state, name, amount)
+                return legal_action(state, *self._tournament_review(o, name, amount, opponent_range))
             try:
                 solved = self.river.decide(o, self.tracker, sb, self.ante,
                                            deadline=start + DECISION_BUDGET_S,
@@ -314,7 +333,28 @@ class TransformerBot(Bot):
                 if solved[0] != name or (name == "raise" and solved[1] != amount):
                     self.stats["solver_changed"] += 1
                 name, amount = solved
-        return legal_action(state, name, amount)
+        return legal_action(state, *self._tournament_review(o, name, amount, opponent_range))
+
+    def _tournament_review(self, o, name, amount, opponent_range):
+        """The action, or fold / check when committing the stack lowers the match-win chance."""
+        if self.tournament is None:
+            return name, amount
+        from nlhe.tournament import review
+        opps = opponents_in_hand(o)
+        if len(opps) != 1:
+            return name, amount
+        opp = opps[0]
+        info = review(o, name, amount, self.tournament, self.tracker.features([opp]), self.tracker.rates(opp),
+                      opponent_range, self.policy.tables, self.tournament_rng, self.tournament_margin)
+        if info is None:
+            return name, amount
+        self.stats["tournament_checked"] += 1
+        info["action"] = (name, amount)
+        self.last["tournament"] = info
+        if info["veto"]:
+            self.stats["tournament_vetoes"] += 1
+            return ("check", 0) if "check" in o.valid else ("fold", 0)
+        return name, amount
 
 
 def main():

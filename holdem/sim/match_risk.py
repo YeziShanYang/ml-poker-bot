@@ -85,9 +85,13 @@ def run_pair(job):
     make_hero, make_opp = _bot_factory(hero, seed), _bot_factory(opponent, seed + 1)
     out = []
     for hero_seat in (0, 1):
-        bots = [make_hero(), make_opp()] if hero_seat == 0 else [make_opp(), make_hero()]
+        hero_bot = make_hero()
+        bots = [hero_bot, make_opp()] if hero_seat == 0 else [make_opp(), hero_bot]
         m = play_match(bots, seed=seed, starting_stack=STARTING_STACK, max_hands=1000, first_dealer=0, record=True)
         out.append(match_summary(m, hero_seat))
+        stats = getattr(hero_bot, "stats", {})
+        out[-1]["bot_stats"] = {k: stats.get(k, 0) for k in ("decisions", "tournament_checked", "tournament_vetoes")}
+        out[-1]["max_ms"] = float(max(m["decide_ms"][hero_seat] or [0.0]))
     return opponent["name"], out
 
 
@@ -117,6 +121,12 @@ def report(results):
         detail = ", ".join(f"{k} {v}" for k, v in sorted(kinds.items(), key=lambda kv: -kv[1]))
         print(f"{name:<11}{len(pairs):>6}{100 * w:>8.1f}±{100 * wh:4.1f}%{100 * aj:>8.1f}±{100 * ah:4.1f}%  "
               f"{len(lost)} of {len(games)}: {detail}")
+        checked = sum(g.get("bot_stats", {}).get("tournament_checked", 0) for g in games)
+        if checked:
+            vetoes = sum(g["bot_stats"]["tournament_vetoes"] for g in games)
+            print(f"{'':<11}all-in checks {checked}, vetoed {vetoes} ({100 * vetoes / checked:.0f}%; "
+                  f"{100 * vetoes / len(games):.1f} per 100 matches); max decision "
+                  f"{max(g.get('max_ms', 0) for g in games):.0f} ms")
         rows.append((name, games))
     print(f"\n{'opponent':<11}{'stack-risking all-ins the bot chose, per 100 matches':<56}{'won with a chosen flip / without':>34}")
     for name, games in rows:
@@ -143,6 +153,8 @@ def main():
     ap.add_argument("--opponents", default=",".join(DEFAULT_PAIRS))
     ap.add_argument("--pairs", type=int, default=None, help="pairs per opponent (default: DEFAULT_PAIRS)")
     ap.add_argument("--policy", default=None)
+    ap.add_argument("--tournament", type=float, default=0.0,
+                    help="veto all-ins that lower the match-win chance by more than this (0: off)")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=3100)
     ap.add_argument("--out", default=None)
@@ -151,7 +163,7 @@ def main():
         results = [tuple(r) for r in json.loads(Path(args.load).read_text())["results"]]
     else:
         hero = {"kind": "transformer", "policy": args.policy, "solver": True, "fixed_work": True,
-                "query_ranges": str(HOLDEM / "bot" / "models" / "query.npz")}
+                "query_ranges": str(HOLDEM / "bot" / "models" / "query.npz"), "tournament": args.tournament or None}
         jobs = []
         for name in args.opponents.split(","):
             n = args.pairs or DEFAULT_PAIRS.get(name, 200)
@@ -159,7 +171,8 @@ def main():
         with mp.get_context("spawn").Pool(args.workers) as pool:
             results = pool.map(run_pair, jobs, chunksize=1)
         if args.out:
-            Path(args.out).write_text(json.dumps({"policy": args.policy, "seed": args.seed, "results": results}))
+            Path(args.out).write_text(json.dumps({"policy": args.policy, "seed": args.seed,
+                                                  "tournament": args.tournament, "results": results}))
     report(results)
 
 

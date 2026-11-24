@@ -40,7 +40,8 @@ DEPTH_EDGES = (0, 10, 15, 20, 30, 50, 100, np.inf)
 def _hero_spec(args):
     return {"kind": "transformer", "policy": args.policy, "solver": not args.no_solver,
             "query": args.query_policy, "query_ranges": args.query_ranges,
-            "fixed_work": args.fixed_work, "pushfold": args.pushfold, "pushfold_spots": args.pushfold_spots}
+            "fixed_work": args.fixed_work, "pushfold": args.pushfold, "pushfold_spots": args.pushfold_spots,
+            "tournament": args.tournament or None}
 
 
 def _opponent_spec(name, args):
@@ -127,6 +128,8 @@ def main():
     ap.add_argument("--pushfold", type=float, default=0.0,
                     help="use the jam/fold table at or below this many big blinds (0: off)")
     ap.add_argument("--pushfold-spots", default="jam,call", help="which jam/fold spots the table plays")
+    ap.add_argument("--tournament", type=float, default=0.0,
+                    help="veto all-ins that lower the match-win chance by more than this (0: off)")
     ap.add_argument("--no-solver", action="store_true")
     ap.add_argument("--fixed-work", action="store_true")
     ap.add_argument("--opponent", default="rival", help="field bot name, or 'baseline' for --baseline")

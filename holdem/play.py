@@ -128,6 +128,12 @@ class HumanBot(Bot):
                 sv = last["solver"]
                 print(f"      river solve: {sv['iterations']} iterations, exploit weight "
                       f"{sv['exploit_weight']:.2f}, chose {sv['action'][0]}")
+            if last.get("tournament"):
+                t = last["tournament"]
+                verdict = "vetoed, folds or checks" if t["veto"] else "kept"
+                print(f"      all-in check ({t['kind']}): equity {t['equity']:.0%}, opponent folds {t['fold_p']:.0%}, "
+                      f"match-win chance if committing {t['commit']:.1%} vs folding {t['fold']:.1%} "
+                      f"(edge k {t['k']:+.1f}): {verdict}")
             self.reveal_bot.last = None
 
     def on_phase_change(self, message):
