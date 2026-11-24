@@ -33,6 +33,7 @@ if str(HERE) not in sys.path:
 from nlhe.actions import to_chipzen  # noqa: E402
 from nlhe import cards as C  # noqa: E402
 from nlhe.calibration import ReadCalibrator  # noqa: E402
+from nlhe.match_log import opponent_lines, result_line, stack_line  # noqa: E402
 from nlhe.memory import MatchMemory  # noqa: E402
 from nlhe.reads import read_batch  # noqa: E402
 from nlhe.obs import big_blind_from_history, observe, opponents_in_hand  # noqa: E402
@@ -122,6 +123,9 @@ class TransformerBot(Bot):
             except Exception as exc:  # noqa: BLE001 - run without the solver rather than not at all
                 print(f"river solver unavailable: {exc!r}", file=sys.stderr)
         self.tracker = Tracker()
+        self.names = {}  # seat -> display name, for the match log
+        self.hand_number = 0
+        self.stack_history = []  # (hand number, our stack after it, big blind), for the match log
         self.last = None  # the most recent decision: policy mix, value, solver use
         self.small_blind = 0
         self.big_blind = 0
@@ -139,8 +143,15 @@ class TransformerBot(Bot):
         self.tracker = Tracker()
         self.memory = MatchMemory(self.policy.tables.preflop)
         self.calibrator = ReadCalibrator()
+        self.stack_history = []
+        seats = [s for s in (match_info.get("seats") or []) if isinstance(s, dict)]
+        self.names = {s.get("seat"): str(s.get("display_name", "")) for s in seats}
         if "your_seat" in match_info:
             self.my_seat = int(match_info["your_seat"])
+        else:
+            mine = [s.get("seat") for s in seats if s.get("is_self")]
+            if mine:
+                self.my_seat = int(mine[0])
 
     def on_reconnected(self, message):
         self.on_match_start(message)
@@ -148,6 +159,7 @@ class TransformerBot(Bot):
     def on_round_start(self, message):
         state = message.get("state") or {}
         self.dealer = state.get("dealer_seat")
+        self.hand_number = int(state.get("hand_number", self.hand_number + 1) or 0)
         self.board = []
         self.calibrator.new_hand()
         super().on_round_start(message)
@@ -167,6 +179,9 @@ class TransformerBot(Bot):
                 if entry.get("seat") != me and len(cards) == 2:
                     a, b = C.parse(cards[0]), C.parse(cards[1])
                     self.calibrator.showdown(entry["seat"], int(C.COMBO_INDEX[a, b]))
+            stacks = result.get("stacks") or []
+            if self.my_seat is not None and 0 <= self.my_seat < len(stacks):
+                self.stack_history.append((self.hand_number, int(stacks[self.my_seat]), self.big_blind))
         except Exception:  # noqa: BLE001
             self.stats["errors"] += 1
 
@@ -177,8 +192,18 @@ class TransformerBot(Bot):
         n = max(1, s["decisions"])
         print(f"match summary: {s['decisions']} decisions, {s['errors']} errors, "
               f"solver eligible {s['solver_eligible']} used {s['solver_used']} "
+              f"skipped (opponent unbalanced) {s['solver_skipped_unbalanced']} "
               f"changed {s['solver_changed']} failed {s['solver_failed']}, "
               f"mean {s['total_ms'] / n:.1f} ms, max {s['max_ms']:.1f} ms", file=sys.stderr)
+        try:
+            lines = [result_line(results or {}, self.my_seat)]
+            lines += opponent_lines(self.tracker, self.names, self.my_seat)
+            lines.append(stack_line(self.stack_history))
+            for line in lines:
+                if line:
+                    print(line, file=sys.stderr)
+        except Exception as exc:  # noqa: BLE001 - the log must never break the exit
+            print(f"match log error: {exc!r}", file=sys.stderr)
 
     # --------------------------------------------------------------- decide
     def decide(self, state):
