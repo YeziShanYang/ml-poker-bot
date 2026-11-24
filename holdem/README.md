@@ -533,6 +533,8 @@ python holdem/sim/matches.py --opponent rival --matches 400 --fixed-work   # fre
 python holdem/sim/table_eval.py --fixed-work                               # six seats
 python holdem/sim/leaks.py --opponent rival --hands 12000                  # where chips go
 python holdem/sim/match_risk.py                                            # how matches are lost
+python holdem/training/build_tournament_data.py && python holdem/training/train_tournament.py
+python holdem/sim/match_risk.py --tournament 0.02 --out on.json          # all-in veto
 holdem/training/league.sh                       # league rounds, confirmation and report
 CONFIRM_ONLY=1 holdem/training/league.sh        # confirmation and report for an existing run
 holdem/training/refine.sh                       # refine one checkpoint, confirm, report
@@ -551,8 +553,8 @@ The bot and its Dockerfile expect the weights in `bot/models/`.
 | Path | Contents |
 | --- | --- |
 | `bot/` | The upload folder: `bot.py`, the `nlhe` package, `models/`, Dockerfile |
-| `bot/nlhe/` | Cards, evaluator, rules engine, features, policy and hand-query transformers, range model, ranges, river solver |
-| `training/` | PyTorch models, self-play rollouts, PPO, range-model and distillation training, preflop and jam/fold table builders, league and refine scripts |
+| `bot/nlhe/` | Cards, evaluator, rules engine, features, policy and hand-query transformers, range model, ranges, river solver, tournament model |
+| `training/` | PyTorch models, self-play rollouts, PPO, range-model and distillation training, preflop and jam/fold table builders, league and refine scripts, tournament data and model |
 | `sim/` | Match harness, all-in luck adjustment, duplicate heads-up, freezeout and multi-seat evaluation, jam/fold comparison, leak analysis, league reports |
 | `field/` | Opponent bots, including the held-out rival |
 | `tests/` | Engine, evaluator, harness, model equivalence, ranges, solver, table-feature, jam/fold and match-log tests |
@@ -609,3 +611,42 @@ These are ordered by expected effect on match results.
 7. Deployment. Build the image, check it is under 200 MB, pass Chipzen review, and
    read decision times and replays from real matches.
 
+## Tournament model
+
+Chipzen ranks bots by matches won, and the policy is trained on chips. With an edge
+over the opponent, the chance of winning a freezeout rises less than linearly with the
+chip share, so an all-in that wins chips on average can still lower the chance of
+winning the match. `bot/nlhe/tournament.py` adds a separately trained estimate of that
+chance and uses it to veto heads-up all-ins.
+
+The model treats a heads-up freezeout as a random walk with drift between 0 and all
+the chips: W(s) = (1 - exp(-k s)) / (1 - exp(-k)) for chip share s, which is monotone
+in s for any k. k measures the edge per unit of variance. It scales with the total
+chips in big blinds and is a linear function of the opponent's six tendency features
+(`training/train_tournament.py`). The training data are 3,060 duplicate freezeouts
+(94,367 hands, 32 minutes on the laptop) between the shipped configuration and nine
+field bots and eight earlier policies (`training/build_tournament_data.py`). The rival
+is left out. On 640 validation matches the log loss is 0.598, against 0.614 for W = s
+and 0.612 for one fitted k, and predicted and observed win rates agree within 0.05 in
+nine of ten deciles (the decile predicted at 0.51 won 0.39). Fitted k is 0.5 to 2.1
+against the field bots and close to 0 against the newer policies.
+
+With `TOURNAMENT = True` in `bot/bot.py`, a heads-up decision that puts either stack
+fully at stake is checked: calling an all-in uses equity against the opponent's
+predicted range, and moving in also counts an estimated fold probability (postflop
+fold-to-bet rate, or one minus preflop VPIP) with the opponent calling with the
+strongest part of their range. When folding gives a match-win chance higher by more
+than 0.02, the bot folds, or checks when that is free. The layer never forces an
+all-in. It is off by default.
+
+Measured with `sim/match_risk.py --tournament 0.02` on the same seeds as the baseline
+(luck-adjusted change in freezeout win rate, 95% intervals): the SDK tight-aggressive
+example +8.1 ± 2.9 points, tight-aggressive +6.1 ± 2.8, loose-aggressive +4.3 ± 2.3,
+nit +14.4 ± 3.2, maniac +1.2 ± 1.2, calling station +8.2 ± 2.7, push/fold +3.9 ± 2.9,
+SDK calling example +6.8 ± 3.6, SDK random example +5.6 ± 5.0 and the rival +2.4 ± 2.0
+(200 pairs each; 400 for the rival, 100 for the SDK calling and random examples). The
+veto fires on 11% of checked all-ins against the rival and up to 62% against the SDK
+tight-aggressive example. In cash hands at 100 big blinds it gives up chips: 643 ± 200
+bb/100 against the SDK random example and 136 ± 81 against the SDK tight-aggressive
+example, with the other differences within noise (1,200 pairs each). Decision times
+stayed within the range measured without the layer.
