@@ -9,6 +9,7 @@
 #      six-seat table, paired on the same decks with the starting policy.
 # Run from the repository root. Settings come from the environment (defaults below).
 # A rerun with the same OUT skips finished steps, so a stopped job can be resubmitted.
+# With TIME_BUDGET_S set, no round starts unless the previous round's duration still fits.
 set -euo pipefail
 
 PY=${PY:-.venv/bin/python}
@@ -20,6 +21,10 @@ EXPLOIT_ITERS=${EXPLOIT_ITERS:-40}
 SNAPSHOT=${SNAPSHOT:-5}
 POLICY_SAMPLES=${POLICY_SAMPLES:-$((96000 / WORKERS))}    # 96 k decisions per iteration, as on 8 workers
 EXPLOIT_SAMPLES=${EXPLOIT_SAMPLES:-$((72000 / WORKERS))}  # as the earlier exploiters (6 x 12 k)
+# Tables per worker scale with its samples (160 per 12 k), so sessions last as many hands as on 8 workers.
+POLICY_TABLES=${POLICY_TABLES:-$(( (160 * POLICY_SAMPLES + 6000) / 12000 ))}
+EXPLOIT_TABLES=${EXPLOIT_TABLES:-$(( (160 * EXPLOIT_SAMPLES + 6000) / 12000 ))}
+TIME_BUDGET_S=${TIME_BUDGET_S:-0}
 EXPLOIT_PAIRS=${EXPLOIT_PAIRS:-12000}
 FIELD_PAIRS=${FIELD_PAIRS:-4800}
 TABLE_DECKS=${TABLE_DECKS:-1200}
@@ -51,7 +56,9 @@ evaluate() {  # name policy
         --fixed-work --policy "$policy" --out "$OUT/t6_$name.json" > "$OUT/t6_$name.txt" 2>&1
 }
 
-log "league start: rounds $ROUNDS, workers $WORKERS, from $START_CKPT"
+START_TS=$(date +%s)
+last_round_s=0
+log "league start: rounds $ROUNDS, workers $WORKERS, samples $POLICY_SAMPLES/$EXPLOIT_SAMPLES, tables $POLICY_TABLES/$EXPLOIT_TABLES, from $START_CKPT"
 if [ ! -f "$OUT/start.done" ]; then
     evaluate start "$START_POLICY"
     log "start policy: $(tail -n 7 "$OUT/eval_start.txt" | tr '\n' ' ')"
@@ -64,13 +71,19 @@ policy=$START_POLICY
 exploiters=$EXPLOITERS
 for r in $(seq 1 "$ROUNDS"); do
     R="$OUT/r$r"
+    if [ ! -f "$R/policy.done" ] && [ "$TIME_BUDGET_S" -gt 0 ] && [ "$last_round_s" -gt 0 ] \
+            && [ $(( $(date +%s) - START_TS + last_round_s )) -gt "$TIME_BUDGET_S" ]; then
+        log "stopping before round $r: the last round took ${last_round_s}s and the budget would run out"
+        break
+    fi
+    round_start=$(date +%s)
     mkdir -p "$R"
     ex="$R/exploiter/policy_latest.npz"
     if [ ! -f "$R/exploiter.done" ]; then
         rm -rf "$R/exploiter"
         log "round $r: training exploiter against $policy"
         $PY holdem/training/ppo.py --out "$R/exploiter" --init-from "$ckpt" --frozen-opponents "$policy" \
-            --iters $EXPLOIT_ITERS --snapshot $SNAPSHOT --workers $WORKERS --samples $EXPLOIT_SAMPLES \
+            --iters $EXPLOIT_ITERS --snapshot $SNAPSHOT --workers $WORKERS --samples $EXPLOIT_SAMPLES --tables $EXPLOIT_TABLES \
             --lr 0.0002 --entropy-start 0.005 --entropy-end 0.002 --p-self 0 --p-pool 1 --p-heads-up 1 \
             --range-model $RANGE --torch-threads $TORCH_THREADS --seed $((100 + r)) > "$R/exploiter.out" 2>&1
         touch "$R/exploiter.done"
@@ -86,7 +99,7 @@ for r in $(seq 1 "$ROUNDS"); do
         rm -rf "$R/policy"
         log "round $r: training policy against $(echo "$exploiters" | tr ',' '\n' | wc -l | tr -d ' ') exploiters"
         $PY holdem/training/ppo.py --out "$R/policy" --init-from "$ckpt" --iters $POLICY_ITERS \
-            --snapshot $SNAPSHOT --workers $WORKERS --samples $POLICY_SAMPLES \
+            --snapshot $SNAPSHOT --workers $WORKERS --samples $POLICY_SAMPLES --tables $POLICY_TABLES \
             --lr 0.0003 --lr-end 0.0001 --entropy-start 0.005 --entropy-end 0.003 \
             --p-self 0.4 --p-pool 0.4 --pool-size 40 --range-model $RANGE --tilt \
             --pool-init "$BASE_POOL,$exploiters,$ex,$ex" --torch-threads $TORCH_THREADS --seed $((200 + r)) \
@@ -96,6 +109,7 @@ for r in $(seq 1 "$ROUNDS"); do
         log "round $r policy, paired with start: $($PY holdem/sim/evaluate.py --compare "$OUT/eval_r$r.json" "$OUT/eval_start.json" | tr '\n' ' ')"
         log "round $r policy, 6 seats: $(tail -n 1 "$OUT/t6_r$r.txt") | paired with start: $($PY holdem/sim/table_eval.py --compare "$OUT/t6_r$r.json" "$OUT/t6_start.json")"
         touch "$R/policy.done"
+        last_round_s=$(( $(date +%s) - round_start ))
     fi
     ckpt="$R/policy/checkpoint.pt"
     policy="$R/policy/policy_latest.npz"
