@@ -19,6 +19,7 @@ Rs (below 0.6), Rm (0.6 to 1.1), Rl (above 1.1), A (all in).
 
     python holdem/sim/leaks.py --opponent rival --hands 12000 --out leaks.json
     python holdem/sim/leaks.py --opponent runs/exploiter/policy_latest.npz --out exploiter.json
+    python holdem/sim/leaks.py --no-solver --opponent runs/exploiter/policy_latest.npz
     python holdem/sim/leaks.py --load leaks.json
 """
 
@@ -189,6 +190,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--load", default=None, help="analyze a saved --out file instead of playing")
     ap.add_argument("--policy", default=None)
+    ap.add_argument("--no-solver", action="store_true",
+                    help="the bot under test is the policy alone (no river solver or hand-query ranges)")
     ap.add_argument("--opponent", default="rival", help="field bot name, or a policy .npz (played without the solver)")
     ap.add_argument("--hands", type=int, default=12000, help="duplicate pairs")
     ap.add_argument("--session", type=int, default=100, help="hands per session (bots are rebuilt between)")
@@ -202,8 +205,9 @@ def main():
     if args.load:
         pairs = json.loads(Path(args.load).read_text())["pairs"]
     else:
-        hero = {"kind": "transformer", "policy": args.policy, "solver": True, "fixed_work": True,
-                "query_ranges": str(HOLDEM / "bot" / "models" / "query.npz")}
+        hero = ({"kind": "transformer", "policy": args.policy, "solver": False} if args.no_solver else
+                {"kind": "transformer", "policy": args.policy, "solver": True, "fixed_work": True,
+                 "query_ranges": str(HOLDEM / "bot" / "models" / "query.npz")})
         opponent = ({"kind": "transformer", "policy": args.opponent, "solver": False, "name": "policy"}
                     if args.opponent.endswith(".npz") else {"kind": "field", "name": args.opponent})
         jobs = [(hero, opponent, args.seed + 1000 * c, args.session, args.stack_bb)

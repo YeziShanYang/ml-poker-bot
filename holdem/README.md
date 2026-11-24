@@ -185,6 +185,42 @@ including the calling station and the maniac (−95 ± 72). Heads-up against the
 was even in freezeouts (−1.8% ± 3.7% of matches, luck-adjusted, 400 pairs) and in cash
 (+28 ± 105 bb/100, 600 pairs). It was not shipped.
 
+`training/league.sh` alternates exploiters and policy training. Each round trains a
+fresh exploiter for 40 iterations against the frozen current policy and measures it
+with `sim/leaks.py` twice: against the policy alone, which is what it trained against,
+and against the full bot with the river solver. The policy then continues for 40
+iterations against a pool that keeps every exploiter so far, and the new policy plays
+the rival, five weak field bots and a six-seat table on the same decks as the starting
+policy. In a five-round run the full-bot measurement moved between +73 and −114 bb/100
+from round to round, and two exploiters lost to the policy they were trained to beat.
+
+After the rounds, `sim/league_report.py` scores each round as the rival result plus
+the mean over the weak bots plus 0.25 times the six-seat result (paired differences in
+bb/100) and takes the best round as the candidate. The candidate and the shipped
+policy are then re-evaluated on fresh seeds: 12,000 heads-up pairs against the rival,
+1,200 decks at each of two six-seat tables, 400 freezeout pairs against the rival and
+4,000 head-to-head pairs. The gate is fixed before those runs. The candidate passes if
+no result's 95% interval lies entirely below zero and at least one lies entirely above
+it. `report.md` holds the round table, the confirmation table and the verdict, and
+`candidate/policy.npz` the weights. `CONFIRM_ONLY=1` runs this step alone on an
+existing run.
+
+`training/refine.sh` continues one checkpoint (by default the third league round) in a
+single PPO run that stops on time (`ppo.py --time-limit-s`), with a constant learning
+rate of 3e-4 and the KL target limiting each update. Its pool holds the earlier
+shipped and league policies and every exploiter, with `--pool-size` large enough that
+none is dropped. Afterwards it re-evaluates the refined policy and its starting policy
+against the shipped policy on identical fresh seeds and applies the same gate to the
+refined policy.
+
+Both scripts draw field bots by weight (`ppo.py --field-adaptive`). A bot's weight is
+max(0.25, 1 − clip(ema / 1000, 0, 1)), where ema is a moving average (decay 0.9) of
+the policy's training result against that bot in bb/100. A bot the policy beats by
+1,000 bb/100 or more is drawn a quarter as often as one it does not beat, and the
+floor keeps every bot in the draw. Only heads-up results are credited to a single bot.
+Both scripts skip finished steps when rerun, and `training/fetch_run.sh` copies a
+run's report, results and candidate weights from the cluster.
+
 ## Range model
 
 `bot/nlhe/range_model.py` predicts one opponent's hole cards. Its input is the
@@ -462,6 +498,9 @@ python holdem/sim/evaluate.py
 python holdem/sim/matches.py --opponent rival --matches 400 --fixed-work   # freezeouts
 python holdem/sim/table_eval.py --fixed-work                               # six seats
 python holdem/sim/leaks.py --opponent rival --hands 12000                  # where chips go
+holdem/training/league.sh                       # league rounds, confirmation and report
+CONFIRM_ONLY=1 holdem/training/league.sh        # confirmation and report for an existing run
+holdem/training/refine.sh                       # refine one checkpoint, confirm, report
 python holdem/training/build_pushfold.py --boards 200000                   # jam/fold table
 python holdem/sim/pushfold_gap.py
 ```
@@ -478,8 +517,8 @@ The bot and its Dockerfile expect the weights in `bot/models/`.
 | --- | --- |
 | `bot/` | The upload folder: `bot.py`, the `nlhe` package, `models/`, Dockerfile |
 | `bot/nlhe/` | Cards, evaluator, rules engine, features, policy and hand-query transformers, range model, ranges, river solver |
-| `training/` | PyTorch models, self-play rollouts, PPO, range-model and distillation training, preflop and jam/fold table builders |
-| `sim/` | Match harness, all-in luck adjustment, duplicate heads-up, freezeout and multi-seat evaluation, jam/fold comparison |
+| `training/` | PyTorch models, self-play rollouts, PPO, range-model and distillation training, preflop and jam/fold table builders, league and refine scripts |
+| `sim/` | Match harness, all-in luck adjustment, duplicate heads-up, freezeout and multi-seat evaluation, jam/fold comparison, leak analysis, league reports |
 | `field/` | Opponent bots, including the held-out rival |
 | `tests/` | Engine, evaluator, harness, model equivalence, ranges, solver, table-feature, jam/fold and match-log tests |
 | `play.py` | Terminal game against the bot |
