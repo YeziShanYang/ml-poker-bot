@@ -129,6 +129,8 @@ def main():
     ap.add_argument("--epochs", type=int, default=3)
     ap.add_argument("--minibatch", type=int, default=4096)
     ap.add_argument("--lr", type=float, default=3e-4)
+    ap.add_argument("--lr-end", type=float, default=None,
+                    help="decay the learning rate linearly from --lr to this by the last iteration")
     ap.add_argument("--clip", type=float, default=0.2)
     ap.add_argument("--vf", type=float, default=0.5)
     ap.add_argument("--grad-clip", type=float, default=0.5)
@@ -213,6 +215,9 @@ def main():
             data = {k: np.concatenate([r[0][k] for r in results]) for k in results[0][0]}
             frac = min(1.0, it / max(1, args.iters - 1))
             entropy_coef = args.entropy_start + frac * (args.entropy_end - args.entropy_start)
+            lr = args.lr if args.lr_end is None else args.lr + frac * (args.lr_end - args.lr)
+            for group in opt.param_groups:
+                group["lr"] = lr
             model.train()
             stats = ppo_update(model, opt, to_device(data, device, input_names(model)), args, entropy_coef)
             if args.ema > 0:
@@ -225,7 +230,7 @@ def main():
             record = {
                 "iter": it, "samples": int(len(data["act"])),
                 "rollout_s": round(t1 - t0, 1), "learn_s": round(t2 - t1, 1),
-                "entropy_coef": round(entropy_coef, 4),
+                "entropy_coef": round(entropy_coef, 4), "lr": lr,
                 **{k: round(v, 4) for k, v in stats.items()},
                 "value_mean_bb": round(float(data["ret"].mean()) * REWARD_SCALE, 3),
                 "results": summarize_stats([r[1] for r in results]),
