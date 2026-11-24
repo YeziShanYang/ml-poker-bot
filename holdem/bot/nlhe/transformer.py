@@ -12,6 +12,10 @@ Architecture (mirrored exactly by `holdem/training/model_torch.py`):
     z = GELU(W_h [h ; numeric] + b_h)
     policy logits = W_p z + b_p (illegal actions masked to -inf), value = W_v z + b_v
 
+Weights trained with a privileged critic also hold a training-only value head that
+reads z and hidden information `priv`; `forward(..., priv=...)` returns its output as
+well. The bot never passes `priv`.
+
 GELU is the tanh approximation, in both implementations, so the exported weights
 reproduce the PyTorch outputs to float32 rounding.
 """
@@ -96,9 +100,10 @@ class Transformer:
         self.heads = int(data["cfg_heads"])
         self.layers = int(data["cfg_layers"])
 
-    def forward(self, cards, numeric, actions, action_valid):
+    def forward(self, cards, numeric, actions, action_valid, priv=None):
         """Batched inputs from `features.encode`: (B,7) ints, (B,F_STATE), (B,32,F_ACTION),
-        (B,32) bool. Returns (logits (B, n_actions), value (B,)).
+        (B,32) bool. Returns (logits (B, n_actions), value (B,)), and the privileged value
+        (B,) as a third output when `priv` (B, priv_dim) is given.
         """
         w = self.w
         B = cards.shape[0]
@@ -124,7 +129,15 @@ class Transformer:
         z = _gelu(np.concatenate([s, numeric], axis=-1) @ w["head_w"].T + w["head_b"])
         logits = z @ w["pol_w"].T + w["pol_b"]
         value = (z @ w["val_w"].T + w["val_b"])[:, 0]
-        return logits, value
+        if priv is None:
+            return logits, value
+        hidden = _gelu(np.concatenate([z, priv.astype(np.float32)], axis=-1) @ w["pval_in_w"].T + w["pval_in_b"])
+        pvalue = (z @ w["pval_base_w"].T + w["pval_base_b"] + hidden @ w["pval_out_w"].T + w["pval_out_b"])[:, 0]
+        return logits, value, pvalue
+
+    @property
+    def privileged(self):
+        return "pval_in_w" in self.w
 
 
 def masked_softmax(logits, mask):

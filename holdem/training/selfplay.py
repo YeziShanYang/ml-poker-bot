@@ -26,6 +26,13 @@ that end in an all-in before the river, the realized runout is replaced by its
 expectation over the remaining cards (exact on the flop and turn, 2,000 samples
 preflop), which removes that card luck from the learning signal without bias.
 Advantages use GAE within each seat's sequence of decisions in a hand.
+
+With `privileged`, the GAE baseline is a privileged value head that also reads the
+learner's pot share against the actual hole cards of the opponents still in the hand
+(`privileged_features`). The baseline then knows who is ahead, so a decision is
+credited relative to what the real cards made likely, which removes much of the card
+noise from the advantages. The policy never sees that information; a baseline that
+does not depend on the action taken leaves the policy gradient unbiased.
 """
 
 import io
@@ -71,7 +78,53 @@ DEFAULT_CFG = {
     "range_model": None,  # bytes of a range-model .npz: adds range-read features heads-up
     "record_query": False,  # also store hand-query inputs and the full action distribution
     "field_weights": None,  # {field bot name: sampling weight}; None draws them uniformly
+    "privileged": False,  # baseline from the privileged value head (weights must have one)
 }
+PRIV_DIM = 2
+PRIV_SAMPLES = 128
+
+
+def privileged_features(items, rng, samples=PRIV_SAMPLES):
+    """(len(items), PRIV_DIM) array for (hand, seat) pairs: the seat's pot share against
+    the actual hole cards of every opponent still in the hand on the current board, and
+    the number of those opponents / 5. Exact over every runout on the turn and river;
+    `samples` sampled runouts before. One evaluator call covers the whole batch."""
+    out = np.zeros((len(items), PRIV_DIM), dtype=np.float32)
+    rows, spans = [], []
+    for i, (hand, seat) in enumerate(items):
+        opps = [s for s in hand.live if s not in hand.folded and s != seat]
+        out[i, 1] = len(opps) / 5
+        if not opps:
+            out[i, 0] = 1.0
+            spans.append(None)
+            continue
+        board = [int(c) for c in hand.board]
+        holes = [hand.hole[seat]] + [hand.hole[s] for s in opps]
+        known = set(board) | {int(c) for h in holes for c in h}
+        missing = 5 - len(board)
+        if missing == 0:
+            runouts = np.zeros((1, 0), dtype=np.int64)
+        elif missing == 1:
+            runouts = np.array([[c] for c in range(52) if c not in known], dtype=np.int64)
+        else:
+            runouts = E.sample_cards(rng, known, missing, samples)
+        n = len(runouts)
+        full = np.concatenate([np.broadcast_to(np.array(board, dtype=np.int64), (n, len(board))), runouts], axis=1)
+        for h in holes:
+            rows.append(np.concatenate([np.broadcast_to(np.array(h, dtype=np.int64), (n, 2)), full], axis=1))
+        spans.append((len(holes), n))
+    if rows:
+        values = E.evaluate(np.concatenate(rows))
+        at = 0
+        for i, span in enumerate(spans):
+            if span is None:
+                continue
+            k, n = span
+            v = values[at:at + k * n].reshape(k, n)
+            at += k * n
+            best = v == v.max(axis=0)
+            out[i, 0] = float(np.where(best[0], 1.0 / best.sum(axis=0), 0.0).mean())
+    return out
 
 
 def adaptive_field_weights(ema, names=FIELD_NAMES, cap=1000.0, floor=0.25):
@@ -192,8 +245,9 @@ class Store:
         for k, v in row.items():
             r.setdefault(k, []).append(v)
 
-    def add(self, inputs, mask, act, logp, value, street):
-        """`inputs`: the learner's model inputs by name (transformer or hand-query)."""
+    def add(self, inputs, mask, act, logp, value, street, priv=None):
+        """`inputs`: the learner's model inputs by name (transformer or hand-query);
+        `priv`: privileged features, stored for the privileged value head's training."""
         c = self.cols
         for k, v in inputs.items():
             if k in ("cards", "board", "hand_cards"):
@@ -206,6 +260,8 @@ class Store:
         c["logp"].append(logp)
         c["value"].append(value)
         c["street"].append(street)
+        if priv is not None:
+            c.setdefault("priv", []).append(priv)
         self.adv.append(0.0)
         self.ret.append(0.0)
         return len(self.adv) - 1
@@ -398,6 +454,10 @@ def rollout(job):
     learner = load_model(weights)
     pool = [load_model(w) for w in pool_weights]
     range_model = RangeModel(io.BytesIO(cfg["range_model"])) if cfg.get("range_model") else None
+    privileged = bool(cfg.get("privileged"))
+    if privileged and not getattr(learner, "privileged", False):
+        raise ValueError("privileged rollouts need weights with a privileged value head")
+    priv_rng = np.random.default_rng([seed, 7])  # its own stream: the games match an ordinary run's
     store = Store()
     sessions = []
 
@@ -473,7 +533,12 @@ def rollout(job):
                 inputs = [np.stack([enc[j][k] for j in idx]) for k in range(4)]
                 masks = np.stack([enc[j][4] for j in idx])
                 eq_hu = inputs[1][:, 27]
-            logits, values = model.forward(*inputs)
+            priv = None
+            if kind == "L" and privileged:
+                priv = privileged_features([(pending[j].hand, pending[j].hand.actor) for j in idx], priv_rng)
+                logits, _, values = model.forward(*inputs, priv=priv)  # the baseline is the privileged value
+            else:
+                logits, values = model.forward(*inputs)
             if kind == "P":
                 tilted = [pending[j].tilts.get(pending[j].hand.actor) for j in idx]
                 if any(t is not None for t in tilted):
@@ -495,7 +560,8 @@ def rollout(job):
                         for row in range_records(sess, o, enc[j], seat):
                             store.add_range(enc[j], o.street, row)
                     k = store.add({nm: inputs[c][r] for c, nm in enumerate(names)}, masks[r], a,
-                                  float(np.log(max(probs[r, a], 1e-12))), float(values[r]), o.street)
+                                  float(np.log(max(probs[r, a], 1e-12))), float(values[r]), o.street,
+                                  None if priv is None else priv[r])
                     if cfg.get("record_query"):
                         board, pub, _, _, _ = public_inputs(o, enc_opp[j])
                         store.add_query({

@@ -26,8 +26,8 @@ for _p in (HOLDEM / "bot", HOLDEM):
         sys.path.insert(0, str(_p))
 
 from training.model_torch import (HandQueryPolicy, PolicyTransformer, export_policy,  # noqa: E402
-                                  load_query_npz, load_widened, policy_bytes)
-from training.selfplay import (REWARD_SCALE, adaptive_field_weights, rollout,  # noqa: E402
+                                  init_privileged_head, load_query_npz, load_widened, policy_bytes)
+from training.selfplay import (PRIV_DIM, REWARD_SCALE, adaptive_field_weights, rollout,  # noqa: E402
                                update_field_ema)
 
 
@@ -41,7 +41,7 @@ def input_names(model):
 
 def to_device(data, device, names):
     out = {}
-    for k in names + ("mask", "act", "logp", "adv", "ret"):
+    for k in names + ("mask", "act", "logp", "adv", "ret") + (("priv",) if "priv" in data else ()):
         v = data[k]
         if k in ("cards", "board", "hand_cards", "act"):
             v = v.astype(np.int64)
@@ -80,7 +80,10 @@ def ppo_update(model, opt, data, args, entropy_coef):
             step = {"pl": 0.0, "vl": 0.0, "ent": 0.0, "kl": 0.0, "clip": 0.0}
             for i in torch.tensor_split(idx, min(parts, m)):
                 w = len(i) / m
-                logits, value = model(*(data[k][i] for k in names))
+                if "priv" in data:
+                    logits, value, pvalue = model(*(data[k][i] for k in names), priv=data["priv"][i])
+                else:
+                    logits, value = model(*(data[k][i] for k in names))
                 logits = logits.masked_fill(~data["mask"][i], -1e9)
                 logp_all = Fn.log_softmax(logits, dim=-1)
                 logp = logp_all.gather(1, data["act"][i][:, None])[:, 0]
@@ -88,19 +91,23 @@ def ppo_update(model, opt, data, args, entropy_coef):
                 a = adv[i]
                 pl = -torch.min(ratio * a, ratio.clamp(1 - args.clip, 1 + args.clip) * a).mean()
                 vl = Fn.smooth_l1_loss(value, data["ret"][i])
+                pvl = Fn.smooth_l1_loss(pvalue, data["ret"][i]) if "priv" in data else None
                 p = logp_all.exp()
                 ent = -(p * logp_all).masked_fill(~data["mask"][i], 0.0).sum(-1).mean()
-                ((pl + args.vf * vl - entropy_coef * ent) * w).backward()
+                value_loss = vl if pvl is None else vl + pvl  # the privileged head is detached
+                ((pl + args.vf * value_loss - entropy_coef * ent) * w).backward()
                 with torch.no_grad():
                     step["pl"] += w * pl.item()
                     step["vl"] += w * vl.item()
+                    if pvl is not None:
+                        step["pvl"] = step.get("pvl", 0.0) + w * pvl.item()
                     step["ent"] += w * ent.item()
                     step["kl"] += w * (data["logp"][i] - logp).mean().item()
                     step["clip"] += w * ((ratio - 1).abs() > args.clip).float().mean().item()
             torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
             opt.step()
             for key, v in step.items():
-                stats[key] += v
+                stats[key] = stats.get(key, 0.0) + v
             stats["steps"] += 1
             epoch_kl += step["kl"]
             batches += 1
@@ -181,6 +188,8 @@ def main():
     ap.add_argument("--tilt", action="store_true",
                     help="give past-checkpoint opponents a personality fixed per session")
     ap.add_argument("--seed", type=int, default=2026)
+    ap.add_argument("--privileged-critic", action="store_true",
+                    help="advantage baseline from a value head that also sees the opponents' actual cards")
     ap.add_argument("--micro-batches", type=int, default=4,
                     help="split each minibatch into this many length-sorted parts (same update, less padding)")
     ap.add_argument("--torch-threads", type=int, default=None,
@@ -202,16 +211,24 @@ def main():
         torch.set_num_threads(args.torch_threads)
     torch.manual_seed(args.seed)
     if args.arch == "query":
+        if args.privileged_critic:
+            raise SystemExit("--privileged-critic needs the transformer architecture")
         model = HandQueryPolicy(d=args.d, heads=args.heads, ff=args.ff)
         if args.init_npz:
             load_query_npz(model, args.init_npz)
     else:
-        model = PolicyTransformer(d=args.d, heads=args.heads, layers=args.layers, ff=args.ff)
+        model = PolicyTransformer(d=args.d, heads=args.heads, layers=args.layers, ff=args.ff,
+                                  priv_dim=PRIV_DIM if args.privileged_critic else 0)
     start_iter = 0
     pool = []
     if args.resume:
         ck = torch.load(args.resume, map_location="cpu")
-        model.load_state_dict(ck["model"])
+        state = ck["model"]
+        if not args.privileged_critic:
+            state = {k: v for k, v in state.items() if not k.startswith("pval_")}
+        model.load_state_dict(state, strict=not args.privileged_critic)
+        if args.privileged_critic and "pval_base.weight" not in state:
+            init_privileged_head(model)
         start_iter = ck["iter"] + 1
         pool = ck.get("pool", [])
     elif args.init_from:
@@ -229,7 +246,10 @@ def main():
     ema_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
     opt = torch.optim.Adam(model.parameters(), lr=args.lr)
     if args.resume and "opt" in ck:
-        opt.load_state_dict(ck["opt"])
+        try:
+            opt.load_state_dict(ck["opt"])
+        except ValueError:  # the parameters changed (a privileged head added or dropped)
+            print("optimizer state does not match the model's parameters; starting a fresh optimizer", flush=True)
     (out / "config.json").write_text(json.dumps(vars(args), indent=2))
     rng = np.random.default_rng(args.seed)
     range_bytes = Path(args.range_model).read_bytes() if args.range_model else None
@@ -246,7 +266,7 @@ def main():
             chosen = [pool[int(j)] for j in rng.choice(len(pool), size=min(4, len(pool)), replace=False)] if pool else []
             cfg = {"tables": args.tables, "p_self": args.p_self, "p_pool": args.p_pool,
                    "p_heads_up": args.p_heads_up, "tilt": args.tilt, "range_model": range_bytes,
-                   "field_weights": field_weights}
+                   "field_weights": field_weights, "privileged": args.privileged_critic}
             jobs = [(weights, chosen, int(rng.integers(2**31)), args.samples, cfg)
                     for _ in range(args.workers)]
             results = workers.map(rollout, jobs)
@@ -274,6 +294,7 @@ def main():
                 "entropy_coef": round(entropy_coef, 4), "lr": lr,
                 **{k: round(v, 4) for k, v in stats.items()},
                 "value_mean_bb": round(float(data["ret"].mean()) * REWARD_SCALE, 3),
+                "adv_std": round(float(data["adv"].std()), 4),  # before normalization
                 "results": summarize_stats([r[1] for r in results]),
                 "mix": action_mix(data),
             }

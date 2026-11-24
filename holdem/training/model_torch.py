@@ -40,9 +40,22 @@ class Block(nn.Module):
 
 
 class PolicyTransformer(nn.Module):
-    def __init__(self, d=64, heads=4, layers=2, ff=128, head=128):
+    """Policy and value heads over the encoder's state token.
+
+    With `priv_dim` > 0 the model also has a privileged value head for training: it
+    reads the head features (detached, so it never shapes the shared layers) plus
+    `priv`, information hidden from the player such as its pot share against the
+    opponents' actual cards. Only the advantage baseline uses it; the policy head
+    never sees `priv`. It is the ordinary value head plus a correction whose output
+    layer starts at zero, so a freshly added head predicts exactly the ordinary value.
+    """
+
+    def __init__(self, d=64, heads=4, layers=2, ff=128, head=128, priv_dim=0, priv_hidden=64):
         super().__init__()
         self.cfg = {"d": d, "heads": heads, "layers": layers, "ff": ff, "head": head}
+        if priv_dim:
+            self.cfg.update(priv_dim=priv_dim, priv_hidden=priv_hidden)
+        self.priv_dim = priv_dim
         self.n_numeric = F_STATE
         self.card_emb = nn.Embedding(53, d)
         self.kind_emb = nn.Embedding(N_KINDS, d)
@@ -55,13 +68,23 @@ class PolicyTransformer(nn.Module):
         self.head = nn.Linear(d + F_STATE, head)
         self.pol = nn.Linear(head, N_ACTIONS)
         self.val = nn.Linear(head, 1)
+        if priv_dim:
+            # Built on a forked RNG, so the rest of the model (and anything seeded after it)
+            # draws the same random numbers as a model without this head.
+            with torch.random.fork_rng(devices=[]):
+                self.pval_base = nn.Linear(head, 1)
+                self.pval_in = nn.Linear(head + priv_dim, priv_hidden)
+                self.pval_out = nn.Linear(priv_hidden, 1)
         nn.init.normal_(self.pos_emb, std=0.02)
         nn.init.normal_(self.card_emb.weight, std=0.1)
         nn.init.normal_(self.kind_emb.weight, std=0.1)
         nn.init.zeros_(self.pol.bias)
         self.pol.weight.data.mul_(0.01)
+        if priv_dim:
+            init_privileged_head(self)
 
-    def forward(self, cards, numeric, actions, action_valid):
+    def forward(self, cards, numeric, actions, action_valid, priv=None):
+        """(policy logits, value), plus the privileged value when `priv` is given."""
         B = cards.shape[0]
         numeric = numeric[:, :self.n_numeric]
         used = int(action_valid.sum(dim=1).max()) if B else 0
@@ -78,7 +101,21 @@ class PolicyTransformer(nn.Module):
             x = block(x, neg)
         s = self.lnf(x[:, 0])
         z = F.gelu(self.head(torch.cat([s, numeric], dim=-1)), approximate="tanh")
-        return self.pol(z), self.val(z)[:, 0]
+        if priv is None:
+            return self.pol(z), self.val(z)[:, 0]
+        zd = z.detach()
+        hidden = F.gelu(self.pval_in(torch.cat([zd, priv], dim=-1)), approximate="tanh")
+        pvalue = self.pval_base(zd)[:, 0] + self.pval_out(hidden)[:, 0]
+        return self.pol(z), self.val(z)[:, 0], pvalue
+
+
+def init_privileged_head(model):
+    """Start the privileged value head as a copy of the ordinary value head."""
+    with torch.no_grad():
+        model.pval_base.weight.copy_(model.val.weight)
+        model.pval_base.bias.copy_(model.val.bias)
+        nn.init.zeros_(model.pval_out.weight)
+        nn.init.zeros_(model.pval_out.bias)
 
 
 def export_npz(model, path):
@@ -93,6 +130,10 @@ def export_npz(model, path):
         "pol_w": m.pol.weight, "pol_b": m.pol.bias,
         "val_w": m.val.weight, "val_b": m.val.bias,
     }
+    if getattr(m, "priv_dim", 0):
+        w.update({"pval_base_w": m.pval_base.weight, "pval_base_b": m.pval_base.bias,
+                  "pval_in_w": m.pval_in.weight, "pval_in_b": m.pval_in.bias,
+                  "pval_out_w": m.pval_out.weight, "pval_out_b": m.pval_out.bias})
     for i, b in enumerate(m.blocks):
         p = f"l{i}_"
         w.update({
@@ -202,9 +243,12 @@ def load_widened(model, state_dict):
 
     The new features' input weights (in the state-token projection and the head) start
     at zero, so the widened model makes exactly the old decisions until training moves
-    them."""
+    them. A privileged value head missing from the checkpoint starts as a copy of the
+    ordinary one; one present in the checkpoint is dropped if `model` has none."""
     own = model.state_dict()
     for key, value in state_dict.items():
+        if key not in own and key.startswith("pval_"):
+            continue
         target = own[key]
         if value.shape == target.shape:
             own[key] = value
@@ -219,6 +263,8 @@ def load_widened(model, state_dict):
         else:
             raise ValueError(f"cannot widen {key}: {tuple(value.shape)} -> {tuple(target.shape)}")
     model.load_state_dict(own)
+    if getattr(model, "priv_dim", 0) and "pval_base.weight" not in state_dict:
+        init_privileged_head(model)
 
 
 class CrossBlock(nn.Module):
