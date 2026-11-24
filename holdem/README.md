@@ -360,6 +360,25 @@ chance of winning is about 1 / (1 + exp(-2μx/σ²)). With x = 100 big blinds an
 bb/100, the margin this bot has over the threshold bots. A 30 bb/100 edge, large
 against a competent opponent, gives about 60%.
 
+`sim/leaks.py` looks for where the bot loses chips against one opponent. In each
+duplicate pair it finds the first action where the two games differ (same cards, same
+spot, the two bots choosing differently) and credits the pair's result to those two
+choices. It also tabulates both bots' action frequencies by spot. Over 12,000 pairs
+with fixed work, the shipped configuration and the rival are even (−3 ± 16 bb/100),
+and no spot moves the result by more than 5 bb/100. The rival folds about half the
+time to river bets and raises, where the bot folds 7-19%, and the bot does not exploit
+that.
+
+Against the exploiter trained on the shipped policy, the full configuration loses
+39 ± 19 bb/100 (the +125 under Training was measured without the river solver). Two
+patterns stand out. The bot limps a third of its buttons and folds 67% of those
+limps to a raise, which the exploiter makes 88% of the time, half of them all in. And
+it folds 46-55% to turn bets in four spots where the exploiter, holding the same
+cards, folds 11-37%. The table-feature fine-tune, which had this exploiter in its
+opponent pool, beats it by 116 ± 20 but still folds 69% after limping: once a policy
+trains against a fixed exploiter, that exploiter no longer measures how exploitable it
+is.
+
 Decision time, measured on the M4's efficiency cores with nothing else running
 (150 hands against the rival): median 25 ms, maximum 1.38 s, with CPU time equal to
 wall time. River decisions spend their whole budget on solving by design; flop and
@@ -442,6 +461,7 @@ cp holdem/training/runs/range/range_memory.npz holdem/bot/models/range.npz
 python holdem/sim/evaluate.py
 python holdem/sim/matches.py --opponent rival --matches 400 --fixed-work   # freezeouts
 python holdem/sim/table_eval.py --fixed-work                               # six seats
+python holdem/sim/leaks.py --opponent rival --hands 12000                  # where chips go
 python holdem/training/build_pushfold.py --boards 200000                   # jam/fold table
 python holdem/sim/pushfold_gap.py
 ```
