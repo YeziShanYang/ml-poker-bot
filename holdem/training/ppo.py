@@ -154,6 +154,8 @@ def main():
     ap.add_argument("--tilt", action="store_true",
                     help="give past-checkpoint opponents a personality fixed per session")
     ap.add_argument("--seed", type=int, default=2026)
+    ap.add_argument("--torch-threads", type=int, default=None,
+                    help="CPU threads for the learner (rollout workers use NumPy only)")
     ap.add_argument("--d", type=int, default=64)
     ap.add_argument("--layers", type=int, default=2)
     ap.add_argument("--heads", type=int, default=4)
@@ -167,6 +169,8 @@ def main():
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     device = "mps" if torch.backends.mps.is_available() else "cpu"
+    if args.torch_threads:
+        torch.set_num_threads(args.torch_threads)
     torch.manual_seed(args.seed)
     if args.arch == "query":
         model = HandQueryPolicy(d=args.d, heads=args.heads, ff=args.ff)
