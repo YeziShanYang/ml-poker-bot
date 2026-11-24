@@ -281,6 +281,17 @@ seeds the two bots differently (`seed` and `seed + 1`), so in head-to-head runs 
 two sides' action sampling still differs and adds variance. A policy against a copy of
 itself there scored −119 ± 367 bb/100 over 30 pairs.
 
+All-in luck is removed from every result (`sim/luck.py`). When a heads-up pot is all in
+before the river, the realized result minus its expectation over the remaining cards
+(exact on the flop and turn, 2,000 runouts preflop) is subtracted. The term has mean
+zero, so the expectation is unchanged; on short-stack hands it halved the interval.
+`sim/matches.py` plays the Chipzen format: freezeouts from 1,000 chips at blinds 5/10,
+in duplicate pairs with the same decks and the seats swapped. Heads-up, the chance of
+winning a freezeout between equal players is the share of the chips, so the
+luck-adjusted result of a match is its result minus luck / total chips.
+`sim/table_eval.py` does the same for cash hands at a multi-seat table: each deck
+sequence is replayed once per seat with the opponent lineup rotated.
+
 The field (`field/styles.py`) holds the SDK's example bots (tight-aggressive,
 calling, random) and equity-threshold bots in six styles. `field/rival/` is a
 rule-based bot written separately from the protocol alone, with
@@ -309,7 +320,17 @@ The +56 against the rival came from a run with the time-limited solver; in fixed
 runs on the same decks the shipped configuration scored −16 ± 88, so differences of
 this size against the rival are within the run-to-run spread.
 In 200 heads-up freezeouts against the rival it won 96 (48% ± 7%), 49 hands per
-win on average.
+win on average. In 400 duplicate pairs with fixed work:
+
+| Blinds | Win rate | Luck-adjusted | Hands per match | Hands below 20 bb |
+| --- | --- | --- | --- | --- |
+| Fixed | 51.5% ± 2.9% | 51.8% ± 2.8% | 53 | 3% |
+| Doubling every 20 hands | 51.0% ± 3.0% | 51.8% ± 2.6% | 32 | 16% |
+| Doubling every 10 hands | 51.2% ± 3.0% | 51.2% ± 2.5% | 23 | 24% |
+
+Duplicate pairing removes most of the card luck, so the all-in adjustment narrows these
+intervals by up to a sixth. With fixed blinds, matches end on large pots while stacks
+are still deep.
 
 At a six-seat table with the rival, the tight-aggressive, loose-aggressive and
 calling-station bots and the SDK example, it finished first in 35 of 100 freezeouts
@@ -327,6 +348,34 @@ Decision time, measured on the M4's efficiency cores with nothing else running
 wall time. River decisions spend their whole budget on solving by design; flop and
 turn decisions spend up to 0.6 s scoring our own range. Everything else takes a few
 milliseconds. The platform's 0.5 vCPU has not been measured directly.
+
+## Short stacks
+
+At short stacks, heads-up preflop play is close to a game in which the button moves all
+in or folds and the big blind calls or folds. `training/build_pushfold.py` solves that
+game over the 169 starting-hand classes. All-in equity for every pair of classes comes
+from 200,000 random boards, comparing every card-disjoint pair of combos on each board
+(at least 130,000 boards per combo pair). CFR+ then solves the game at 1 to 30 big
+blinds, to within 1e-6 big blinds of equilibrium. At 10 big blinds the button moves all
+in with 58.3% of hands and the big blind calls with 37.5%, as in published charts.
+
+`sim/pushfold_gap.py` puts every class in those two spots and reads the policy's action
+probabilities. As the big blind facing an all-in it calls close to the equilibrium rate
+(40% against 37.5% at 10 big blinds, 75% against 62% at 5), and a button
+best-responding to its calls would gain at most 0.034 big blinds per hand. As the button
+it rarely moves all in: at 10 big blinds it folds 16%, limps 51%, raises small 24% and
+moves all in 8%. Full-game solutions at these depths also limp often, so the jam/fold
+game is no benchmark for its button play.
+
+`nlhe/pushfold.py` can play the table in either spot below a set depth. It was measured
+in luck-adjusted duplicate hands at 5 to 20 big blinds against the rival and seven field
+bots (400 pairs each). Using it only for the big blind's call changed the average by
+−1 to +3 bb/100, since few opponents move all in. Using it in both spots helped at 5 big
+blinds (+5.8 ± 5.5), was within noise on average at 12 to 20 (−5 to −20 bb/100), and
+lost to the SDK's tight-aggressive bot there by 33 to 78 bb/100. In freezeouts against
+the rival with blinds doubling every 10 hands, both spots cost 2.7% ± 2.3% of matches
+and the call-only table changed nothing (0.0% ± 0.3%). The table is off
+(`PUSHFOLD_MAX_BB = 0` in `bot/bot.py`).
 
 ## Playing against it
 
@@ -374,6 +423,10 @@ python holdem/training/ppo.py --out holdem/training/runs/v2 \
 cp holdem/training/runs/v2/policy_latest.npz holdem/bot/models/policy.npz
 cp holdem/training/runs/range/range_memory.npz holdem/bot/models/range.npz
 python holdem/sim/evaluate.py
+python holdem/sim/matches.py --opponent rival --matches 400 --fixed-work   # freezeouts
+python holdem/sim/table_eval.py --fixed-work                               # six seats
+python holdem/training/build_pushfold.py --boards 200000                   # jam/fold table
+python holdem/sim/pushfold_gap.py
 ```
 
 The trained weights (`bot/models/policy.npz` and `bot/models/range.npz`) are not in
@@ -388,10 +441,10 @@ The bot and its Dockerfile expect the weights in `bot/models/`.
 | --- | --- |
 | `bot/` | The upload folder: `bot.py`, the `nlhe` package, `models/`, Dockerfile |
 | `bot/nlhe/` | Cards, evaluator, rules engine, features, policy and hand-query transformers, range model, ranges, river solver |
-| `training/` | PyTorch models, self-play rollouts, PPO, range-model and distillation training, preflop table builder |
-| `sim/` | Match harness and duplicate evaluation |
+| `training/` | PyTorch models, self-play rollouts, PPO, range-model and distillation training, preflop and jam/fold table builders |
+| `sim/` | Match harness, all-in luck adjustment, duplicate heads-up, freezeout and multi-seat evaluation, jam/fold comparison |
 | `field/` | Opponent bots, including the held-out rival |
-| `tests/` | Engine, evaluator, harness, model equivalence, ranges and solver tests |
+| `tests/` | Engine, evaluator, harness, model equivalence, ranges, solver, table-feature, jam/fold and match-log tests |
 | `play.py` | Terminal game against the bot |
 
 ## Limitations
