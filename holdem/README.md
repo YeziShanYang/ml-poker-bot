@@ -33,14 +33,16 @@ and odd-chip order, and it reproduces the protocol's worked example frame by fra
 
 ```
 TransformerBot.decide(GameState)                              bot/bot.py
+ ├─ blinds             this hand's posted blinds (Chipzen escalates them mid-match)
  ├─ observe            rebuild bets, contributions, positions from action_history  nlhe/obs.py
  ├─ tracker            opponents' VPIP, raise, re-raise, aggression, fold-to-bet   nlhe/opponents.py
  ├─ range model        per opponent: distribution over their 1,326 combos          nlhe/range_model.py
  │                     -> pot share against all of them, read concentration         nlhe/reads.py
  ├─ policy             transformer over the hand's tokens -> 6 action probabilities nlhe/policy.py
  ├─ flop/turn, heads-up: pre-score our own betting for the river (0.6 s budget)
- ├─ river, heads-up    our range by Bayes over the policy, theirs from the range
- │                     model, then a CFR re-solve                                 nlhe/river.py
+ ├─ river, heads-up    our range by Bayes over the policy (one batched pass per past
+ │                     decision through the hand-query network), theirs from the
+ │                     range model, then a CFR re-solve                           nlhe/river.py
  └─ legal_action       only actions in valid_actions; any exception checks or folds
 ```
 
@@ -68,6 +70,65 @@ parameters, with a policy head and a value head. It trains in PyTorch
 (`training/model_torch.py`) and runs in NumPy in the bot
 (`bot/nlhe/transformer.py`). A test checks that the two agree to within 2e-4 on
 random positions. One decision takes about 0.3 ms.
+
+## Hand-query network
+
+The policy transformer reads our hole cards as tokens in the same sequence as the
+betting, so scoring every hand a player could hold takes one forward pass per hand.
+The hand-query network (`bot/nlhe/query_model.py`) separates them. A transformer
+encodes the public tokens once: the numbers that do not depend on our cards, the
+board and the hand's actions. Each candidate hand is then a query token (its two
+cards plus per-hand inputs: pot shares, made-hand class, flush draw and the range read)
+that cross-attends to that encoding. One pass returns the policy and value of all
+1,326 hands. Per-hand pot shares for every hand come from 16 shared runouts, each
+hand compared exactly with every compatible opponent combo, which takes about 6 ms
+on a flop and agrees with Monte Carlo within noise (`bot/nlhe/query_features.py`).
+
+It was trained by distilling the policy transformer: rollouts record the hand-query
+inputs and the teacher's full action distribution, and the student learns to match it
+(`training/train_query.py`). On 148 k held-out decisions:
+
+| Version | Parameters | KL to teacher | Same most-likely action |
+| --- | --- | --- | --- |
+| Cross-attention hand head | 144 k | 0.044 | 92.7% |
+| Late-fusion MLP hand head (same data and budget) | 110 k | 0.053 | 91.7% |
+| Cross-attention, with the range read as an input | 144 k | 0.039 | 93.3% |
+
+The cross-attention head fit the teacher better than the MLP head on every street,
+most on the turn and river. Both students played the teacher evenly over 1,000
+duplicate pairs (−17 ± 48 and +22 ± 47 bb/100).
+
+Range estimation through the hand-query network runs one encoding and one batched
+pass per past decision. Against the rival, a copy of the policy and a calling station
+it is slightly more accurate than the per-hand version (6.96 against 6.99, 6.36 against
+6.42 and 7.33 against 7.34 nats) and 6 to 7 times faster (7-8 ms against 45-50 ms),
+which cut the bot's worst-case decision time in a 150-hand test from about 1.4 s to
+0.32 s.
+
+The first student had no range-read input and did worse against the rival when it
+decided (−86 ± 80 bb/100, paired on identical decks); the policy transformer uses the
+read to adjust to a specific opponent. With the read as a per-hand input (hidden on 30%
+of training rows, so the network also plays without one, which range estimation uses
+for an opponent's past decisions), the student and the shipped configuration are
+indistinguishable against the rival in fixed-work evaluation (−1 ± 91 bb/100 paired).
+
+That student was then trained with PPO as the deciding policy for 80 iterations
+(`training/ppo.py --arch query`). The settings followed the regularized recipe of
+recent search-free poker agents: a larger entropy bonus (0.05 decaying to 0.02),
+clip 0.1, learning rate 1e-4 and an exported moving average of the weights (decay
+0.95). Opponents were self-play half the time, otherwise earlier policies, both
+exploiters and rule bots. Policy entropy rose from 0.63 to 1.03 nats.
+It did not measurably improve on the shipped configuration. In fixed-work duplicate
+play against the rival, the moving-average weights scored −46 ± 83 bb/100 and the raw
+weights +2 ± 85 (600 pairs each). Paired on the same decks against the shipped
+configuration's −16, the differences are −29 ± 109 and +18 ± 108. Head to head
+against the policy transformer it scored −10 ± 70 over 1,000 pairs. Against the
+field the paired differences average +30 ± 77. Two opponents cleared their 95%
+intervals: the SDK calling example (+305 ± 236) and the maniac (−235 ± 231). A fresh
+exploiter trained against it with the recipe described under Training wins by
++62 ± 63. The same recipe against the shipped policy, measured the same way with
+fixed work, wins by +89 ± 70, so that difference is within noise too. The bot still
+decides with the policy transformer.
 
 ## Training
 
@@ -208,10 +269,17 @@ an abstracted river subgame, not of the whole game.
 ## Evaluation
 
 `sim/harness.py` drives `chipzen.Bot` objects with the same messages and hook
-order as the SDK client. Each seat has private random streams, so a bot playing
-itself on mirrored decks scores exactly zero. `sim/evaluate.py` plays duplicate
-heads-up matches at 100 big blinds: the same decks twice with seats swapped, each
-pair counted as one unit for the 95% interval.
+order as the SDK client. In normal play the river solver stops on a wall-clock limit,
+so two runs on the same seeds can solve differently. `--fixed-work` runs exactly 200
+solver iterations with no clock, and two runs on identical seeds then differ by
+exactly zero; comparisons that matter use it. A blind schedule (`escalate_every`)
+reproduces Chipzen's mid-match blind escalation. Each seat has private random streams, so a bot playing
+a copy of itself with the same seed on mirrored decks scores exactly zero (a test checks this).
+`sim/evaluate.py` plays duplicate heads-up matches at 100 big blinds: the same decks
+twice with seats swapped, each pair counted as one unit for the 95% interval. It
+seeds the two bots differently (`seed` and `seed + 1`), so in head-to-head runs the
+two sides' action sampling still differs and adds variance. A policy against a copy of
+itself there scored −119 ± 367 bb/100 over 30 pairs.
 
 The field (`field/styles.py`) holds the SDK's example bots (tight-aggressive,
 calling, random) and equity-threshold bots in six styles. `field/rival/` is a
@@ -237,6 +305,9 @@ solver), heads-up duplicate at 100 big blinds, bb/100 with 95% intervals:
 
 It beats every threshold bot, including the ones that run Monte Carlo equity against
 random hands, and breaks even with the rival, which narrows ranges from the betting.
+The +56 against the rival came from a run with the time-limited solver; in fixed-work
+runs on the same decks the shipped configuration scored −16 ± 88, so differences of
+this size against the rival are within the run-to-run spread.
 In 200 heads-up freezeouts against the rival it won 96 (48% ± 7%), 49 hands per
 win on average.
 
@@ -316,8 +387,8 @@ The bot and its Dockerfile expect the weights in `bot/models/`.
 | Path | Contents |
 | --- | --- |
 | `bot/` | The upload folder: `bot.py`, the `nlhe` package, `models/`, Dockerfile |
-| `bot/nlhe/` | Cards, evaluator, rules engine, features, transformer, ranges, river solver |
-| `training/` | PyTorch model, self-play rollouts, PPO, preflop table builder |
+| `bot/nlhe/` | Cards, evaluator, rules engine, features, policy and hand-query transformers, range model, ranges, river solver |
+| `training/` | PyTorch models, self-play rollouts, PPO, range-model and distillation training, preflop table builder |
 | `sim/` | Match harness and duplicate evaluation |
 | `field/` | Opponent bots, including the held-out rival |
 | `tests/` | Engine, evaluator, harness, model equivalence, ranges and solver tests |
@@ -335,7 +406,7 @@ The bot and its Dockerfile expect the weights in `bot/models/`.
   strength.
 - Latency was measured on the M4's efficiency cores, not on the platform's 0.5 vCPU.
   River decisions are capped at about 1.5 s by deadlines checked during range
-  scoring and solving.
+  scoring and solving; with one-pass ranges they typically finish in about 0.3 s.
 - The solver gate's threshold was chosen after seeing results against the station
   and the maniac, from a gap between their measured offsets (1.5-2.0) and those of
   sound players (0.0-0.85). It has not been tested on a fresh set of opponents.
@@ -359,9 +430,15 @@ These are ordered by expected effect on match results.
 4. Capacity and actions. The policy has 93 k parameters and three raise sizes. A
    wider, deeper model and more sizes (min-raise, half pot, pot, double pot) need more
    rollout throughput, which scales with CPU cores.
-5. Endgames as teaching targets. River solves could train the policy's river
-   decisions and its value head, and a depth-limited turn solve could use the value
-   head at the river boundary.
+5. A value network over ranges. The strongest search-based bots (GTO Wizard AI,
+   Supremus, ReBeL) use one job for their network: given the public state and both
+   players' ranges, return a value for every hand at the end of a street, and search
+   above it. All of them use MLPs; a transformer over the hand combos, with exact
+   card-removal pooling, is untested. Evaluating a river-value network once per river
+   card inside a turn solve is too slow for 0.5 vCPU, so the workable form predicts
+   turn-end values averaged over river cards. Each training label then needs about 46
+   river solves (about 16 s), so a useful dataset of around a million labels is
+   thousands of CPU-hours, a cluster job.
 6. Match memory. It adds no measurable accuracy yet; per-opponent calibration does
    the adapting. Raw past-hand action tokens instead of summaries, more varied
    opponents and longer training are the next things to try.
