@@ -194,10 +194,12 @@ def play_match(bots, seed, starting_stack=1000, small_blind=5, big_blind=10, ant
 
 
 def play_cash(bots, seed, hands, stack_bb=100, small_blind=5, big_blind=10, ante=0,
-              timeout_ms=5000):
+              timeout_ms=5000, record=False):
     """Every hand starts at `stack_bb` big blinds per seat; the button rotates.
 
     Returns per-seat chip results per hand (array hands x seats) and diagnostics.
+    With `record`, also each hand's dealer, hole cards, board, action history and
+    whether it reached showdown (`hand_records`).
     """
     n = len(bots)
     seats = [Seat(b, sd) for b, sd in zip(bots, _seat_seeds(seed, n))]
@@ -209,15 +211,23 @@ def play_cash(bots, seed, hands, stack_bb=100, small_blind=5, big_blind=10, ante
     luck_rng = np.random.default_rng(stable_seed(seed, "luck"))
     results = np.zeros((hands, n), dtype=np.int64)
     luck = np.zeros((hands, n))
+    records = []
     for h in range(hands):
         hand = Hand([start] * n, h % n, small_blind, big_blind, ante, _deck(deck_rng), h + 1)
         play_hand(hand, seats, timeout_ms)
         results[h] = np.array(hand.stacks) - start
         for s, x in allin_luck(hand, luck_rng).items():
             luck[h, s] = x
-    return {"results": results, "luck": luck, "errors": [s.errors for s in seats],
-            "decisions": [s.decisions for s in seats],
-            "decide_ms": [s.decide_ms for s in seats]}
+        if record:
+            records.append({"dealer": hand.dealer, "hole": {s: [int(c) for c in cs] for s, cs in hand.hole.items()},
+                            "board": [int(c) for c in hand.board], "history": [dict(e) for e in hand.history],
+                            "showdown": bool(hand.result["showdown"])})
+    out = {"results": results, "luck": luck, "errors": [s.errors for s in seats],
+           "decisions": [s.decisions for s in seats],
+           "decide_ms": [s.decide_ms for s in seats]}
+    if record:
+        out["hand_records"] = records
+    return out
 
 
 def duplicate_cash(make_a, make_b, seed, hands, **kw):
