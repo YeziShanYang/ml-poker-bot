@@ -5,8 +5,10 @@ A decision becomes a sequence of typed tokens:
     [STATE] [HOLE] [HOLE] [FLOP] x3 [TURN] [RIVER] [ACTION] ...
 
 - The STATE token carries the current numeric facts (street, pot, price, stacks,
-  position, players left, equity estimates, made-hand class, board texture) and
-  the match-long tendencies of the opponents still in the hand (`opponents.py`).
+  position, players left, equity estimates, made-hand class, board texture), the
+  match-long tendencies of the opponents still in the hand (`opponents.py`), and
+  the table around us this street (`table_features`: who is still to act, callers,
+  all-in players, opponents' stacks, postflop order).
   The same vector also feeds the output heads directly, so current facts reach
   the decision without passing through attention.
 - Card tokens carry a card id. Suits are relabelled in order of first appearance
@@ -42,9 +44,13 @@ N_KINDS = 6
 # Token kind by sequence position: state, 2 hole, 3 flop, turn, river, then actions.
 TOKEN_KINDS = np.array([KIND_STATE, KIND_HOLE, KIND_HOLE, KIND_FLOP, KIND_FLOP, KIND_FLOP,
                         KIND_TURN, KIND_RIVER] + [KIND_ACTION] * MAX_ACTIONS, dtype=np.int64)
-# 46 situation features, opponents.N_FEATURES tendency features, then 3 range-read features
-# (equity against the range model's prediction, whether there is one, its concentration).
-F_STATE = 55
+# 46 situation features, opponents.N_FEATURES tendency features, 3 range-read features
+# (equity against the range model's prediction, whether there is one, its concentration),
+# then 8 table features (`table_features`). Models trained before a group was added read
+# only the leading columns they know.
+F_STATE = 63
+F_TABLE = 8
+TABLE_START = 55
 F_ACTION = 21
 EQUITY_SAMPLES = 64
 
@@ -172,7 +178,51 @@ def state_vector(o, eq_multi, eq_hu, opponent=None, read=None):
     # raise, re-raise, postflop aggression, fold to a bet, confidence).
     v[46:52] = DEFAULT_OPPONENT if opponent is None else opponent
     set_read(v, eq_hu, read)
+    v[TABLE_START:TABLE_START + F_TABLE] = table_features(o)
     return v
+
+
+def _postflop_order(o, seat):
+    """0 for the first to act after the flop (the seat left of the button), up to last (the button)."""
+    return (o.position.get(seat, 0) - 1) % max(1, len(o.live))
+
+
+def table_features(o):
+    """The players around us on this street, mostly for 3- to 6-seat tables.
+
+    0 opponents still to act this street (those who have not acted, plus those who
+    acted but face a bet larger than theirs), 1 whether no one is (a check or call
+    from us closes the street), 2 opponents who called the current bet this street
+    (callers since the last raise, or limpers), 3 opponents all in, 4-5 the shortest
+    and the deepest active opponent's chips (behind plus this street's bet) in big
+    blinds, 6 active opponents with chips who act after us on later streets, 7 whether
+    we act last on later streets."""
+    out = np.zeros(F_TABLE, dtype=np.float32)
+    me = o.seat
+    opps = opponents_in_hand(o)
+    with_chips = [s for s in opps if o.stacks[s] > 0]
+    to_act = [s for s in with_chips if s not in o.acted_street or o.bets[s] < o.current_bet]
+    callers = set()
+    for (s, _, kind, _, _, street, _, _) in o.history:
+        if street != o.street:
+            continue
+        if kind == "raise":
+            callers = set()
+        elif kind == "call":
+            callers.add(s)
+    callers &= set(opps)
+    out[0] = len(to_act) / 5.0
+    out[1] = float(not to_act)
+    out[2] = len(callers) / 5.0
+    out[3] = sum(1 for s in opps if o.stacks[s] <= 0) / 5.0
+    if opps:
+        chips = [o.stacks[s] + o.bets[s] for s in opps]
+        out[4] = _log(min(chips) / o.bb)
+        out[5] = _log(max(chips) / o.bb)
+    after = [s for s in with_chips if _postflop_order(o, s) > _postflop_order(o, me)]
+    out[6] = len(after) / 5.0
+    out[7] = float(not after)
+    return out
 
 
 def set_read(v, eq_hu, read):
