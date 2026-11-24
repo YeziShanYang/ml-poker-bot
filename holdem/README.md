@@ -56,14 +56,19 @@ bets of a third, three quarters and one and a quarter of the pot after the flop.
 Each decision becomes up to 40 tokens: a state token, seven card slots (hole
 cards, flop, turn, river) and one token per entry in the hand's action history,
 blinds included. The state token carries the numbers that describe the spot now:
-street, pot and price, stacks and stack-to-pot ratio, position, players left to
-act, a Monte Carlo pot share against random hands (a table preflop), the made-hand
-class, board texture, and the six opponent-tendency features. That vector also
-goes straight to the output heads, so the present facts reach the decision without
-passing through attention. Each action token records who acted (us or an
-opponent, and their position), the street, the action type, its size relative to
-the pot and in big blinds, the actor's stack afterwards and an all-in flag. Suits
-are relabelled by order of appearance, so suit-isomorphic spots look the same.
+street, pot and price, stacks and stack-to-pot ratio, position, players left to act, a
+Monte Carlo pot share against random hands (a table preflop), the made-hand class,
+board texture, and the six opponent-tendency features. Eight table features describe
+the other players in the hand: how many still have to act, whether our action closes
+the street, how many have called since the last raise, how many are all in, the
+shortest and deepest opponent stacks, and how many act after us on later streets. The
+shipped policy predates them; the NumPy model reads only as many inputs as its weights
+cover, so older weights still run. That vector also goes straight to the output heads,
+so the present facts reach the decision without passing through attention. Each action
+token records who acted (us or an opponent, and their position), the street, the
+action type, its size relative to the pot and in big blinds, the actor's stack
+afterwards and an all-in flag. Suits are relabelled by order of appearance, so
+suit-isomorphic spots look the same.
 
 The network is a pre-LayerNorm encoder: width 64, 4 heads, 2 layers, 93 k
 parameters, with a policy head and a value head. It trains in PyTorch
@@ -167,6 +172,18 @@ pool. Head to head it is even with iteration 150 (−25 ± 56), and paired again
 rival and field bots every difference is within noise. It is harder to exploit: it
 breaks even against the old exploiter (+5 ± 94), and a fresh exploiter trained the
 same way beats it by +125 ± 60 bb/100, about half the earlier margin.
+
+A fine-tune with the table features continued from the shipped policy for 60
+iterations (about 5.8 M decisions), with tables of 3 to 6 seats 65% of the time, an
+opponent pool seeded with earlier policies and exploiters, and a learning rate
+decaying linearly from 3e-4 to 1e-4 (`--lr-end`). The new input weights start at zero
+and stayed small (row norms 0.03-0.1, against 0.67 for the other state inputs). In
+six-seat duplicate cash (1,200 decks, every seat, fixed work) it was even with the
+shipped policy against two shipped copies, the rival and the tight- and
+loose-aggressive bots (+4 ± 47 bb/100 paired), and worse against five field bots
+including the calling station and the maniac (−95 ± 72). Heads-up against the rival it
+was even in freezeouts (−1.8% ± 3.7% of matches, luck-adjusted, 400 pairs) and in cash
+(+28 ± 105 bb/100, 600 pairs). It was not shipped.
 
 ## Range model
 
