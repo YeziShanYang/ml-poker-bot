@@ -40,14 +40,15 @@ def heads_up_equity(hole_a, hole_b, board, rng):
     return float(np.mean(np.where(va > vb, 1.0, np.where(va == vb, 0.5, 0.0))))
 
 
-def allin_luck(hand, rng):
+def allin_luck(hand, rng, info=None):
     """{seat: realized chips minus expected chips} for a finished hand; {} when no luck term applies.
 
     Applies when exactly two players reached a showdown and the last action came
     before the river, which means both were all in (or one was all in and the other
     could not act). The contested pot is twice the smaller contribution; any
     unmatched excess was returned and is not luck. Hands with a third player's dead
-    money are left alone."""
+    money are left alone. A dict passed as `info` receives the two seats, the matched
+    amount, seat a's equity and the street the chips went in on."""
     showdown = hand.result.get("showdown") or []
     if len(showdown) != 2:
         return {}
@@ -63,4 +64,6 @@ def allin_luck(hand, rng):
     vb = E.evaluate_one(list(hand.hole[b]) + list(hand.full_board))
     share = 1.0 if va > vb else (0.5 if va == vb else 0.0)
     luck = (share - eq) * 2 * m
+    if info is not None:
+        info.update(a=a, b=b, m=int(m), eq=eq, street=hand.history[-1]["phase"])
     return {a: luck, b: -luck}

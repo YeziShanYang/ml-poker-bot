@@ -156,8 +156,11 @@ def blinds_at(hand_number, small_blind, big_blind, escalate_every=None, factor=2
 
 def play_match(bots, seed, starting_stack=1000, small_blind=5, big_blind=10, ante=0,
                max_hands=None, first_dealer=0, timeout_ms=5000, escalate_every=None,
-               escalate_factor=2.0):
+               escalate_factor=2.0, record=False):
     """Elimination match. `bots[s]` sits in seat s. Returns a summary dict.
+
+    With `record`, also each hand's start and end stacks, blinds, dealer, hole cards,
+    action history and heads-up all-in details from `sim.luck` (`hand_records`).
 
     With `escalate_every`, blinds are multiplied by `escalate_factor` every that many
     hands, as Chipzen tournaments and longer matches escalate them; `match_start` still
@@ -173,6 +176,7 @@ def play_match(bots, seed, starting_stack=1000, small_blind=5, big_blind=10, ant
     hands = 0
     luck = [0.0] * len(bots)
     depths = []  # effective stack in big blinds at the start of each hand
+    records = []
     while sum(1 for x in stacks if x > 0) > 1 and (max_hands is None or hands < max_hands):
         hands += 1
         sb, bb = blinds_at(hands, small_blind, big_blind, escalate_every, escalate_factor)
@@ -180,17 +184,25 @@ def play_match(bots, seed, starting_stack=1000, small_blind=5, big_blind=10, ant
         depths.append(live[-2] / bb)
         hand = Hand(stacks, dealer, sb, bb, ante, _deck(deck_rng), hands)
         play_hand(hand, seats, timeout_ms)
+        info = {}
         if len(hand.live) == 2:
-            for s, x in allin_luck(hand, luck_rng).items():
+            for s, x in allin_luck(hand, luck_rng, info).items():
                 luck[s] += x
+        if record:
+            records.append({"n": hands, "bb": bb, "dealer": dealer, "start": list(stacks),
+                            "end": list(hand.stacks), "hole": {s: [int(c) for c in cs] for s, cs in hand.hole.items()},
+                            "history": [dict(e) for e in hand.history], "allin": info or None})
         stacks = list(hand.stacks)
         dealer = next_dealer(stacks, dealer)
     for seat in seats:
         seat.call("on_match_end", {"type": "match_end", "final_stacks": stacks})
     leader = max(range(len(stacks)), key=lambda s: stacks[s])
-    return {"stacks": stacks, "hands": hands, "winner": leader, "luck": luck, "depths": depths,
-            "errors": [s.errors for s in seats], "decisions": [s.decisions for s in seats],
-            "decide_ms": [s.decide_ms for s in seats]}
+    out = {"stacks": stacks, "hands": hands, "winner": leader, "luck": luck, "depths": depths,
+           "errors": [s.errors for s in seats], "decisions": [s.decisions for s in seats],
+           "decide_ms": [s.decide_ms for s in seats]}
+    if record:
+        out["hand_records"] = records
+    return out
 
 
 def play_cash(bots, seed, hands, stack_bb=100, small_blind=5, big_blind=10, ante=0,

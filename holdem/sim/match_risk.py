@@ -1,0 +1,167 @@
+"""How heads-up freezeouts are lost, and how often the bot risks its whole stack on a flip.
+
+Plays duplicate freezeout pairs (as `sim/matches.py`) against each opponent with
+per-hand records, and reports:
+
+- the win rate, raw and luck-adjusted;
+- how each lost match ended: the hand that busted the bot, by its equity when the
+  chips went in (heads-up all-ins before the river: behind below 40%, a flip from
+  40% to 60%, ahead above 60%), whether the bot chose it (moved in or called) or
+  was forced (blinds), and busts with no all-in before the river;
+- stack-risking all-ins the bot chose (it moved in or called with its whole stack
+  at stake) per match, by equity;
+- the win rate in matches where the bot chose at least one flip against matches
+  where it chose none (descriptive only: flips happen in some matches more than
+  others).
+
+Equity is against the opponent's actual cards, not the range the bot faced.
+
+    python holdem/sim/match_risk.py --pairs 200 --out risk.json
+    python holdem/sim/match_risk.py --load risk.json
+"""
+
+import argparse
+import json
+import multiprocessing as mp
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+
+HOLDEM = Path(__file__).resolve().parents[1]
+for _p in (HOLDEM / "bot", HOLDEM):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+STARTING_STACK = 1000
+BLINDS = ("post_small_blind", "post_big_blind", "post_ante")
+DEFAULT_PAIRS = {"rival": 400, "sdk_tag": 200, "tag": 200, "lag": 200, "nit": 200, "maniac": 200,
+                 "station": 200, "pushfold": 200, "sdk_call": 100, "sdk_random": 100}
+
+
+def equity_bin(eq):
+    return "behind" if eq < 0.4 else ("flip" if eq <= 0.6 else "ahead")
+
+
+def hero_role(history, hero):
+    """How the bot's chips went in: 'moved in', 'called', 'blind' or 'other'."""
+    mine = [e for e in history if e["seat"] == hero]
+    if not mine:
+        return "other"
+    last = mine[-1]["action"]
+    return {"raise": "moved in", "call": "called"}.get(last, "blind" if last in BLINDS else "other")
+
+
+def match_summary(m, hero):
+    """Won/lost, luck, and the bot's stack-risking all-ins from one recorded match."""
+    opp = 1 - hero
+    stacks = m["stacks"]
+    won = float(stacks[hero] > stacks[opp]) + 0.5 * (stacks[0] == stacks[1])
+    events = []
+    for r in m["hand_records"]:
+        info = r["allin"]
+        if not info or hero not in (info["a"], info["b"]):
+            continue
+        eq = info["eq"] if info["a"] == hero else 1 - info["eq"]
+        events.append({"n": r["n"], "eq": eq, "street": info["street"], "role": hero_role(r["history"], hero),
+                       "at_risk": info["m"] >= r["start"][hero], "opp_at_risk": info["m"] >= r["start"][opp],
+                       "bb": r["start"][hero] / r["bb"]})
+    bust = None
+    if won == 0:
+        last = m["hand_records"][-1]
+        ev = [e for e in events if e["n"] == last["n"] and e["at_risk"]]
+        if ev:
+            bust = {"kind": equity_bin(ev[0]["eq"]), "role": ev[0]["role"], "eq": ev[0]["eq"], "street": ev[0]["street"]}
+        else:
+            bust = {"kind": "no all-in before the river", "role": hero_role(last["history"], hero)}
+    return {"won": won, "luck": m["luck"][hero], "hands": m["hands"], "events": events, "bust": bust}
+
+
+def run_pair(job):
+    hero, opponent, seed = job
+    from sim.evaluate import _bot_factory
+    from sim.harness import play_match
+    make_hero, make_opp = _bot_factory(hero, seed), _bot_factory(opponent, seed + 1)
+    out = []
+    for hero_seat in (0, 1):
+        bots = [make_hero(), make_opp()] if hero_seat == 0 else [make_opp(), make_hero()]
+        m = play_match(bots, seed=seed, starting_stack=STARTING_STACK, max_hands=1000, first_dealer=0, record=True)
+        out.append(match_summary(m, hero_seat))
+    return opponent["name"], out
+
+
+def _interval(x):
+    x = np.asarray(x, dtype=float)
+    return x.mean(), 1.96 * x.std(ddof=1) / np.sqrt(len(x))
+
+
+def report(results):
+    by_opp = defaultdict(list)
+    for name, pair in results:
+        by_opp[name].append(pair)
+    print(f"{'opponent':<11}{'pairs':>6}{'won':>14}{'luck-adj.':>14}  lost matches, by the hand that busted the bot")
+    rows = []
+    for name, pairs in by_opp.items():
+        games = [g for p in pairs for g in p]
+        raw = [(a["won"] + b["won"]) / 2 for a, b in pairs]
+        adj = [((a["won"] - a["luck"] / (2 * STARTING_STACK)) + (b["won"] - b["luck"] / (2 * STARTING_STACK))) / 2
+               for a, b in pairs]
+        (w, wh), (aj, ah) = _interval(raw), _interval(adj)
+        lost = [g["bust"] for g in games if g["bust"]]
+        kinds = defaultdict(int)
+        for b in lost:
+            chose = b["role"] in ("moved in", "called")
+            label = b["kind"] if b["kind"].startswith("no") else f"{b['kind']}{'' if chose else ' (forced)'}"
+            kinds[label] += 1
+        detail = ", ".join(f"{k} {v}" for k, v in sorted(kinds.items(), key=lambda kv: -kv[1]))
+        print(f"{name:<11}{len(pairs):>6}{100 * w:>8.1f}±{100 * wh:4.1f}%{100 * aj:>8.1f}±{100 * ah:4.1f}%  "
+              f"{len(lost)} of {len(games)}: {detail}")
+        rows.append((name, games))
+    print(f"\n{'opponent':<11}{'stack-risking all-ins the bot chose, per 100 matches':<56}{'won with a chosen flip / without':>34}")
+    for name, games in rows:
+        chosen = [e for g in games for e in g["events"] if e["at_risk"] and e["role"] in ("moved in", "called")]
+        bins = defaultdict(int)
+        for e in chosen:
+            bins[equity_bin(e["eq"])] += 1
+        with_flip = [g["won"] for g in games
+                     if any(e["at_risk"] and e["role"] in ("moved in", "called") and equity_bin(e["eq"]) == "flip"
+                            for e in g["events"])]
+        without = [g["won"] for g in games if not any(
+            e["at_risk"] and e["role"] in ("moved in", "called") and equity_bin(e["eq"]) == "flip" for e in g["events"])]
+        per100 = 100 / len(games)
+        mean_eq = np.mean([e["eq"] for e in chosen]) if chosen else float("nan")
+        print(f"{name:<11}{len(chosen) * per100:6.1f} (behind {bins['behind'] * per100:5.1f}, flip {bins['flip'] * per100:5.1f}, "
+              f"ahead {bins['ahead'] * per100:5.1f}; mean equity {mean_eq:.2f})"
+              f"{'':>3}{(100 * np.mean(with_flip)) if with_flip else float('nan'):5.1f}% ({len(with_flip)})"
+              f" / {(100 * np.mean(without)) if without else float('nan'):5.1f}% ({len(without)})")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--load", default=None)
+    ap.add_argument("--opponents", default=",".join(DEFAULT_PAIRS))
+    ap.add_argument("--pairs", type=int, default=None, help="pairs per opponent (default: DEFAULT_PAIRS)")
+    ap.add_argument("--policy", default=None)
+    ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--seed", type=int, default=3100)
+    ap.add_argument("--out", default=None)
+    args = ap.parse_args()
+    if args.load:
+        results = [tuple(r) for r in json.loads(Path(args.load).read_text())["results"]]
+    else:
+        hero = {"kind": "transformer", "policy": args.policy, "solver": True, "fixed_work": True,
+                "query_ranges": str(HOLDEM / "bot" / "models" / "query.npz")}
+        jobs = []
+        for name in args.opponents.split(","):
+            n = args.pairs or DEFAULT_PAIRS.get(name, 200)
+            jobs += [(hero, {"kind": "field", "name": name}, args.seed + 7919 * i) for i in range(n)]
+        with mp.get_context("spawn").Pool(args.workers) as pool:
+            results = pool.map(run_pair, jobs, chunksize=1)
+        if args.out:
+            Path(args.out).write_text(json.dumps({"policy": args.policy, "seed": args.seed, "results": results}))
+    report(results)
+
+
+if __name__ == "__main__":
+    main()
