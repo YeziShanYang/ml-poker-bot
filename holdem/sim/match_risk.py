@@ -18,6 +18,7 @@ Equity is against the opponent's actual cards, not the range the bot faced.
 
     python holdem/sim/match_risk.py --pairs 200 --out risk.json
     python holdem/sim/match_risk.py --load risk.json
+    python holdem/sim/match_risk.py --compare new.json base.json   # paired by seed
 """
 
 import argparse
@@ -147,7 +148,40 @@ def report(results):
               f" / {(100 * np.mean(without)) if without else float('nan'):5.1f}% ({len(without)})")
 
 
+def _pair_values(pair):
+    raw = (pair[0]["won"] + pair[1]["won"]) / 2
+    adj = sum(g["won"] - g["luck"] / (2 * STARTING_STACK) for g in pair) / 2
+    return raw, adj
+
+
+def compare(path_a, path_b):
+    """Per-opponent paired differences in match win rate (a - b), pairing duplicate pairs by seed."""
+    load = lambda p: json.loads(Path(p).read_text())  # noqa: E731
+    a, b = load(path_a), load(path_b)
+    seeds_a, seeds_b = a.get("seeds"), b.get("seeds")
+    if seeds_a is None or seeds_b is None:  # a file without seeds: pair by job order (same opponents and counts)
+        keyed_a = {(name, i): pair for i, (name, pair) in enumerate(a["results"])}
+        keyed_b = {(name, i): pair for i, (name, pair) in enumerate(b["results"])}
+    else:
+        keyed_a = {(name, sd): pair for (name, pair), sd in zip(a["results"], seeds_a)}
+        keyed_b = {(name, sd): pair for (name, pair), sd in zip(b["results"], seeds_b)}
+    common = [k for k in keyed_a if k in keyed_b]
+    by_opp = defaultdict(list)
+    for k in common:
+        ra, aa = _pair_values(keyed_a[k])
+        rb, ab = _pair_values(keyed_b[k])
+        by_opp[k[0]].append((ra - rb, aa - ab))
+    print(f"{'opponent':<11}{'pairs':>6}{'won (a - b)':>18}{'luck-adjusted':>18}")
+    for name, d in by_opp.items():
+        d = np.array(d)
+        (m, h), (ma, ha) = _interval(d[:, 0]), _interval(d[:, 1])
+        print(f"{name:<11}{len(d):>6}{100 * m:>+10.1f} ± {100 * h:4.1f}%{100 * ma:>+10.1f} ± {100 * ha:4.1f}%")
+
+
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "--compare":
+        compare(sys.argv[2], sys.argv[3])
+        return
     ap = argparse.ArgumentParser()
     ap.add_argument("--load", default=None)
     ap.add_argument("--opponents", default=",".join(DEFAULT_PAIRS))
@@ -172,7 +206,8 @@ def main():
             results = pool.map(run_pair, jobs, chunksize=1)
         if args.out:
             Path(args.out).write_text(json.dumps({"policy": args.policy, "seed": args.seed,
-                                                  "tournament": args.tournament, "results": results}))
+                                                  "tournament": args.tournament, "results": results,
+                                                  "seeds": [job[2] for job in jobs]}))
     report(results)
 
 
