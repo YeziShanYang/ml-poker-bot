@@ -474,6 +474,44 @@ wall time. River decisions spend their whole budget on solving by design; flop a
 turn decisions spend up to 0.6 s scoring our own range. Everything else takes a few
 milliseconds. The platform's 0.5 vCPU has not been measured directly.
 
+### Slumbot benchmark
+
+Slumbot, the 2018 no-limit winner of the Annual Computer Poker Competition, plays
+anyone through a public HTTP API at slumbot.com. It is the outside reference for
+progress. It plays heads-up at blinds 50/100 with 20,000-chip stacks (200 big blinds)
+that reset every hand. `sim/slumbot.py` plays one hand at a time with a one-second
+pause between hands, backs off on network errors and abandons a hand whose action
+request fails (a retry could act twice). Each reply's action string is replayed
+through `nlhe.engine`, so the bot gets the same messages as in a Chipzen match and its
+tracker learns Slumbot over the session. The engine's result for every hand is checked
+against Slumbot's. Hands go to a JSONL log, and a run resumes from it after replaying
+the logged hands through the bot.
+
+At the end of a hand the API returns our winnings, Slumbot's cards (also after a fold)
+and a baseline: our result minus what Slumbot won playing itself on the same cards
+from our seat. The baseline removes much of the card luck and is the main number. The
+raw result and the result with all-in luck removed are reported next to it. All-in
+luck rarely applies here, because most big pots go in on the river (1 hand in the
+first 300). The tournament veto is off, since these are cash hands with stacks that
+reset. The guards and the 4-bet prior stay on.
+
+In the first 300 hands the standard deviation was 24.3 big blinds per hand raw and
+16.8 for the baseline. A ±10 bb/100 interval on the baseline therefore takes about
+108,000 hands. At about 1,900 hands an hour, a night of 15,000 hands gives about ±27.
+
+200 big blinds is twice Chipzen's starting depth, and training rarely reaches it: 0.45%
+of heads-up training sessions start with an effective stack of 180 big blinds or more,
+against 29% at 100 or more. The all-in action shows the difference. In three of the
+first 300 hands the bot moved all in on the river for 172 to 179 big blinds into pots of
+42 to 56, bets of 3.1 to 4.3 pots, where the same lines at 100 big blinds would have been
+bets of 1.3 to 1.9 pots. Slumbot results measure play outside most of the training
+distribution, and can move differently from Chipzen results.
+
+```sh
+python holdem/sim/slumbot.py --log holdem/training/runs/slumbot/v3.jsonl --hands 15000
+python holdem/sim/slumbot.py --log holdem/training/runs/slumbot/v3.jsonl --report
+```
+
 ## Short stacks
 
 At short stacks, heads-up preflop play is close to a game in which the button moves all
