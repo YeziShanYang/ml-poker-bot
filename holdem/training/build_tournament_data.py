@@ -14,7 +14,15 @@ can observe when the hand starts:
 
 and, as the label, whether the bot won the match.
 
+With `--seats N` (3 to 6) it plays table freezeouts instead: the bot and N - 1
+opponents drawn from the same mix, the bot's seat and the first dealer varying by
+match, recording per hand also the number of players left, with the opponent
+features averaged over the live opponents, and as the label whether the bot finished
+first. `--solver` and `--tournament` set the bot's configuration (default: river
+solver off, tournament veto on at margin 0.02, as shipped).
+
     python holdem/training/build_tournament_data.py --pairs-per-opponent 90
+    python holdem/training/build_tournament_data.py --seats 6 --matches 2000 --out multi.npz
 """
 
 import argparse
@@ -68,6 +76,42 @@ def match_rows(m, hero):
     return np.array(rows, dtype=np.float32), won
 
 
+def table_rows(m, hero):
+    """Per-hand features from the bot's seat at a multi-seat table, and whether it finished first."""
+    from nlhe.opponents import Tracker
+    tracker = Tracker()
+    rows = []
+    for r in m["hand_records"]:
+        start = r["start"]
+        total = sum(start)
+        n = r["n"]
+        live = [s for s, x in enumerate(start) if x > 0]
+        opps = [s for s in live if s != hero]
+        net = (start[hero] - STARTING_STACK) / (n - 1) if n > 1 else 0.0
+        rows.append([start[hero] / total, total / r["bb"], n, net / r["bb"], len(live),
+                     *tracker.features(opps)])
+        tracker.update(r["history"])
+    stacks = m["stacks"]
+    top = max(stacks)
+    won = float(stacks[hero] == top) / stacks.count(top)
+    return np.array(rows, dtype=np.float32), won
+
+
+def run_table(job):
+    hero, opponents, seed, seats = job
+    from sim.evaluate import _bot_factory
+    from sim.harness import play_match
+    rng = np.random.default_rng(seed)
+    others = [_bot_factory(opponents[int(i)], seed + 1 + k)() for k, i in
+              enumerate(rng.choice(len(opponents), seats - 1))]
+    hero_seat = int(rng.integers(seats))
+    bots = others[:hero_seat] + [_bot_factory(hero, seed)()] + others[hero_seat:]
+    m = play_match(bots, seed=seed, starting_stack=STARTING_STACK, max_hands=2000,
+                   first_dealer=int(rng.integers(seats)), record=True)
+    rows, won = table_rows(m, hero_seat)
+    return seats, seed, [(rows, won, 0.0)]
+
+
 def run_pair(job):
     hero, opponent, seed = job
     from sim.evaluate import _bot_factory
@@ -85,6 +129,7 @@ def run_pair(job):
 
 COLUMNS = ("share", "total_bb", "hand", "net_bb_per_hand", "vpip", "pfr", "reraise", "aggression",
            "fold_to_bet", "confidence")
+TABLE_COLUMNS = COLUMNS[:4] + ("players_left",) + COLUMNS[4:]
 
 
 def main():
@@ -93,15 +138,27 @@ def main():
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=50000, help="differs from sim/match_risk.py (3100)")
     ap.add_argument("--out", default=str(RUNS / "tournament" / "data.npz"))
+    ap.add_argument("--solver", action="store_true", help="the bot plays the river with the solver")
+    ap.add_argument("--tournament", type=float, default=0.02, help="veto margin; 0 turns the layer off")
+    ap.add_argument("--seats", type=int, default=2, help="3-6 plays table freezeouts")
+    ap.add_argument("--matches", type=int, default=1000, help="table matches (with --seats > 2)")
     args = ap.parse_args()
-    hero = {"kind": "transformer", "policy": None, "solver": True, "fixed_work": True,
-            "query_ranges": str(HOLDEM / "bot" / "models" / "query.npz")}
-    jobs = [(hero, spec, args.seed + 7919 * i)
-            for i in range(args.pairs_per_opponent) for spec in opponent_specs()]
+    hero = {"kind": "transformer", "policy": None, "solver": args.solver, "fixed_work": True,
+            "query_ranges": str(HOLDEM / "bot" / "models" / "query.npz"), "tournament": args.tournament or None}
     t0 = time.time()
-    with mp.get_context("spawn").Pool(args.workers) as pool:
-        results = pool.map(run_pair, jobs, chunksize=1)
-    names = [s["name"] for s in opponent_specs()]
+    if args.seats > 2:
+        jobs = [(hero, opponent_specs(), args.seed + 7919 * i, int(np.random.default_rng(args.seed + i).integers(3, args.seats + 1)))
+                for i in range(args.matches)]
+        with mp.get_context("spawn").Pool(args.workers) as pool:
+            results = pool.map(run_table, jobs, chunksize=1)
+        names = [f"{n} seats" for n in range(3, 7)]
+        results = [(f"{n} seats", seed, out) for n, seed, out in results]
+    else:
+        jobs = [(hero, spec, args.seed + 7919 * i)
+                for i in range(args.pairs_per_opponent) for spec in opponent_specs()]
+        with mp.get_context("spawn").Pool(args.workers) as pool:
+            results = pool.map(run_pair, jobs, chunksize=1)
+        names = [s["name"] for s in opponent_specs()]
     feats, match, label, opp, luck = [], [], [], [], []
     k = 0
     for name, seed, pair in results:
@@ -116,14 +173,16 @@ def main():
     out.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(out, features=np.concatenate(feats), match=np.concatenate(match),
                         won=np.concatenate(label), opponent=np.concatenate(opp),
-                        match_luck=np.array(luck, dtype=np.float32), columns=np.array(COLUMNS),
+                        match_luck=np.array(luck, dtype=np.float32),
+                        columns=np.array(TABLE_COLUMNS if args.seats > 2 else COLUMNS),
                         opponents=np.array(names))
     n_hands = sum(len(f) for f in feats)
     print(f"{k} matches ({len(results)} duplicate pairs), {n_hands} hands, "
           f"{time.time() - t0:.0f} s -> {out}")
     for i, name in enumerate(names):
         w = [won for (nm, _, pair) in results if nm == name for _, won, _ in pair]
-        print(f"  {name:<11} {len(w):>4} matches, bot won {100 * np.mean(w):5.1f}%")
+        if w:
+            print(f"  {name:<11} {len(w):>4} matches, bot won {100 * np.mean(w):5.1f}%")
 
 
 if __name__ == "__main__":
