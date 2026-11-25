@@ -13,7 +13,8 @@ import numpy as np
 
 # counts per seat
 HANDS, VPIP, PFR, RERAISE_CHANCES, RERAISES, AGGRESSIVE, PASSIVE, FACED_BET, FOLDED_TO_BET = range(9)
-N_COUNTS = 9
+FOURBET_CHANCES, FOURBETS = 9, 10  # preflop actions facing a 3-bet or more, and raises among them (not features)
+N_COUNTS = 11
 # (numerator, denominator, prior mean)
 RATES = (
     (VPIP, HANDS, 0.60),
@@ -44,6 +45,7 @@ class Tracker:
         bets = {}
         current = 0
         raised_preflop = False
+        raises = 0
         seen, vpip, pfr = set(), set(), set()
         for h in history:
             seat = h.get("seat")
@@ -74,9 +76,14 @@ class Tracker:
                     row[RERAISE_CHANCES] += 1
                     if kind == "raise":
                         row[RERAISES] += 1
+                if raises >= 2 and facing and kind in ("fold", "call", "raise"):
+                    row[FOURBET_CHANCES] += 1
+                    if kind == "raise":
+                        row[FOURBETS] += 1
                 if kind == "raise":
                     pfr.add(seat)
                     raised_preflop = True
+                    raises += 1
             else:
                 if kind == "raise":
                     row[AGGRESSIVE] += 1
@@ -106,6 +113,10 @@ class Tracker:
             out.append((row[num] + prior * PRIOR_WEIGHT) / (d + PRIOR_WEIGHT))
         out.append(row[HANDS] / (row[HANDS] + CONFIDENCE_HANDS))
         return np.array(out, dtype=np.float32)
+
+    def fourbet_chances(self, seat):
+        row = self.counts.get(seat)
+        return 0.0 if row is None else float(row[FOURBET_CHANCES])
 
     def features(self, seats):
         """Mean of `rates` over `seats` (the opponents still in the hand)."""

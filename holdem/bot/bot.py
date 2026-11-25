@@ -72,6 +72,7 @@ TOURNAMENT = True  # heads-up veto on stack-risking all-ins that lower the chanc
 TOURNAMENT_MARGIN = 0.02  # veto only when folding is better by more than this in match-win probability
 TOURNAMENT_TABLE = False  # the same veto with three or more players left (models/tournament_table.npz)
 GUARDS = True  # nlhe.guards: raises that commit most of the stack go all in; no folds at a clear price
+RAISE_PRIOR = True  # nlhe.raise_prior: blend a tight prior into the read of a deep preflop 4-bet or more
 
 
 def safe_default(state):
@@ -104,7 +105,7 @@ class TransformerBot(Bot):
                  range_model=True, query=True, query_policy=False, fixed_work=False,
                  pushfold_bb=PUSHFOLD_MAX_BB, pushfold_spots=PUSHFOLD_SPOTS,
                  tournament=TOURNAMENT, tournament_margin=TOURNAMENT_MARGIN, tournament_table=TOURNAMENT_TABLE,
-                 guards=GUARDS):
+                 guards=GUARDS, raise_prior=RAISE_PRIOR):
         models = Path(models) if models else HERE / "models"
         # The transformer policy decides. The hand-query network (a distilled copy of it),
         # when present, computes our own range for the river solver in one batched pass
@@ -145,6 +146,7 @@ class TransformerBot(Bot):
                 self.tournament_table = TournamentModel(path)
         self.tournament_rng = np.random.default_rng(None if seed is None else seed + 7)  # keeps policy sampling unchanged
         self.guards = guards
+        self.raise_prior = raise_prior
         self.guard_rng = np.random.default_rng(None if seed is None else seed + 11)
         self.range_model = None
         if range_model and (models / "range.npz").exists():
@@ -186,7 +188,8 @@ class TransformerBot(Bot):
         self.stats = {"decisions": 0, "errors": 0, "pushfold": 0, "solver_eligible": 0, "solver_used": 0,
                       "solver_skipped_unbalanced": 0,
                       "solver_changed": 0, "solver_failed": 0, "tournament_checked": 0, "tournament_vetoes": 0,
-                      "commit_allin": 0, "price_calls": 0, "max_ms": 0.0, "total_ms": 0.0}
+                      "commit_allin": 0, "price_calls": 0, "raise_prior": 0,
+                      "max_ms": 0.0, "total_ms": 0.0}
 
     # ------------------------------------------------------------ match hooks
     def on_match_start(self, match_info):
@@ -272,6 +275,7 @@ class TransformerBot(Bot):
               f"changed {s['solver_changed']} failed {s['solver_failed']}, "
               f"all-ins checked {s['tournament_checked']} vetoed {s['tournament_vetoes']}, "
               f"raises played all in {s['commit_allin']}, folds overruled on price {s['price_calls']}, "
+              f"4-bet reads with the prior {s['raise_prior']}, "
               f"mean {s['total_ms'] / n:.1f} ms, max {s['max_ms']:.1f} ms", file=sys.stderr)
         try:
             lines = [result_line(results or {}, self.my_seat)]
@@ -306,8 +310,16 @@ class TransformerBot(Bot):
         Returns ({seat: range}, (pot share against them, concentration)), or None."""
         ranges, read = read_batch(self.range_model,
                                   [(o, enc, self.memory.tokens, self.calibrator)],
-                                  self.policy.rng)[0]
+                                  self.policy.rng, adjust=self._prior if self.raise_prior else None)[0]
         return (ranges, read) if read is not None else None
+
+    def _prior(self, o, seat, p):
+        """The read of `seat` with the 4-bet prior blended in (nlhe.raise_prior)."""
+        from nlhe.raise_prior import blend
+        out, w = blend(o, seat, p, self.tracker.fourbet_chances(seat))
+        if w > 0:
+            self.stats["raise_prior"] += 1
+        return out
 
     def _blinds(self, state):
         """The current hand's blinds.

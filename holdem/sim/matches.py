@@ -42,7 +42,8 @@ def _hero_spec(args):
             "query": args.query_policy, "query_ranges": args.query_ranges,
             "fixed_work": args.fixed_work, "pushfold": args.pushfold, "pushfold_spots": args.pushfold_spots,
             "tournament": args.tournament or None, "tournament_model": args.tournament_model,
-            "tournament_table": args.tournament_table, "guards": args.guards}
+            "tournament_table": args.tournament_table, "guards": args.guards,
+            "raise_prior": args.raise_prior}
 
 
 def _opponent_spec(name, args):
@@ -143,6 +144,8 @@ def main():
                     help="table model for the veto with 3+ players left (default: off)")
     ap.add_argument("--guards", action="store_true",
                     help="decision-layer guards (nlhe.guards: commit to all-in, no folds at a clear price)")
+    ap.add_argument("--raise-prior", action="store_true",
+                    help="blend a tight prior into reads of deep preflop 4-bets (nlhe.raise_prior)")
     ap.add_argument("--no-solver", action="store_true")
     ap.add_argument("--fixed-work", action="store_true")
     ap.add_argument("--opponent", default="rival", help="field bot name, or 'baseline' for --baseline")

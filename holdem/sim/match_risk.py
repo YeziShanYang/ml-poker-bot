@@ -92,7 +92,7 @@ def run_pair(job):
         out.append(match_summary(m, hero_seat))
         stats = getattr(hero_bot, "stats", {})
         out[-1]["bot_stats"] = {k: stats.get(k, 0) for k in ("decisions", "tournament_checked", "tournament_vetoes",
-                                                              "commit_allin", "price_calls")}
+                                                              "commit_allin", "price_calls", "raise_prior")}
         out[-1]["max_ms"] = float(max(m["decide_ms"][hero_seat] or [0.0]))
     return opponent["name"], out
 
@@ -201,6 +201,8 @@ def main():
                     help="table model for the veto with 3+ players left (default: off)")
     ap.add_argument("--guards", action="store_true",
                     help="decision-layer guards (nlhe.guards: commit to all-in, no folds at a clear price)")
+    ap.add_argument("--raise-prior", action="store_true",
+                    help="blend a tight prior into reads of deep preflop 4-bets (nlhe.raise_prior)")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=3100)
     ap.add_argument("--out", default=None)
@@ -211,7 +213,7 @@ def main():
         hero = {"kind": "transformer", "policy": args.policy, "solver": not args.no_solver, "fixed_work": True,
                 "query_ranges": str(HOLDEM / "bot" / "models" / "query.npz"), "tournament": args.tournament or None,
                 "tournament_model": args.tournament_model, "tournament_table": args.tournament_table,
-                "guards": args.guards}
+                "guards": args.guards, "raise_prior": args.raise_prior}
         jobs = []
         for name in args.opponents.split(","):
             n = args.pairs or DEFAULT_PAIRS.get(name, 200)
@@ -223,7 +225,8 @@ def main():
                                                   "tournament": args.tournament,
                                                   "tournament_model": args.tournament_model,
                                                   "tournament_table": args.tournament_table,
-                                                  "guards": args.guards, "results": results,
+                                                  "guards": args.guards, "raise_prior": args.raise_prior,
+                                                  "results": results,
                                                   "seeds": [job[2] for job in jobs]}))
     report(results)
 

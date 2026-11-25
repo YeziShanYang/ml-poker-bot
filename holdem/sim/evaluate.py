@@ -62,7 +62,8 @@ def _bot_factory(spec, seed):
                                fixed_work=spec.get("fixed_work", False),
                                pushfold_bb=spec.get("pushfold") or 0,
                                pushfold_spots=tuple((spec.get("pushfold_spots") or "jam,call").split(",")),
-                               guards=bool(spec.get("guards", False)), **_tournament_args(spec))
+                               guards=bool(spec.get("guards", False)),
+                               raise_prior=bool(spec.get("raise_prior", False)), **_tournament_args(spec))
             if spec.get("query"):
                 from nlhe.policy import QueryPolicy
                 from nlhe.ranges import QueryRangeEstimator
