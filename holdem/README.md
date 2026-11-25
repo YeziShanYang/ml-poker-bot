@@ -189,6 +189,16 @@ including the calling station and the maniac (−95 ± 72). Heads-up against the
 was even in freezeouts (−1.8% ± 3.7% of matches, luck-adjusted, 400 pairs) and in cash
 (+28 ± 105 bb/100, 600 pairs). It was not shipped.
 
+A single long refinement of league round 3 (`training/refine.sh`: 853 iterations, 7
+hours on 32 FarmShare cores, constant learning rate 3e-4, adaptive field weights, a
+pool of earlier policies and exploiters) raised training-time results against the
+field bots from 335 to 422 bb/100, but not evaluated ones. With the river solver off
+it was even with the shipped weights against the rival (+6 ± 20 bb/100 paired, 12,000
+pairs) and head to head (+10 ± 22, 4,000 pairs). In freezeouts with the tournament
+layer it won slightly fewer matches against most opponents, for example −3.6 ± 2.4
+points against the SDK tight-aggressive example and −5.1 ± 3.7 against push/fold. It
+was not shipped.
+
 `training/league.sh` alternates exploiters and policy training. Each round trains a
 fresh exploiter for 40 iterations against the frozen current policy and measures it
 with `sim/leaks.py` twice: against the policy alone, which is what it trained against,
