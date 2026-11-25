@@ -42,7 +42,7 @@ def _hero_spec(args):
             "query": args.query_policy, "query_ranges": args.query_ranges,
             "fixed_work": args.fixed_work, "pushfold": args.pushfold, "pushfold_spots": args.pushfold_spots,
             "tournament": args.tournament or None, "tournament_model": args.tournament_model,
-            "tournament_table": args.tournament_table}
+            "tournament_table": args.tournament_table, "guards": args.guards}
 
 
 def _opponent_spec(name, args):
@@ -87,7 +87,8 @@ def run_table(job):
     stacks = m["stacks"]
     won = stacks[hero_seat] == max(stacks) and stacks.count(max(stacks)) == 1
     return {"won": bool(won), "hands": m["hands"], "errors": m["errors"][hero_seat],
-            "capped": max_hands is not None and m["hands"] >= max_hands}
+            "capped": max_hands is not None and m["hands"] >= max_hands,
+            "max_ms": float(max(m["decide_ms"][hero_seat] or [0.0]))}
 
 
 def _interval(x):
@@ -111,6 +112,12 @@ def summarize_pairs(pairs):
 
 def compare(path_a, path_b):
     a, b = (json.loads(Path(p).read_text()) for p in (path_a, path_b))
+    if "table" in a and "table" in b:  # table runs: first-place difference, paired by seed
+        won_b = dict(zip(b["seeds"], b["won"]))
+        d = [float(w) - float(won_b[sd]) for sd, w in zip(a["seeds"], a["won"]) if sd in won_b]
+        mean, half = _interval(np.array(d))
+        print(f"first place: {mean:+.3f} ± {half:.3f} difference ({len(d)} matches, paired by seed)")
+        return
     n = min(len(a["raw"]), len(b["raw"]))
     for key in ("raw", "adjusted"):
         mean, half = _interval(np.array(a[key][:n]) - np.array(b[key][:n]))
@@ -134,6 +141,8 @@ def main():
     ap.add_argument("--tournament-model", default=None, help="heads-up tournament model (default: the shipped one)")
     ap.add_argument("--tournament-table", default=None,
                     help="table model for the veto with 3+ players left (default: off)")
+    ap.add_argument("--guards", action="store_true",
+                    help="decision-layer guards (nlhe.guards: commit to all-in, no folds at a clear price)")
     ap.add_argument("--no-solver", action="store_true")
     ap.add_argument("--fixed-work", action="store_true")
     ap.add_argument("--opponent", default="rival", help="field bot name, or 'baseline' for --baseline")
@@ -161,7 +170,13 @@ def main():
             else float("nan")
         print(f"vs {'+'.join(opponents)}: first in {p:.1%} ± {half:.1%} (even share "
               f"{1 / (len(opponents) + 1):.0%}); hands per win {hands_per_win:.0f}; "
-              f"capped {sum(r['capped'] for r in results)}; errors {sum(r['errors'] for r in results)}")
+              f"capped {sum(r['capped'] for r in results)}; errors {sum(r['errors'] for r in results)}; "
+              f"max decision {max(r['max_ms'] for r in results):.0f} ms")
+        if args.out:
+            Path(args.out).write_text(json.dumps({"hero": hero, "table": opponents, "seed": args.seed,
+                                                  "seeds": [j[2] for j in jobs], "won": [r["won"] for r in results],
+                                                  "hands": [r["hands"] for r in results],
+                                                  "max_ms": max(r["max_ms"] for r in results)}))
         return
     opponent = _opponent_spec(args.opponent, args)
     jobs = [(hero, opponent, args.seed + 7919 * i, args.max_hands, args.escalate_every)

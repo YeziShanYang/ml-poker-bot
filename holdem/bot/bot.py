@@ -11,6 +11,10 @@ Decision flow (`TransformerBot.decide`):
    betting and re-solves the remaining betting with CFR, biased toward the
    opponent's observed tendencies as far as the evidence supports. The solver's
    action replaces the policy's when the solve completes within the time budget.
+   `nlhe.guards` then plays a raise size that would leave less than half the
+   street's effective stack behind as all-in, and, in large pots where no betting
+   can follow a call, calls instead of folding when our equity against the read
+   range beats the price.
 4. Optionally (`TOURNAMENT`), heads-up, an action that would put a whole stack in
    the middle is checked against `nlhe.tournament`: when folding gives a better chance
    of winning the match than committing, the bot folds (or checks if that is free).
@@ -39,6 +43,7 @@ if str(HERE) not in sys.path:
 from nlhe.actions import ALLIN, CALL, FOLD, to_chipzen  # noqa: E402
 from nlhe import cards as C  # noqa: E402
 from nlhe.calibration import ReadCalibrator  # noqa: E402
+from nlhe.guards import commit_raise, price_call  # noqa: E402
 from nlhe.match_log import big_pot_lines, big_pot_record, opponent_lines, result_line, stack_line  # noqa: E402
 from nlhe.memory import MatchMemory  # noqa: E402
 from nlhe.reads import read_batch  # noqa: E402
@@ -66,6 +71,7 @@ FIXED_SOLVER_ITERATIONS = 200  # fixed-work (reproducible) evaluation mode
 TOURNAMENT = True  # heads-up veto on stack-risking all-ins that lower the chance of winning the match
 TOURNAMENT_MARGIN = 0.02  # veto only when folding is better by more than this in match-win probability
 TOURNAMENT_TABLE = False  # the same veto with three or more players left (models/tournament_table.npz)
+GUARDS = True  # nlhe.guards: raises that commit most of the stack go all in; no folds at a clear price
 
 
 def safe_default(state):
@@ -97,7 +103,8 @@ class TransformerBot(Bot):
     def __init__(self, models=None, seed=None, solver=SOLVER, verbose=False, summary=True,
                  range_model=True, query=True, query_policy=False, fixed_work=False,
                  pushfold_bb=PUSHFOLD_MAX_BB, pushfold_spots=PUSHFOLD_SPOTS,
-                 tournament=TOURNAMENT, tournament_margin=TOURNAMENT_MARGIN, tournament_table=TOURNAMENT_TABLE):
+                 tournament=TOURNAMENT, tournament_margin=TOURNAMENT_MARGIN, tournament_table=TOURNAMENT_TABLE,
+                 guards=GUARDS):
         models = Path(models) if models else HERE / "models"
         # The transformer policy decides. The hand-query network (a distilled copy of it),
         # when present, computes our own range for the river solver in one batched pass
@@ -137,6 +144,8 @@ class TransformerBot(Bot):
                 from nlhe.tournament import TournamentModel
                 self.tournament_table = TournamentModel(path)
         self.tournament_rng = np.random.default_rng(None if seed is None else seed + 7)  # keeps policy sampling unchanged
+        self.guards = guards
+        self.guard_rng = np.random.default_rng(None if seed is None else seed + 11)
         self.range_model = None
         if range_model and (models / "range.npz").exists():
             from nlhe.range_model import RangeModel
@@ -177,7 +186,7 @@ class TransformerBot(Bot):
         self.stats = {"decisions": 0, "errors": 0, "pushfold": 0, "solver_eligible": 0, "solver_used": 0,
                       "solver_skipped_unbalanced": 0,
                       "solver_changed": 0, "solver_failed": 0, "tournament_checked": 0, "tournament_vetoes": 0,
-                      "max_ms": 0.0, "total_ms": 0.0}
+                      "commit_allin": 0, "price_calls": 0, "max_ms": 0.0, "total_ms": 0.0}
 
     # ------------------------------------------------------------ match hooks
     def on_match_start(self, match_info):
@@ -262,6 +271,7 @@ class TransformerBot(Bot):
               f"skipped (opponent unbalanced) {s['solver_skipped_unbalanced']} "
               f"changed {s['solver_changed']} failed {s['solver_failed']}, "
               f"all-ins checked {s['tournament_checked']} vetoed {s['tournament_vetoes']}, "
+              f"raises played all in {s['commit_allin']}, folds overruled on price {s['price_calls']}, "
               f"mean {s['total_ms'] / n:.1f} ms, max {s['max_ms']:.1f} ms", file=sys.stderr)
         try:
             lines = [result_line(results or {}, self.my_seat)]
@@ -339,12 +349,22 @@ class TransformerBot(Bot):
         reader = self._reader if self.range_model is not None else None
         probs, value, enc, ranges = self.policy.evaluate(o, opponent, reader)
         choice = self.policy.choose(probs)
-        name, amount = to_chipzen(o, choice)
-        self.last = {"probs": probs, "value_bb": value, "solver": None}
+        committed = commit_raise(o, choice) if self.guards else choice
+        if committed != choice:
+            self.stats["commit_allin"] += 1
+        name, amount = to_chipzen(o, committed)
+        self.last = {"probs": probs, "value_bb": value, "solver": None, "choice": choice}
         self.last_range = ranges  # {opponent seat: predicted range}, for display
         opponent_range = None
         if ranges and len(o.active) == 2:
             opponent_range = ranges[[s for s in o.active if s != o.seat][0]]
+        if committed == FOLD and self.guards:
+            call, info = price_call(o, opponent_range, self.guard_rng)
+            if info is not None:
+                self.last["price"] = info
+            if call is not None:
+                self.stats["price_calls"] += 1
+                name, amount = "call", 0
         if self.river is not None and o.street in (1, 2) and len(o.active) == 2:
             try:  # score the betting now so the river decision has time to solve
                 self.river.warm(o, self.tracker, sb, self.ante, deadline=start + WARM_BUDGET_S)
