@@ -97,13 +97,16 @@ class Session:
                       "lobby_wait_s": [], "reconnects": 0}
         self.lobby_since = None
         self.leave_sent_at = None
+        self.in_lobby = False
+        self.last_join = 0.0
 
     async def send(self, ws, msg):
         self.log.write("out", msg)
         await ws.send(json.dumps(msg))
 
     async def join(self, ws):
-        self.lobby_since = time.monotonic()
+        self.lobby_since = self.lobby_since or time.monotonic()
+        self.last_join = time.monotonic()
         await self.send(ws, {"type": "join_lobby", "buy_in": self.buy_in})
 
     async def leave(self, ws):
@@ -125,8 +128,11 @@ class Session:
             self.log.note("player error", error=repr(exc), type=t)
         if t == "connected":
             await self.on_connected(ws)
+        elif t == "lobby_joined":
+            self.in_lobby = True
         elif t == "table_joined":
             self.seated = True
+            self.in_lobby = False
             self.table_id = msg.get("table_id")
             self.seat = msg.get("seat")
             self.stats["tables"] += 1
@@ -149,12 +155,14 @@ class Session:
                 self.stats["shown_hands"] += len(shown)
         elif t == "table_closed":
             self.seated = False
+            self.table_id = None
             if self.leaving:
                 await self.send(ws, {"type": "leave_table"})
             else:
                 await self.join(ws)
         elif t == "player_left" and msg.get("seat") == self.seat and self.seated:
             self.seated = False
+            self.table_id = None
             if self.leaving:
                 self.left = True
             elif msg.get("reason") in ("disconnected", "busted"):
@@ -166,6 +174,12 @@ class Session:
             code = msg.get("code")
             if code == "not_at_table" and self.leaving:
                 self.left = True
+            elif code == "not_at_table":  # e.g. a resync to a table that closed while we were away
+                self.seated = False
+                self.table_id = None
+                await self.join(ws)
+            elif code == "already_in_lobby":
+                self.in_lobby = True
             elif code == "leave_pending":  # leave_table mid-hand: we leave after the hand
                 pass
             elif code == "already_seated":
@@ -181,6 +195,7 @@ class Session:
             await self.join(ws)
 
     async def on_connected(self, ws):
+        self.in_lobby = False  # a new connection is not in the matchmaking queue
         if self.table_id is not None:  # warm reconnect: catch up on the table we were at
             await self.resync(ws, last_seq=self.last_seq)
             return
@@ -213,6 +228,10 @@ class Session:
 
     async def tick(self, ws):
         now = time.monotonic()
+        if (not self.leaving and not self.seated and not self.in_lobby and self.table_id is None
+                and now - self.last_join > 20):
+            self.log.note("not seated or queued; joining the lobby")
+            await self.join(ws)
         if not self.leaving and now >= self.deadline:
             self.log.note("time cap reached, leaving")
             if self.seated or self.table_id is not None:

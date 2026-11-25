@@ -206,3 +206,54 @@ def test_transformer_bot_answers_a_turn():
         assert 100 <= out["amount"] <= 2000
     assert len(info["probs"]) == 6
     del p
+
+
+class FakeWS:
+    def __init__(self):
+        self.sent = []
+
+    async def send(self, raw):
+        import json
+        self.sent.append(json.loads(raw))
+
+
+class FakeLog:
+    def write(self, *a):
+        pass
+
+    def note(self, *a, **k):
+        pass
+
+
+def test_session_rejoins_after_close_reconnect_and_stale_resync():
+    import asyncio
+    import time
+
+    from openpoker.client import PassivePlayer, Session
+
+    async def scenario():
+        ws = FakeWS()
+        s = Session(PassivePlayer(), FakeLog(), minutes=10)
+        await s.handle(ws, {"type": "connected"})
+        await s.handle(ws, {"type": "lobby_joined"})
+        await s.handle(ws, {"type": "table_joined", "table_id": "t1", "seat": 0, "players": []})
+        await s.handle(ws, {"type": "table_closed"})
+        assert ws.sent[-1]["type"] == "join_lobby" and s.table_id is None
+        # The socket drops while queued: the new connection must queue again, not resync.
+        await s.handle(ws, {"type": "connected"})
+        assert ws.sent[-2]["type"] == "join_lobby"
+        # A resync to a table we are no longer at: rejoin the lobby.
+        s.table_id = "gone"
+        await s.handle(ws, {"type": "error", "code": "not_at_table"})
+        assert ws.sent[-1]["type"] == "join_lobby" and s.table_id is None
+        # Neither seated nor queued for a while: the watchdog queues again.
+        s.in_lobby, s.last_join = False, time.monotonic() - 60
+        n = len(ws.sent)
+        await s.tick(ws)
+        assert len(ws.sent) == n + 1 and ws.sent[-1]["type"] == "join_lobby"
+        # A turn is always answered with the hand id and token.
+        await s.handle(ws, {"type": "your_turn", "hand_id": "h", "turn_token": "k",
+                            "valid_actions": [{"action": "fold"}, {"action": "check"}]})
+        assert ws.sent[-1]["action"] == "check" and ws.sent[-1]["turn_token"] == "k"
+
+    asyncio.run(scenario())
