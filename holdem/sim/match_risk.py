@@ -190,6 +190,9 @@ def main():
     ap.add_argument("--no-solver", action="store_true", help="the bot under test plays the river with its policy")
     ap.add_argument("--tournament", type=float, default=0.0,
                     help="veto all-ins that lower the match-win chance by more than this (0: off)")
+    ap.add_argument("--tournament-model", default=None, help="heads-up tournament model (default: the shipped one)")
+    ap.add_argument("--tournament-table", default=None,
+                    help="table model for the veto with 3+ players left (default: off)")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=3100)
     ap.add_argument("--out", default=None)
@@ -198,7 +201,8 @@ def main():
         results = [tuple(r) for r in json.loads(Path(args.load).read_text())["results"]]
     else:
         hero = {"kind": "transformer", "policy": args.policy, "solver": not args.no_solver, "fixed_work": True,
-                "query_ranges": str(HOLDEM / "bot" / "models" / "query.npz"), "tournament": args.tournament or None}
+                "query_ranges": str(HOLDEM / "bot" / "models" / "query.npz"), "tournament": args.tournament or None,
+                "tournament_model": args.tournament_model, "tournament_table": args.tournament_table}
         jobs = []
         for name in args.opponents.split(","):
             n = args.pairs or DEFAULT_PAIRS.get(name, 200)
@@ -207,7 +211,9 @@ def main():
             results = pool.map(run_pair, jobs, chunksize=1)
         if args.out:
             Path(args.out).write_text(json.dumps({"policy": args.policy, "seed": args.seed,
-                                                  "tournament": args.tournament, "results": results,
+                                                  "tournament": args.tournament,
+                                                  "tournament_model": args.tournament_model,
+                                                  "tournament_table": args.tournament_table, "results": results,
                                                   "seeds": [job[2] for job in jobs]}))
     report(results)
 

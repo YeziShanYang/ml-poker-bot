@@ -32,15 +32,21 @@ OPPONENTS = ("rival", "sdk_tag", "sdk_call", "sdk_random", "nit", "tag", "lag", 
              "station", "pushfold")
 
 
-def _tournament_args(value):
-    """Bot arguments for a spec's "tournament" entry: a model path, a veto margin, or off."""
+def _tournament_args(spec):
+    """Bot arguments for the all-in veto from a spec.
+
+    "tournament": a heads-up model path, a veto margin, or off (missing or 0: off, whatever
+    the bot's default); "tournament_model": a heads-up model path to use with that margin;
+    "tournament_table": a table model path, True for the shipped file, or off."""
+    value, model = spec.get("tournament"), spec.get("tournament_model")
+    out = {"tournament_table": (spec.get("tournament_table") or False) if value else False}
     if not value:
-        return {}
+        return dict(out, tournament=False)
     if isinstance(value, str):
-        return {"tournament": value}
+        return dict(out, tournament=value)
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return {"tournament": True, "tournament_margin": float(value)}
-    return {"tournament": True}
+        return dict(out, tournament=model or True, tournament_margin=float(value))
+    return dict(out, tournament=model or True)
 
 
 def _bot_factory(spec, seed):
@@ -56,7 +62,7 @@ def _bot_factory(spec, seed):
                                fixed_work=spec.get("fixed_work", False),
                                pushfold_bb=spec.get("pushfold") or 0,
                                pushfold_spots=tuple((spec.get("pushfold_spots") or "jam,call").split(",")),
-                               **_tournament_args(spec.get("tournament")))
+                               **_tournament_args(spec))
             if spec.get("query"):
                 from nlhe.policy import QueryPolicy
                 from nlhe.ranges import QueryRangeEstimator

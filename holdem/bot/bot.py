@@ -14,6 +14,8 @@ Decision flow (`TransformerBot.decide`):
 4. Optionally (`TOURNAMENT`), heads-up, an action that would put a whole stack in
    the middle is checked against `nlhe.tournament`: when folding gives a better chance
    of winning the match than committing, the bot folds (or checks if that is free).
+   `TOURNAMENT_TABLE` does the same with three or more players left, when one
+   opponent remains in the hand, using the chance of finishing first.
 5. A legality layer turns the choice into an action in `valid_actions`; any
    exception anywhere falls back to check, else fold, and is counted.
 
@@ -63,6 +65,7 @@ PUSHFOLD_SPOTS = ("jam", "call")  # button first to act, big blind facing an all
 FIXED_SOLVER_ITERATIONS = 200  # fixed-work (reproducible) evaluation mode
 TOURNAMENT = True  # heads-up veto on stack-risking all-ins that lower the chance of winning the match
 TOURNAMENT_MARGIN = 0.02  # veto only when folding is better by more than this in match-win probability
+TOURNAMENT_TABLE = False  # the same veto with three or more players left (models/tournament_table.npz)
 
 
 def safe_default(state):
@@ -94,7 +97,7 @@ class TransformerBot(Bot):
     def __init__(self, models=None, seed=None, solver=SOLVER, verbose=False, summary=True,
                  range_model=True, query=True, query_policy=False, fixed_work=False,
                  pushfold_bb=PUSHFOLD_MAX_BB, pushfold_spots=PUSHFOLD_SPOTS,
-                 tournament=TOURNAMENT, tournament_margin=TOURNAMENT_MARGIN):
+                 tournament=TOURNAMENT, tournament_margin=TOURNAMENT_MARGIN, tournament_table=TOURNAMENT_TABLE):
         models = Path(models) if models else HERE / "models"
         # The transformer policy decides. The hand-query network (a distilled copy of it),
         # when present, computes our own range for the river solver in one batched pass
@@ -125,6 +128,14 @@ class TransformerBot(Bot):
             if path.exists():
                 from nlhe.tournament import TournamentModel
                 self.tournament = TournamentModel(path)
+        # With three or more players left, the table model (chance of finishing first) does the same.
+        self.tournament_table = None
+        if tournament_table:
+            path = (Path(tournament_table) if isinstance(tournament_table, (str, Path))
+                    else models / "tournament_table.npz")
+            if path.exists():
+                from nlhe.tournament import TournamentModel
+                self.tournament_table = TournamentModel(path)
         self.tournament_rng = np.random.default_rng(None if seed is None else seed + 7)  # keeps policy sampling unchanged
         self.range_model = None
         if range_model and (models / "range.npz").exists():
@@ -366,14 +377,18 @@ class TransformerBot(Bot):
 
     def _tournament_review(self, o, name, amount, opponent_range):
         """The action, or fold / check when committing the stack lowers the match-win chance."""
-        if self.tournament is None:
+        heads_up = len(o.live) == 2
+        model = self.tournament if heads_up else self.tournament_table
+        if model is None:
             return name, amount
         from nlhe.tournament import review
         opps = opponents_in_hand(o)
         if len(opps) != 1:
             return name, amount
         opp = opps[0]
-        info = review(o, name, amount, self.tournament, self.tracker.features([opp]), self.tracker.rates(opp),
+        # The table model was fitted on tendencies averaged over the live opponents.
+        tendencies = self.tracker.features([opp] if heads_up else [s for s in o.live if s != o.seat])
+        info = review(o, name, amount, model, tendencies, self.tracker.rates(opp),
                       opponent_range, self.policy.tables, self.tournament_rng, self.tournament_margin)
         if info is None:
             return name, amount

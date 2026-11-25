@@ -41,7 +41,8 @@ def _hero_spec(args):
     return {"kind": "transformer", "policy": args.policy, "solver": not args.no_solver,
             "query": args.query_policy, "query_ranges": args.query_ranges,
             "fixed_work": args.fixed_work, "pushfold": args.pushfold, "pushfold_spots": args.pushfold_spots,
-            "tournament": args.tournament or None}
+            "tournament": args.tournament or None, "tournament_model": args.tournament_model,
+            "tournament_table": args.tournament_table}
 
 
 def _opponent_spec(name, args):
@@ -130,6 +131,9 @@ def main():
     ap.add_argument("--pushfold-spots", default="jam,call", help="which jam/fold spots the table plays")
     ap.add_argument("--tournament", type=float, default=0.0,
                     help="veto all-ins that lower the match-win chance by more than this (0: off)")
+    ap.add_argument("--tournament-model", default=None, help="heads-up tournament model (default: the shipped one)")
+    ap.add_argument("--tournament-table", default=None,
+                    help="table model for the veto with 3+ players left (default: off)")
     ap.add_argument("--no-solver", action="store_true")
     ap.add_argument("--fixed-work", action="store_true")
     ap.add_argument("--opponent", default="rival", help="field bot name, or 'baseline' for --baseline")

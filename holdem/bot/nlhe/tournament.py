@@ -5,6 +5,10 @@ winning a heads-up freezeout from our share s of the chips:
 
     W(s) = (1 - exp(-k s)) / (1 - exp(-k)),   k = (total chips in bb / 200) g(tendencies)
 
+A table model (trained on table freezeouts) has the same form for the chance of
+finishing first, with s our share of all chips at the table, the number of players
+left as an extra input to g, and the tendencies averaged over the live opponents.
+
 k > 0 when the opponent's tendencies mark them as weaker: W is then concave, and an
 all-in that is a small favourite in chips can still lower the chance of winning the
 match. `review` checks a heads-up decision that would put either player's whole
@@ -43,16 +47,21 @@ class TournamentModel:
         self.w1, self.b1 = d["l1_weight"], d["l1_bias"]
         if self.hidden:
             self.w2, self.b2 = d["l2_weight"], d["l2_bias"]
+        # A table model takes the number of players left after the tendencies.
+        self.table = bool(d["table"]) if "table" in d.files else False
 
-    def edge(self, tendencies, total_bb):
-        """k for an opponent with these tendency features, at this many total big blinds."""
-        x = (np.asarray(tendencies, dtype=np.float64) - self.mean) / self.std
+    def edge(self, tendencies, total_bb, players_left=2):
+        """k for opponents with these tendency features, at this many total big blinds."""
+        x = np.asarray(tendencies, dtype=np.float64)
+        if self.table:
+            x = np.append(x, float(players_left))
+        x = (x - self.mean) / self.std
         h = x @ self.w1.T + self.b1
         g = (np.tanh(h) @ self.w2.T + self.b2) if self.hidden else h
         return float(np.clip(total_bb / self.ref_total_bb * g[0], -self.k_clip, self.k_clip))
 
-    def win_prob(self, share, tendencies, total_bb):
-        return win_prob(np.asarray(share, dtype=np.float64), self.edge(tendencies, total_bb))
+    def win_prob(self, share, tendencies, total_bb, players_left=2):
+        return win_prob(np.asarray(share, dtype=np.float64), self.edge(tendencies, total_bb, players_left))
 
 
 def win_prob(share, k):
@@ -88,9 +97,10 @@ def calling_range(rng_probs, keep, board, tables):
 
 
 def commit_kind(o, name, amount):
-    """'call' or 'shove' when the action puts a whole stack at stake heads-up, else None."""
+    """'call' or 'shove' when the action puts a whole stack at stake against the one opponent left in
+    the hand, else None."""
     opps = opponents_in_hand(o)
-    if len(o.live) != 2 or len(opps) != 1:
+    if len(opps) != 1:
         return None
     me, opp = o.seat, opps[0]
     if name == "call" and (o.to_call >= o.stacks[me] or o.stacks[opp] == 0):
@@ -114,20 +124,27 @@ def fold_probability(o, opp, rates):
 
 
 def review(o, name, amount, model, tendencies, rates, opp_range, tables, rng, margin):
-    """None, or a dict describing the check (with 'veto': True when folding is better)."""
+    """None, or a dict describing the check (with 'veto': True when folding is better).
+
+    Heads-up `tendencies` are the opponent's; with more players left (a table model)
+    they are averaged over the live opponents. Chips that players who folded put in
+    this hand go to whoever wins the pot."""
     kind = commit_kind(o, name, amount)
     if kind is None:
         return None
     me = o.seat
     opp = opponents_in_hand(o)[0]
     start_me, start_opp = o.start_stacks[me], o.start_stacks[opp]
-    total = start_me + start_opp
+    total = sum(o.start_stacks)
     total_bb = total / max(1, o.bb)
     m = min(start_me, start_opp)
+    dead = sum(o.contrib) - o.contrib[me] - o.contrib[opp]
     if opp_range is None:
         opp_range = (~C.blocked_mask(list(o.hole) + list(o.board))).astype(np.float64)
-    shares = np.array([start_me + m, start_me - m, start_me - o.contrib[me], start_me + o.contrib[opp]]) / total
-    w_win, w_lose, w_fold, w_steal = model.win_prob(shares, tendencies, total_bb)
+    shares = np.array([start_me + m + dead, start_me - m, start_me - o.contrib[me],
+                       start_me + o.contrib[opp] + dead]) / total
+    players = len(o.live)
+    w_win, w_lose, w_fold, w_steal = model.win_prob(shares, tendencies, total_bb, players)
     if kind == "call":
         fold_p = 0.0
         eq = equity_vs_ranges(o.hole, o.board, [opp_range], rng, DECISION_SAMPLES)
@@ -137,4 +154,5 @@ def review(o, name, amount, model, tendencies, rates, opp_range, tables, rng, ma
         eq = equity_vs_ranges(o.hole, o.board, [called], rng, DECISION_SAMPLES)
     commit = fold_p * w_steal + (1 - fold_p) * (eq * w_win + (1 - eq) * w_lose)
     return {"kind": kind, "equity": eq, "fold_p": fold_p, "commit": float(commit), "fold": float(w_fold),
-            "k": model.edge(tendencies, total_bb), "veto": bool(w_fold - commit > margin)}
+            "k": model.edge(tendencies, total_bb, players), "players": players,
+            "veto": bool(w_fold - commit > margin)}

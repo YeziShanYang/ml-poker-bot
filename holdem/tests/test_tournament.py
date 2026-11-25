@@ -111,3 +111,52 @@ def test_even_match_follows_chip_value(tmp_path):
     o = _facing_shove((C.parse("Kc"), C.parse("Qd")))  # about 60% against a random hand
     r = review(o, "call", 0, tm, tracker.features([0]), tracker.rates(0), None, TABLES, rng, 0.02)
     assert not r["veto"]
+
+
+def _table_model(tmp_path, k_by_players):
+    """A linear table model whose k depends only on players left: k = a + b * players."""
+    (p0, k0), (p1, k1) = k_by_players
+    b = (k1 - k0) / (p1 - p0)
+    m = EdgeModel(7, 0)
+    with torch.no_grad():
+        m.l1.weight.zero_()
+        m.l1.weight[0, 6] = b
+        m.l1.bias.fill_(k0 - b * p0)
+    path = tmp_path / "table.npz"
+    save(m, np.zeros(7), np.ones(7), path, table=True)
+    return TournamentModel(path)
+
+
+def test_table_model_takes_players_left(tmp_path):
+    tm = _table_model(tmp_path, ((2, 1.0), (6, 3.0)))
+    assert tm.table
+    tend = np.full(6, 0.4)
+    assert abs(tm.edge(tend, 200.0, 6) - 3.0) < 1e-9 and abs(tm.edge(tend, 200.0, 4) - 2.0) < 1e-9
+    _, hu = _model(tmp_path, k=1.0)
+    assert not hu.table and abs(hu.edge(tend, 200.0, 6) - 1.0) < 1e-9  # heads-up models ignore it
+
+
+def _table_shove(hole):
+    """Four players, 1,000 each at 5/10, dealer seat 0: seat 3 moves in, the button and small blind fold,
+    and the big blind (seat 2, holding `hole`) decides. The small blind's 5 is dead money."""
+    deck = [c for c in range(52) if c not in hole]
+    deck = deck[:4] + list(hole) + deck[4:]
+    hand = Hand([1000] * 4, 0, 5, 10, 0, deck, 1)
+    assert hand.to_act == 3 and tuple(hand.hole[2]) == tuple(hole)
+    assert hand.act(3, "raise", 1000) and hand.act(0, "fold") and hand.act(1, "fold")
+    msg = hand.request(2, request_id="t")
+    return observe(GameState.from_turn_request(msg, your_seat=2, dealer_seat=0), 10)
+
+
+def test_review_at_a_table_counts_all_chips_and_dead_money(tmp_path):
+    tm = _table_model(tmp_path, ((2, 0.0), (6, 0.0)))  # k = 0: first place in proportion to chips
+    tracker = Tracker()
+    rng = np.random.default_rng(3)
+    o = _table_shove((C.parse("9c"), C.parse("8d")))
+    assert len(o.live) == 4 and commit_kind(o, "call", 0) == "call"
+    r = review(o, "call", 0, tm, tracker.features([0, 1, 3]), tracker.rates(3), None, TABLES, rng, 0.02)
+    assert r["players"] == 4
+    # with k = 0 each W is the chip share of 4,000; winning collects the shover's 1,000 and the dead 5
+    assert abs(r["fold"] - 990 / 4000) < 1e-9
+    want = r["equity"] * 2005 / 4000
+    assert abs(r["commit"] - want) < 1e-9

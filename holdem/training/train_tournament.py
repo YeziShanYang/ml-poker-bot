@@ -14,6 +14,10 @@ sigma^2. Both mu and sigma scale with the big blind, so k scales with the total
 chips in big blinds; the model is k = (total_bb / 200) g(tendencies), with g linear
 or a small MLP of the opponent's standardized tendency features.
 
+With table data (`build_tournament_data.py --seats N`, which has a `players_left`
+column) the label is finishing first, s is the share of all chips at the table, and
+g also takes the number of players left; the saved model is marked as a table model.
+
 Training data: `build_tournament_data.py`. Matches are split into training and
 validation sets (never hands of one match into both). Each match has total weight
 one, so long matches do not dominate. Reports validation log loss against W = s and
@@ -33,7 +37,7 @@ import torch
 HOLDEM = Path(__file__).resolve().parents[1]
 REF_TOTAL_BB = 200.0
 K_CLIP = 30.0
-TENDENCY = slice(4, 10)  # vpip, pfr, reraise, aggression, fold_to_bet, confidence
+TENDENCY = ("vpip", "pfr", "reraise", "aggression", "fold_to_bet", "confidence")
 
 
 def win_prob_torch(share, k):
@@ -91,16 +95,20 @@ def main():
     d = np.load(args.data)
     f, match, y, opp = d["features"], d["match"], d["won"], d["opponent"]
     names = [str(n) for n in d["opponents"]]
+    columns = [str(c) for c in d["columns"]]
+    table = "players_left" in columns
+    inputs = list(TENDENCY) + (["players_left"] if table else [])
     rng = np.random.default_rng(args.seed)
     n_match = int(match.max()) + 1
     val_matches = rng.random(n_match) < args.val_share
     val = val_matches[match]
     counts = np.bincount(match, minlength=n_match).astype(np.float64)
     w = 1.0 / counts[match]
-    tend = f[:, TENDENCY].astype(np.float64)
+    tend = f[:, [columns.index(c) for c in inputs]].astype(np.float64)
     mean, std = tend[~val].mean(0), tend[~val].std(0) + 1e-6
     x = (tend - mean) / std
-    share, scale = f[:, 0].astype(np.float64), f[:, 1].astype(np.float64) / REF_TOTAL_BB
+    share = f[:, columns.index("share")].astype(np.float64)
+    scale = f[:, columns.index("total_bb")].astype(np.float64) / REF_TOTAL_BB
     T = lambda a: torch.as_tensor(a, dtype=torch.float32)  # noqa: E731
     tr = ~val
     print(f"{n_match} matches ({int(val_matches.sum())} validation), {len(y)} hands "
@@ -140,13 +148,24 @@ def main():
         if sel.any():
             print(f"  {np.average(p_val[sel], weights=wv[sel]):10.3f} {np.average(yv[sel], weights=wv[sel]):8.3f} "
                   f"{int(sel.sum()):7d} {len(np.unique(mv[sel])):8d}")
+    first = np.zeros(n_match)
+    first[match] = y
     print("\nmean k by opponent (all hands) and the bot's match win rate:")
     for i, name in enumerate(names):
         sel = opp == i
         if sel.any():
-            ms = np.unique(match[sel])
-            won = np.array([y[match == j][0] for j in ms])
-            print(f"  {name:<11} k {np.average(k_all[sel], weights=w[sel]):+6.2f}   won {100 * won.mean():5.1f}%")
+            print(f"  {name:<11} k {np.average(k_all[sel], weights=w[sel]):+6.2f}   "
+                  f"won {100 * first[np.unique(match[sel])].mean():5.1f}%")
+    if table:
+        players = f[:, columns.index("players_left")]
+        print("\nby players left (validation hands): mean k, predicted and actual first-place rate")
+        for n in np.unique(players):
+            sel = val & (players == n)
+            if sel.any():
+                pv = win_prob_torch(T(share[sel]), T(k_all[sel])).numpy()
+                print(f"  {int(n)} left  k {np.average(k_all[sel], weights=w[sel]):+6.2f}   predicted "
+                      f"{np.average(pv, weights=w[sel]):.3f}   won {np.average(y[sel], weights=w[sel]):.3f}   "
+                      f"even {np.average(share[sel], weights=w[sel]):.3f}   hands {int(sel.sum())}")
 
     # monotonicity check over a grid (holds by construction for any k)
     grid = torch.linspace(0, 1, 101)
@@ -155,14 +174,15 @@ def main():
         assert np.all(np.diff(wv_) >= -1e-6), k
     print("monotone in chip share: checked on a grid for k from -10 to 30")
 
-    save(model, mean, std, args.out)
+    save(model, mean, std, args.out, table=table)
     print(f"saved {args.out}")
 
 
-def save(model, mean, std, path):
+def save(model, mean, std, path, table=False):
     """Write the model in the format `nlhe.tournament.TournamentModel` reads."""
     out = {"mean": np.asarray(mean, dtype=np.float64), "std": np.asarray(std, dtype=np.float64),
-           "ref_total_bb": np.array(REF_TOTAL_BB), "k_clip": np.array(K_CLIP), "hidden": np.array(model.hidden)}
+           "ref_total_bb": np.array(REF_TOTAL_BB), "k_clip": np.array(K_CLIP), "hidden": np.array(model.hidden),
+           "table": np.array(bool(table))}
     for name, t in model.state_dict().items():
         out[name.replace(".", "_")] = t.detach().numpy().astype(np.float64)
     Path(path).parent.mkdir(parents=True, exist_ok=True)
