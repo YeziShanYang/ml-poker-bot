@@ -32,6 +32,11 @@ OPPONENTS = ("rival", "sdk_tag", "sdk_call", "sdk_random", "nit", "tag", "lag", 
              "station", "pushfold")
 
 
+# nlhe.features.EQUITY_SAMPLES. Specs without "equity_samples" use it, drawn from the policy's
+# generator as in training; with "equity_samples" the deals are seeded from the decision state.
+EQUITY_SAMPLES_TRAINING = 64
+
+
 def _tournament_args(spec):
     """Bot arguments for the all-in veto from a spec.
 
@@ -63,7 +68,10 @@ def _bot_factory(spec, seed):
                                pushfold_bb=spec.get("pushfold") or 0,
                                pushfold_spots=tuple((spec.get("pushfold_spots") or "jam,call").split(",")),
                                guards=bool(spec.get("guards", False)),
-                               raise_prior=bool(spec.get("raise_prior", False)), **_tournament_args(spec))
+                               raise_prior=bool(spec.get("raise_prior", False)),
+                               equity_samples=int(spec.get("equity_samples") or EQUITY_SAMPLES_TRAINING),
+                               seeded_features=bool(spec.get("equity_samples")),
+                               **_tournament_args(spec))
             if spec.get("query"):
                 from nlhe.policy import QueryPolicy
                 from nlhe.ranges import QueryRangeEstimator
@@ -83,6 +91,8 @@ def _bot_factory(spec, seed):
                 if b.river is not None:
                     b.river.policy = b.policy
                     b.river.ranges.policy = b.policy  # RiverPlayer and its RangeEstimator
+            b.policy.equity_samples = b.equity_samples  # a replaced policy keeps the bot's settings
+            b.policy.state_seeded = bool(spec.get("equity_samples"))
             return b
         return build
     return lambda: make(spec["name"], seed)
@@ -145,6 +155,8 @@ def main():
     ap.add_argument("--baseline-pushfold", type=float, default=0.0)
     ap.add_argument("--tournament", type=float, default=0.0,
                     help="hero vetoes all-ins that lower its match-win chance by more than this (0: off)")
+    ap.add_argument("--equity-samples", type=int, default=0,
+                    help="hero's Monte Carlo deals for equity features (0: training's 64)")
     ap.add_argument("--opponents", default=",".join(OPPONENTS))
     ap.add_argument("--hands", type=int, default=400)
     ap.add_argument("--chunks", type=int, default=2, help="seed chunks per opponent (parallelism)")
@@ -157,7 +169,7 @@ def main():
     hero = {"kind": "transformer", "policy": args.policy, "solver": not args.no_solver,
             "query": args.query_policy, "query_ranges": args.query_ranges,
             "fixed_work": args.fixed_work, "pushfold": args.pushfold, "pushfold_spots": args.pushfold_spots,
-            "tournament": args.tournament or None}
+            "tournament": args.tournament or None, "equity_samples": args.equity_samples or None}
     if args.baseline:
         opponents = [{"kind": "transformer", "policy": args.baseline, "solver": not args.no_solver,
                       "name": Path(args.baseline).name, "fixed_work": args.fixed_work,

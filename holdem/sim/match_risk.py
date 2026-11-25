@@ -203,6 +203,8 @@ def main():
                     help="decision-layer guards (nlhe.guards: commit to all-in, no folds at a clear price)")
     ap.add_argument("--raise-prior", action="store_true",
                     help="blend a tight prior into reads of deep preflop 4-bets (nlhe.raise_prior)")
+    ap.add_argument("--equity-samples", type=int, default=0,
+                    help="Monte Carlo deals for the equity features and read (0: training's 64)")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=3100)
     ap.add_argument("--out", default=None)
@@ -213,7 +215,8 @@ def main():
         hero = {"kind": "transformer", "policy": args.policy, "solver": not args.no_solver, "fixed_work": True,
                 "query_ranges": str(HOLDEM / "bot" / "models" / "query.npz"), "tournament": args.tournament or None,
                 "tournament_model": args.tournament_model, "tournament_table": args.tournament_table,
-                "guards": args.guards, "raise_prior": args.raise_prior}
+                "guards": args.guards, "raise_prior": args.raise_prior,
+                "equity_samples": args.equity_samples or None}
         jobs = []
         for name in args.opponents.split(","):
             n = args.pairs or DEFAULT_PAIRS.get(name, 200)
@@ -226,6 +229,7 @@ def main():
                                                   "tournament_model": args.tournament_model,
                                                   "tournament_table": args.tournament_table,
                                                   "guards": args.guards, "raise_prior": args.raise_prior,
+                                                  "equity_samples": args.equity_samples,
                                                   "results": results,
                                                   "seeds": [job[2] for job in jobs]}))
     report(results)

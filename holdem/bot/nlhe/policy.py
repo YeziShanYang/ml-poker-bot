@@ -1,5 +1,7 @@
 """The transformer policy at decision time: encode, run, and sample an action."""
 
+import hashlib
+
 import numpy as np
 
 from . import features as F
@@ -9,7 +11,20 @@ from .transformer import Transformer, masked_softmax
 PRUNE = 0.03  # drop actions below this probability before sampling, then renormalize
 
 
+def state_rng(o, salt=0):
+    """A generator seeded from the decision state (seat, cards, board, betting), so repeated calls on
+    one state draw the same Monte Carlo deals."""
+    key = repr((salt, o.seat, tuple(o.hole), tuple(o.board), tuple(p[:4] for p in o.history))).encode()
+    return np.random.default_rng(int.from_bytes(hashlib.blake2b(key, digest_size=8).digest(), "little"))
+
+
 class Policy:
+    # Monte Carlo deals behind the postflop equity features. Training uses the default and draws
+    # them from `rng`; the live bot uses more deals, seeded from the state (`state_seeded`), so the
+    # same state gives the same mix (nlhe.features).
+    equity_samples = F.EQUITY_SAMPLES
+    state_seeded = False
+
     def __init__(self, model_path, tables_path, seed=None):
         self.model = Transformer(model_path)
         self.tables = F.Tables(tables_path)
@@ -20,7 +35,7 @@ class Policy:
 
         `reader(o, enc)` may return (ranges, (pot share vs those ranges, concentration))
         to fill the range-read features; the ranges are passed back."""
-        eq_multi, eq_hu = F.equity_pair(o, self.tables, self.rng)
+        eq_multi, eq_hu = F.equity_pair(o, self.tables, self.feature_rng(o), self.equity_samples)
         enc = F.encode(o, eq_multi, eq_hu, opponent)
         predicted = None
         if reader is not None:
@@ -33,6 +48,9 @@ class Policy:
                                            action_valid[None])
         probs = masked_softmax(logits, mask[None])[0]
         return probs, float(value[0]) * VALUE_SCALE, enc, predicted
+
+    def feature_rng(self, o, salt=0):
+        return state_rng(o, salt) if self.state_seeded else self.rng
 
     def choose(self, probs, prune=PRUNE):
         p = np.where(probs >= prune, probs, 0.0)
@@ -59,7 +77,7 @@ class QueryPolicy(Policy):
 
     def evaluate(self, o, opponent=None, reader=None):
         from .query_features import canonical_hands, hand_features, public_inputs
-        eq_multi, eq_hu = F.equity_pair(o, self.tables, self.rng)
+        eq_multi, eq_hu = F.equity_pair(o, self.tables, self.feature_rng(o), self.equity_samples)
         board, pub, actions, valid, mask = public_inputs(o, opponent)
         predicted, read = None, None
         if reader is not None:

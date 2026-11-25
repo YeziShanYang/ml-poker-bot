@@ -73,6 +73,11 @@ TOURNAMENT_MARGIN = 0.02  # veto only when folding is better by more than this i
 TOURNAMENT_TABLE = False  # the same veto with three or more players left (models/tournament_table.npz)
 GUARDS = True  # nlhe.guards: raises that commit most of the stack go all in; no folds at a clear price
 RAISE_PRIOR = True  # nlhe.raise_prior: blend a tight prior into the read of a deep preflop 4-bet or more
+# Monte Carlo deals for the postflop equity features and the read's pot share. Training uses 64
+# (about ±6% standard error), and the policy's mix moved by tens of points between repeated calls
+# on one state; 8,000 brings the error to about ±0.6%. The deals are seeded from the decision
+# state, so repeated calls on one state give the same mix.
+EQUITY_SAMPLES = 8000
 
 
 def safe_default(state):
@@ -105,7 +110,7 @@ class TransformerBot(Bot):
                  range_model=True, query=True, query_policy=False, fixed_work=False,
                  pushfold_bb=PUSHFOLD_MAX_BB, pushfold_spots=PUSHFOLD_SPOTS,
                  tournament=TOURNAMENT, tournament_margin=TOURNAMENT_MARGIN, tournament_table=TOURNAMENT_TABLE,
-                 guards=GUARDS, raise_prior=RAISE_PRIOR):
+                 guards=GUARDS, raise_prior=RAISE_PRIOR, equity_samples=EQUITY_SAMPLES, seeded_features=True):
         models = Path(models) if models else HERE / "models"
         # The transformer policy decides. The hand-query network (a distilled copy of it),
         # when present, computes our own range for the river solver in one batched pass
@@ -121,6 +126,9 @@ class TransformerBot(Bot):
             self.policy.model = self.query_model
         else:
             self.policy = Policy(models / "policy.npz", models / "tables.npz", seed=seed)
+        self.equity_samples = int(equity_samples)
+        self.policy.equity_samples = self.equity_samples
+        self.policy.state_seeded = bool(seeded_features)
         # Heads-up at short stacks, the first preflop decision (jam or fold as the button,
         # call or fold against a jam as the big blind) comes from the jam/fold equilibrium.
         self.pushfold = None
@@ -310,7 +318,8 @@ class TransformerBot(Bot):
         Returns ({seat: range}, (pot share against them, concentration)), or None."""
         ranges, read = read_batch(self.range_model,
                                   [(o, enc, self.memory.tokens, self.calibrator)],
-                                  self.policy.rng, adjust=self._prior if self.raise_prior else None)[0]
+                                  self.policy.feature_rng(o, 1), adjust=self._prior if self.raise_prior else None,
+                                  samples=self.equity_samples)[0]
         return (ranges, read) if read is not None else None
 
     def _prior(self, o, seat, p):

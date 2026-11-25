@@ -108,13 +108,14 @@ def equity_vs_ranges(hole, board, ranges, rng, samples=EQUITY_SAMPLES):
     return float(share.mean())
 
 
-def read_batch(model, items, rng, adjust=None):
+def read_batch(model, items, rng, adjust=None, samples=EQUITY_SAMPLES):
     """items: list of (obs, enc, memory lookup: seat -> (memory, valid), calibrator or None).
 
     Returns, per decision, ({opponent seat: range}, (pot share vs those ranges,
     mean concentration)). With a `calibration.ReadCalibrator`, each raw prediction is
     recorded for later scoring and replaced by its calibrated version. `adjust(obs,
-    seat, range)`, when given, returns the range to use (the live bot's 4-bet prior)."""
+    seat, range)`, when given, returns the range to use (the live bot's 4-bet prior).
+    `samples` sets the deals behind the pot share (the live bot uses more than training)."""
     rows, owner = [], []
     for i, item in enumerate(items):
         o, enc, memory_of = item[:3]
@@ -135,7 +136,7 @@ def read_batch(model, items, rng, adjust=None):
             out.append((ranges, None))
             continue
         seats = sorted(ranges)
-        eq = equity_vs_ranges(o.hole, o.board, [ranges[s] for s in seats], rng)
+        eq = equity_vs_ranges(o.hole, o.board, [ranges[s] for s in seats], rng, samples)
         conc = float(np.mean([concentration(ranges[s]) for s in seats]))
         out.append((ranges, (eq, conc)))
     return out

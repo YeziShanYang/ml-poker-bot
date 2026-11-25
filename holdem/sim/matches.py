@@ -43,7 +43,7 @@ def _hero_spec(args):
             "fixed_work": args.fixed_work, "pushfold": args.pushfold, "pushfold_spots": args.pushfold_spots,
             "tournament": args.tournament or None, "tournament_model": args.tournament_model,
             "tournament_table": args.tournament_table, "guards": args.guards,
-            "raise_prior": args.raise_prior}
+            "raise_prior": args.raise_prior, "equity_samples": args.equity_samples or None}
 
 
 def _opponent_spec(name, args):
@@ -146,6 +146,8 @@ def main():
                     help="decision-layer guards (nlhe.guards: commit to all-in, no folds at a clear price)")
     ap.add_argument("--raise-prior", action="store_true",
                     help="blend a tight prior into reads of deep preflop 4-bets (nlhe.raise_prior)")
+    ap.add_argument("--equity-samples", type=int, default=0,
+                    help="Monte Carlo deals for the equity features and read (0: training's 64)")
     ap.add_argument("--no-solver", action="store_true")
     ap.add_argument("--fixed-work", action="store_true")
     ap.add_argument("--opponent", default="rival", help="field bot name, or 'baseline' for --baseline")
