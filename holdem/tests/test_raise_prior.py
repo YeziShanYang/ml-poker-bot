@@ -50,19 +50,28 @@ def test_raise_level_and_depth():
     _, short = _four_bet(stacks=(1500, 1500), big_blind=50)  # 30 big blinds: left to the model
     o = observe(short, 50)
     flat = np.full(C.N_COMBOS, 1.0 / C.N_COMBOS)
-    assert RP.blend(o, SB, flat, 0)[1] == 0.0
+    assert RP.blend(o, SB, flat, 0, 0)[1] == 0.0
 
 
-def test_prior_weight_falls_with_observed_chances():
+def test_weight_follows_the_opponents_four_bets():
+    assert abs(RP.weight(0, 0) - 0.8) < 1e-12
+    assert RP.weight(3, 3) < 0.1  # three 4-bets in three chances: light
+    assert RP.weight(10, 0) > 0.95  # declined ten times: value-only
+    assert RP.weight(20, 2) > RP.weight(20, 8)
+
+
+def test_blend_mixes_the_prior_at_that_weight():
     _, state = _four_bet()
     o = observe(state, 100)
     live = (~C.blocked_mask(list(o.hole))).astype(float)
     flat = live / live.sum()
-    r0, w0 = RP.blend(o, SB, flat, 0)
-    r30, w30 = RP.blend(o, SB, flat, 30)
-    assert w0 == 1.0 and abs(w30 - 15 / 45) < 1e-12
-    assert abs(_value_share(r0) - (0.85 + 0.15 * RP.VALUE[live > 0].sum() / live.sum())) < 1e-9
-    assert _value_share(r30) < _value_share(r0)
+    r0, w0 = RP.blend(o, SB, flat, 10, 0)
+    r1, w1 = RP.blend(o, SB, flat, 3, 3)
+    assert w0 == RP.weight(10, 0) and w1 == RP.weight(3, 3)
+    prior_value = 0.85 + 0.15 * RP.VALUE[live > 0].sum() / live.sum()
+    flat_value = RP.VALUE[live > 0].sum() / live.sum()
+    assert abs(_value_share(r0) - (w0 * prior_value + (1 - w0) * flat_value)) < 1e-9
+    assert _value_share(r1) < _value_share(r0)
     assert abs(r0.sum() - 1) < 1e-9 and r0[live == 0].sum() == 0
 
 
@@ -70,14 +79,13 @@ def test_tracker_counts_four_bet_chances():
     hand, _ = _four_bet()
     t = Tracker()
     t.update([dict(h) for h in hand.history])
-    assert t.fourbet_chances(SB) == 1 and t.fourbet_chances(BB) == 0
-    assert t.counts[SB][10] == 1  # it 4-bet
+    assert t.fourbets(SB) == (1.0, 1.0) and t.fourbets(BB) == (0.0, 0.0)
     assert len(t.rates(SB)) == 6  # the model's features are unchanged
 
 
 def test_bot_read_after_the_four_bet_is_mostly_value():
     from bot import TransformerBot
-    for prior, check in ((True, lambda v: v > 0.7), (False, lambda v: v < 0.3)):
+    for prior, check in ((True, lambda v: v > 0.6), (False, lambda v: v < 0.3)):
         bot = TransformerBot(seed=1, solver=False, summary=False, raise_prior=prior)
         bot.on_match_start({"seats": [{"seat": 0}, {"seat": 1, "is_self": True}], "your_seat": BB,
                             "game_config": {"starting_stack": 10000, "small_blind": 50, "big_blind": 100}})

@@ -325,7 +325,7 @@ class TransformerBot(Bot):
     def _prior(self, o, seat, p):
         """The read of `seat` with the 4-bet prior blended in (nlhe.raise_prior)."""
         from nlhe.raise_prior import blend
-        out, w = blend(o, seat, p, self.tracker.fourbet_chances(seat))
+        out, w = blend(o, seat, p, *self.tracker.fourbets(seat))
         if w > 0:
             self.stats["raise_prior"] += 1
         return out

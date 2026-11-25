@@ -114,9 +114,10 @@ class Tracker:
         out.append(row[HANDS] / (row[HANDS] + CONFIDENCE_HANDS))
         return np.array(out, dtype=np.float32)
 
-    def fourbet_chances(self, seat):
+    def fourbets(self, seat):
+        """(preflop actions facing a 3-bet or more, raises among them) for `seat`."""
         row = self.counts.get(seat)
-        return 0.0 if row is None else float(row[FOURBET_CHANCES])
+        return (0.0, 0.0) if row is None else (float(row[FOURBET_CHANCES]), float(row[FOURBETS]))
 
     def features(self, seats):
         """Mean of `rates` over `seats` (the opponents still in the hand)."""
