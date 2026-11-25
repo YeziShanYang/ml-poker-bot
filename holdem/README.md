@@ -679,3 +679,70 @@ against the SDK tight-aggressive example (95%), +11.2 ± 3.8 against tight-aggre
 +14.5 ± 4.4 against push/fold, +10.3 ± 5.0 against the SDK calling example and
 +2.6 ± 4.7 against the SDK random example (luck-adjusted). The slowest decision in
 those matches took 32 ms.
+
+### Changes after that configuration
+
+Each change was compared with the configuration above on the same seeds: heads-up
+with `sim/match_risk.py` (2,000 duplicate pairs over the ten opponents, luck-adjusted
+match wins) and at six seats with `sim/matches.py --table
+rival,tag,lag,station,maniac` (first place, paired by seed). Intervals are 95%.
+
+**Heads-up model refit.** The model was refit on the shipped configuration's own
+play: 20,400 duplicate pairs (1.69 million hands) against the same opponents, built
+on FarmShare (`build_tournament_data.py --pairs-per-opponent 1200`). On 8,156
+validation matches its log loss is 0.512, against 0.540 for the earlier model and
+0.596 for W = s. Fitted k is 0.2 to 1.0 against the earlier policies and 1.4 to 4.6
+against the field bots, higher than before, so the veto fires more often. Match wins
+rose by 1.3 ± 0.6 points over all pairs, with +5.5 ± 2.7 against the nit,
++2.3 ± 2.2 against the SDK tight-aggressive example and +0.1 ± 0.8 against the
+rival. No opponent's luck-adjusted result fell.
+
+**Table model.** With three or more players left, the same veto uses a model of the
+chance of finishing first (`TOURNAMENT_TABLE`, `models/tournament_table.npz`). It has
+the same form with the number of players left as an extra input, s as the share of
+all chips at the table, and the tendencies averaged over the live opponents. It was
+fitted on 12,000 table freezeouts of three to six players (validation log loss 0.431
+against 0.475 for W = s). It checks all-ins against the one opponent left in a hand,
+and counts the chips of players who folded as part of the pot. At six seats the
+first-place rate rose from 44.5% to 46.8% (+2.3 ± 1.3 points, 4,000 matches).
+Heads-up matches are unchanged.
+
+**Decision-layer guards** (`bot/nlhe/guards.py`, `GUARDS`). A raise size that would
+leave less than half of the street's effective stack behind is played as all-in. In
+pots of at least 15 big blinds, or calls of at least 10, where no betting can follow
+the call, a fold becomes a call when equity against the read range beats the price
+by more than 0.03. A recorded 6-max hand prompted both: the minimum raise turned the
+policy's small raise into 7,680 of 9,900 chips, and the bot then folded 2,220 more
+into a pot of about 19,900. Heads-up −0.1 ± 0.7 points overall (maniac +2.8 ± 2.1,
+others between −1.2 and +1.6). Six seats −0.3 ± 1.6.
+
+**Prior on deep preflop 4-bets** (`bot/nlhe/raise_prior.py`, `RAISE_PRIOR`). The
+range model learned from self-play and loose rule bots that 4-bets are often light.
+After a 4-bet at 93 big blinds it put 7% on AA/KK and 77% outside QQ+/AK/pairs, and
+the bot got JJ all in against QQ. In hands that began at least 40 big blinds deep,
+the read of an opponent who made the third or later preflop raise is now mixed with
+QQ+/AK plus a 15% uniform bluff share (5% for a 5-bet or more). The weight is the
+chance that the opponent 4-bets only for value, judged from how often they have
+4-bet against 3-bets in the match. On top of the guards, heads-up against the
+rival, tight-aggressive, loose-aggressive and the maniac: +0.7 ± 1.4, +0.5 ± 1.2,
++1.1 ± 1.3 and −1.8 ± 2.0 points. A first version with a weight that ignored the
+opponent's own 4-bet rate cost 3.8 ± 2.1 points against the maniac, held overall
+(−0.0 ± 0.4) and was even at six seats (+0.3 ± 0.9).
+
+**Monte Carlo deals for the equity inputs** (`EQUITY_SAMPLES` in `bot/bot.py`).
+Training estimates the postflop equity features and the read's pot share from 64
+deals, about ±6%, and the policy is sensitive to them: six calls on one replayed flop
+state gave fold probabilities from 0% to 84%. The live bot uses 8,000 deals, about
+±0.6%, seeded from the decision state so that one state always gives the same mix.
+Heads-up +1.3 ± 1.2 points overall, with no opponent lower by more than 0.9.
+Against the rival in cash hands at 100 big blinds, +6.9 ± 24.2 bb/100 (6,000
+pairs). A heads-up decision takes about 20 ms on the laptop and a six-way flop
+decision about 105 ms, against 3 to 9 ms before.
+
+**All of these together**, as now shipped, against the configuration above on the
+same seeds: heads-up +2.7 ± 1.2 points of match wins over all 2,000 pairs, with every
+opponent's luck-adjusted result between +0.4 and +5.2 (rival +2.0 ± 3.6, nit
++5.2 ± 3.6, loose-aggressive +4.3 ± 4.0, maniac +2.9 ± 3.9). At six seats the
+first-place rate rose from 45.2% to 50.9% (+5.7 ± 2.7 points, 2,000 matches). The
+slowest decision took 140 ms heads-up and 157 ms at six seats, on the laptop under
+load.
