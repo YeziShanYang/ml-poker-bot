@@ -16,3 +16,4 @@ holdem/bot/models/range.npz
 holdem/bot/models/query.npz
 holdem/bot/models/pushfold.npz
 holdem/bot/models/tournament.npz
+holdem/bot/models/tournament_table.npz

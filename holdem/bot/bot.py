@@ -70,7 +70,7 @@ PUSHFOLD_SPOTS = ("jam", "call")  # button first to act, big blind facing an all
 FIXED_SOLVER_ITERATIONS = 200  # fixed-work (reproducible) evaluation mode
 TOURNAMENT = True  # heads-up veto on stack-risking all-ins that lower the chance of winning the match
 TOURNAMENT_MARGIN = 0.02  # veto only when folding is better by more than this in match-win probability
-TOURNAMENT_TABLE = False  # the same veto with three or more players left (models/tournament_table.npz)
+TOURNAMENT_TABLE = True  # the same veto with three or more players left (models/tournament_table.npz)
 GUARDS = True  # nlhe.guards: raises that commit most of the stack go all in; no folds at a clear price
 RAISE_PRIOR = True  # nlhe.raise_prior: blend a tight prior into the read of a deep preflop 4-bet or more
 # Monte Carlo deals for the postflop equity features and the read's pot share. Training uses 64

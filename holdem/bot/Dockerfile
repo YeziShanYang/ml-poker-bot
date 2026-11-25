@@ -36,7 +36,8 @@ RUN pip install -r requirements.txt \
     && find /usr/local/lib/python3.12 -type d -name tests -exec rm -rf {} + 2>/dev/null || true
 COPY --from=builder /build/*.so /bot/
 COPY --from=builder /build/nlhe/ /bot/nlhe/
-COPY models/policy.npz models/query.npz models/range.npz models/tables.npz models/tournament.npz /bot/models/
+COPY models/policy.npz models/query.npz models/range.npz models/tables.npz models/tournament.npz \
+     models/tournament_table.npz /bot/models/
 RUN groupadd --system --gid 10001 bot && \
     useradd --system --uid 10001 --gid bot --home-dir /bot --shell /usr/sbin/nologin bot && \
     chown -R bot:bot /bot && \
