@@ -127,6 +127,12 @@ class HandState:
         if added is None and before is not None and after is not None:
             added = _int(before) - _int(after)
         added = max(0, _int(added))
+        if kind == "all_in":
+            # Open Poker reports an all_in with the state before it (stack_after equal to
+            # stack_before, contribution_delta 0, pot unchanged): the shove is the whole stack.
+            whole = _int(before) if before is not None else self.stacks.get(seat, 0)
+            added = max(added, whole)
+            after = 0
         if after is not None:
             self.stacks[seat] = _int(after)
         bet = self.bets.get(seat, 0)

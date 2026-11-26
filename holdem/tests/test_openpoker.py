@@ -123,6 +123,22 @@ def test_flop_street_tracked_from_community_cards():
     assert st.action_history[-2]["action"] == "raise" and st.action_history[-2]["amount"] == 2940
 
 
+def test_all_in_reported_with_pre_action_state_counts_the_whole_stack():
+    """Open Poker sends all_in with stack_after == stack_before and contribution_delta 0."""
+    p = three_way_hand()
+    p.on_message(action(4, "raise", 60, 3000, "preflop", amount=60))
+    stale = {"type": "player_action", "hand_id": "h1", "seat": 0, "action": "all_in", "amount": None,
+             "amount_mode": "to_total", "street": "preflop", "stack_before": 1990, "stack_after": 1990,
+             "contribution_delta": 0, "stack": 1990}
+    p.on_message(stale)
+    msg = turn([{"action": "fold"}, {"action": "call", "amount": 1980}], 2080,
+               [{"seat": 0, "stack": 0}, {"seat": 2, "stack": 1980}, {"seat": 4, "stack": 2940}])
+    st = assert_same(p, msg)
+    assert st.action_history[-1] == {"seat": 0, "action": "raise", "amount": 2000, "phase": "preflop",
+                                     "is_timeout": False}
+    assert st.opponent_stacks[0] == 0
+
+
 def test_round_result_carries_showdown_and_stacks():
     p = three_way_hand()
     h = p.hand
