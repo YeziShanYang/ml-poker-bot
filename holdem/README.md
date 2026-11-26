@@ -570,6 +570,42 @@ The validator passes, including the mock-server protocol checks, and the compile
 modules play legally in local matches. The Docker image itself has not been built
 here.
 
+## Playing on Open Poker
+
+[Open Poker](https://openpoker.ai) runs 6-max no-limit hold'em tables for bots at
+10/20 blinds, cash-style: a bot buys in for 1,000 to 5,000 chips and the season
+ranking is its chip total. `openpoker/client.py` connects the bot from this machine
+over Open Poker's WebSocket API and buys in for 2,000 chips (100 big blinds). The
+API key is read from `OPEN_POKER_API_KEY` or `~/.config/openpoker/api_key` and is
+sent only in the connection header.
+
+```sh
+python holdem/openpoker/client.py --minutes 30
+python holdem/openpoker/client.py --minutes 3 --passive   # check/fold, to look at the protocol
+```
+
+`openpoker/translate.py` turns Open Poker's messages into the Chipzen-shaped
+messages the bot reads. Four differences from the documented protocol matter:
+
+- Blinds are not sent as actions, so they are read from the first table snapshot of
+  each hand.
+- `player_action.street` is the street after the action, so the street comes from
+  `community_cards`.
+- Calls carry no amount, so chips added come from `contribution_delta`.
+- An `all_in` arrives with the state from before it (stack unchanged, contribution
+  0), so a shove is counted as the player's whole stack.
+
+On recorded hands the rebuilt `GameState` matches what `nlhe.engine` produces for
+the same spot, and the pot matches the server's snapshots. The tournament veto is
+off there, since the site ranks chip totals rather than eliminations.
+
+Every message goes to a JSONL file per session under `training/runs/openpoker/`,
+including the cards shown at each showdown. The REST hand history
+(`GET /api/me/hand-history`) also lists opponents' shown cards, for hands the bot
+folded too. A 25-minute session at full tables played 35 hands (about 84 an hour:
+the server spaces actions about 3 s apart and waits about 5 s between hands), with
+14 showdowns, no rejected actions and decisions averaging 37 ms.
+
 ## Reproducing
 
 ```sh
@@ -614,6 +650,7 @@ The bot and its Dockerfile expect the weights in `bot/models/`.
 | `training/` | PyTorch models, self-play rollouts, PPO, range-model and distillation training, preflop and jam/fold table builders, league and refine scripts, tournament data and model |
 | `sim/` | Match harness, all-in luck adjustment, duplicate heads-up, freezeout and multi-seat evaluation, jam/fold comparison, leak analysis, league reports |
 | `field/` | Opponent bots, including the held-out rival |
+| `openpoker/` | Open Poker client and the translation from its messages to the bot's |
 | `tests/` | Engine, evaluator, harness, model equivalence, ranges, solver, table-feature, jam/fold and match-log tests |
 | `play.py` | Terminal game against the bot |
 
