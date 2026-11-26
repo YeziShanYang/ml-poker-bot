@@ -276,7 +276,7 @@ all in training:
   (`phh_data.py --range-rows`; `train_range.py --phh-rows`), with real hands at 25% of
   the loss weight split evenly between HandHQ and Pluribus. It replaces the shipped
   model only if its self-play test loss is within 0.02 nats of the shipped model's.
-- PPO runs for 24 hours with the privileged critic, past iterations in the pool,
+- PPO runs for 22 hours with the privileged critic, past iterations in the pool,
   adaptive rule bots and the PHH bot.
 
 The job then plays the candidate and the shipped policy on identical seeds, both in
