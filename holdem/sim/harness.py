@@ -146,17 +146,31 @@ def _seat_seeds(seed, n):
     return [stable_seed(seed, "seat", s) for s in range(n)]
 
 
-def blinds_at(hand_number, small_blind, big_blind, escalate_every=None, factor=2.0):
-    """Blinds for a hand under an optional schedule that multiplies them every N hands."""
+# Chipzen's freezeout levels as multiples of the starting blinds, 20 hands each (read
+# from 6-max match replays: 50/100, 75/150, 100/200, ... 2000/4000).
+CHIPZEN_LEVELS = (1, 1.5, 2, 3, 4, 6, 8, 10, 12, 16, 20, 30, 40)
+CHIPZEN_LEVEL_HANDS = 20
+
+
+def blinds_at(hand_number, small_blind, big_blind, escalate_every=None, factor=2.0, levels=None):
+    """Blinds for a hand under an optional schedule that changes them every N hands.
+
+    Without `levels` the blinds are multiplied by `factor` at each change. With `levels`
+    (multiples of the starting blinds, one per level) they follow that list, and past
+    its end keep multiplying by `factor`."""
     if not escalate_every:
         return small_blind, big_blind
     level = (hand_number - 1) // escalate_every
-    return int(round(small_blind * factor ** level)), int(round(big_blind * factor ** level))
+    if levels:
+        mult = levels[level] if level < len(levels) else levels[-1] * factor ** (level - len(levels) + 1)
+    else:
+        mult = factor ** level
+    return int(round(small_blind * mult)), int(round(big_blind * mult))
 
 
 def play_match(bots, seed, starting_stack=1000, small_blind=5, big_blind=10, ante=0,
                max_hands=None, first_dealer=0, timeout_ms=5000, escalate_every=None,
-               escalate_factor=2.0, record=False):
+               escalate_factor=2.0, record=False, levels=None, until_out=None):
     """Elimination match. `bots[s]` sits in seat s. Returns a summary dict.
 
     With `record`, also each hand's start and end stacks, blinds, dealer, hole cards,
@@ -164,7 +178,9 @@ def play_match(bots, seed, starting_stack=1000, small_blind=5, big_blind=10, ant
 
     With `escalate_every`, blinds are multiplied by `escalate_factor` every that many
     hands, as Chipzen tournaments and longer matches escalate them; `match_start` still
-    reports the starting blinds."""
+    reports the starting blinds. `levels` gives the schedule explicitly (`blinds_at`).
+
+    With `until_out`, the match stops after the hand in which that seat busts."""
     seats = [Seat(b, sd) for b, sd in zip(bots, _seat_seeds(seed, len(bots)))]
     config = {"variant": "nlhe", "starting_stack": starting_stack,
               "small_blind": small_blind, "big_blind": big_blind, "ante": ante}
@@ -177,9 +193,10 @@ def play_match(bots, seed, starting_stack=1000, small_blind=5, big_blind=10, ant
     luck = [0.0] * len(bots)
     depths = []  # effective stack in big blinds at the start of each hand
     records = []
-    while sum(1 for x in stacks if x > 0) > 1 and (max_hands is None or hands < max_hands):
+    while sum(1 for x in stacks if x > 0) > 1 and (max_hands is None or hands < max_hands) \
+            and (until_out is None or stacks[until_out] > 0):
         hands += 1
-        sb, bb = blinds_at(hands, small_blind, big_blind, escalate_every, escalate_factor)
+        sb, bb = blinds_at(hands, small_blind, big_blind, escalate_every, escalate_factor, levels)
         live = sorted(x for x in stacks if x > 0)
         depths.append(live[-2] / bb)
         hand = Hand(stacks, dealer, sb, bb, ante, _deck(deck_rng), hands)

@@ -137,6 +137,9 @@ def make(name, seed=0):
     if name == "phh":  # the real-player bot from the PHH predictor ($PHH_MODEL or the default export)
         from training.phh_bot import PhhBot
         return PhhBot(seed=seed)
+    if name in ("znit", "zreg", "zstation"):  # Chipzen 6-max field models (field/chipzen_field.py)
+        from field.chipzen_field import ChipzenBot
+        return ChipzenBot(name, seed=seed)
     return sdk_bots()[name]()
 
 
