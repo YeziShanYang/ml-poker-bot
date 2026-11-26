@@ -188,6 +188,12 @@ def main():
                     help="decay of the per-bot moving average of training bb/100")
     ap.add_argument("--time-limit-s", type=float, default=None,
                     help="stop after the iteration that passes this many seconds; saves checkpoint.pt on exit")
+    ap.add_argument("--deep-stacks", type=float, default=0.0,
+                    help="share of sessions at a common depth around 100 bb, 40-250 (selfplay.session_stacks)")
+    ap.add_argument("--phh-model", default=None,
+                    help="PHH predictor export (.npz): adds the real-player bot to field sessions")
+    ap.add_argument("--phh-share", type=float, default=0.0,
+                    help="share of field-bot seats played by the PHH real-player bot")
     ap.add_argument("--range-model", default=None,
                     help="range-model .npz: heads-up decisions get range-read features")
     ap.add_argument("--tilt", action="store_true",
@@ -260,6 +266,7 @@ def main():
     (out / "config.json").write_text(json.dumps(vars(args), indent=2))
     rng = np.random.default_rng(args.seed)
     range_bytes = Path(args.range_model).read_bytes() if args.range_model else None
+    phh_bytes = Path(args.phh_model).read_bytes() if args.phh_model else None
     ctx = mp.get_context("spawn")
     run_start = time.time()
     last_it = saved_it = None
@@ -273,7 +280,8 @@ def main():
             chosen = [pool[int(j)] for j in rng.choice(len(pool), size=min(4, len(pool)), replace=False)] if pool else []
             cfg = {"tables": args.tables, "p_self": args.p_self, "p_pool": args.p_pool,
                    "p_heads_up": args.p_heads_up, "tilt": args.tilt, "range_model": range_bytes,
-                   "field_weights": field_weights, "privileged": args.privileged_critic}
+                   "field_weights": field_weights, "privileged": args.privileged_critic,
+                   "deep_share": args.deep_stacks, "phh_share": args.phh_share, "phh_model": phh_bytes}
             jobs = [(weights, chosen, int(rng.integers(2**31)), args.samples, cfg)
                     for _ in range(args.workers)]
             results = workers.map(rollout, jobs)

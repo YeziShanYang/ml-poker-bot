@@ -8,7 +8,9 @@ they do in a Chipzen match. Session types:
 - self:  every seat is the current policy; every decision is a training sample.
 - pool:  one seat is the current policy, the others are past checkpoints.
 - field: one seat is the current policy, the others are rule bots in assorted
-         styles. The independent rival is not used here; it is kept for evaluation.
+         styles, and with `phh_share` some seats are the real-player bot built from
+         the PHH predictor (`phh_bot.py`). The independent rival is not used here; it
+         is kept for evaluation.
 
 Decisions go through the production path: the engine's wire payload, the SDK's
 `GameState.from_turn_request`, `nlhe.obs.observe`, `nlhe.features.encode` and the
@@ -79,6 +81,9 @@ DEFAULT_CFG = {
     "record_query": False,  # also store hand-query inputs and the full action distribution
     "field_weights": None,  # {field bot name: sampling weight}; None draws them uniformly
     "privileged": False,  # baseline from the privileged value head (weights must have one)
+    "deep_share": 0.0,  # share of sessions at a common depth around 100 bb (40-250); see session_stacks
+    "phh_share": 0.0,  # share of field seats taken by the PHH real-player bot (field/phh.py)
+    "phh_model": None,  # bytes of the PHH predictor export (.npz) for those seats
 }
 PRIV_DIM = 2
 PRIV_SAMPLES = 128
@@ -296,6 +301,28 @@ class Store:
         return out
 
 
+DEEP_MEDIAN_BB, DEEP_SIGMA, DEEP_RANGE_BB = 100.0, 0.4, (40.0, 250.0)
+
+
+def session_stacks(rng, n, bb, deep_share=0.0):
+    """Starting stacks for a session.
+
+    With probability `deep_share`, a common effective depth is drawn log-normally around
+    100 big blinds (sigma 0.4, clipped to 40-250) and each seat gets 1.0-1.25 times it,
+    so deep play (Slumbot's 200 bb, deep cash tables) is covered. Otherwise the original
+    mix: heads-up, half the sessions at 80-120 bb and half log-uniform over 8-250 bb per
+    seat; 3-6 seats log-uniform over 15-200 bb. That mix keeps short stacks common,
+    which Chipzen's escalating blinds produce late in every match."""
+    if deep_share > 0 and rng.random() < deep_share:
+        eff = float(np.clip(np.exp(rng.normal(np.log(DEEP_MEDIAN_BB), DEEP_SIGMA)), *DEEP_RANGE_BB))
+        return [int(eff * rng.uniform(1.0, 1.25) * bb) for _ in range(n)]
+    if n == 2 and rng.random() < 0.5:
+        depth = 100 * rng.uniform(0.8, 1.2)
+        return [int(depth * bb)] * 2
+    lo, hi = (8, 250) if n == 2 else (15, 200)
+    return [int(np.exp(rng.uniform(np.log(lo), np.log(hi))) * bb) for _ in range(n)]
+
+
 class Session:
     def __init__(self, rng, cfg, n_pool, seed):
         u = rng.random()
@@ -305,12 +332,7 @@ class Session:
         n = 2 if rng.random() < cfg["p_heads_up"] else int(rng.integers(3, 7))
         self.n, self.kind = n, kind
         self.sb, self.bb = cfg["small_blind"], cfg["big_blind"]
-        if n == 2 and rng.random() < 0.5:
-            depth = 100 * rng.uniform(0.8, 1.2)
-            self.stacks = [int(depth * self.bb)] * 2
-        else:
-            lo, hi = (8, 250) if n == 2 else (15, 200)
-            self.stacks = [int(np.exp(rng.uniform(np.log(lo), np.log(hi))) * self.bb) for _ in range(n)]
+        self.stacks = session_stacks(rng, n, self.bb, cfg.get("deep_share", 0.0))
         learner = int(rng.integers(n))
         self.agents = []
         self.names = []
@@ -325,6 +347,12 @@ class Session:
             elif kind == "pool":
                 self.agents.append(("P", int(rng.integers(n_pool))))
                 self.names.append("pool")
+            elif cfg.get("phh_model") is not None and rng.random() < cfg.get("phh_share", 0.0):
+                from training.phh_bot import PhhBot, load_model
+                bot = PhhBot(load_model(cfg["phh_model"]), seed=seed * 31 + s)
+                bot.on_match_start({"game_config": {"big_blind": self.bb}})
+                self.agents.append(("B", bot))
+                self.names.append("phh")
             else:
                 name = FIELD_NAMES[int(rng.choice(len(FIELD_NAMES), p=p_field)) if weights
                                    else int(rng.integers(len(FIELD_NAMES)))]

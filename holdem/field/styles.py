@@ -134,6 +134,9 @@ def make(name, seed=0):
     if name == "rival":
         from field.rival.bot import RivalBot
         return RivalBot(seed=seed)
+    if name == "phh":  # the real-player bot from the PHH predictor ($PHH_MODEL or the default export)
+        from training.phh_bot import PhhBot
+        return PhhBot(seed=seed)
     return sdk_bots()[name]()
 
 
