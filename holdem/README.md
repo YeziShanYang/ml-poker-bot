@@ -426,6 +426,32 @@ rule-based bot written separately from the protocol alone, with
 range-weighted equity, push/fold charts and positional ranges. It is kept out of
 training as a held-out opponent.
 
+`field/chipzen_field.py` holds three evaluation opponents modeled on Chipzen 6-max
+replays: `znit` plays about 4% of hands and folds to almost every raise, `zreg`
+raises or folds preflop with about 40% of hands, and `zstation` limps and calls with
+most hands. Facing a bet, they measure their equity against a bettor range that
+tightens as the bet grows relative to the pot, so a shove of many times the pot is
+called only by strong hands. The style bots call such a shove with any hand that
+beats random hands at the pot odds. `sim/chipzen6.py` plays 6-max freezeouts against
+them in Chipzen's format (10,000 chips at 50/100, blinds raised every 20 hands on
+Chipzen's schedule). It reports first place, mean finish, VPIP, preflop raise and
+limp rates and overbet all-ins per 100 hands, and `--field-stats` measures the same
+frequencies in replay files. The bots' parameters were set from two 6-max replays
+(256 and 96 hands).
+
+The shipped configuration over 1,000 matches per lineup:
+
+| Lineup | First place | Mean finish | VPIP / PFR / limp | Overbet all-ins per 100 hands |
+|---|---|---|---|---|
+| A: four `znit`, one `zstation` | 26.0% ± 2.7% | 3.71 | 54% / 5% / 48% | 19.0 |
+| B: `zstation`, two `zreg`, two `znit` | 25.1% ± 2.7% | 3.37 | 42% / 10% / 26% | 7.3 |
+
+With the bot's per-opponent tendency inputs held at their no-history values
+(`--default-tendencies`, a diagnostic), first place rose by 33.7 ± 3.8 points at
+table A and 6.3 ± 3.5 at table B on the same seeds, and overbet all-ins fell to 4.4
+and 2.2 per 100 hands. Against tight opponents the policy limps, then moves in with
+its strong hands for many times the pot, and these bots fold to that.
+
 Results for the configuration shipped before the solver was turned off (policy, calibrated
 range reads, gated river solver), heads-up duplicate at 100 big blinds, bb/100 with 95% intervals:
 
@@ -657,6 +683,7 @@ cp holdem/training/runs/range/range_memory.npz holdem/bot/models/range.npz
 python holdem/sim/evaluate.py
 python holdem/sim/matches.py --opponent rival --matches 400 --fixed-work   # freezeouts
 python holdem/sim/table_eval.py --fixed-work                               # six seats
+python holdem/sim/chipzen6.py --lineup A --out a.json                    # Chipzen-like 6-max
 python holdem/sim/leaks.py --opponent rival --hands 12000                  # where chips go
 python holdem/sim/match_risk.py                                            # how matches are lost
 python holdem/training/build_tournament_data.py && python holdem/training/train_tournament.py
