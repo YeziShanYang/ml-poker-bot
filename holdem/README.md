@@ -254,6 +254,39 @@ these intervals leave out run-to-run training variance. Both runs lost ground ag
 the weak bots relative to their starting policy over those 30 iterations, the ordinary
 run more (maniac −226 ± 92, station −206 ± 93).
 
+### Sizing run (`training/v4.sh`)
+
+One cluster job trains and evaluates a candidate aimed at the all-in overbets seen in
+live play, where the policy moved in for 55–180 bb to win pots of 2–56 bb. The fixes are
+all in training:
+
+- Action set: a 2x pot raise is added (`nlhe.actions`, index 6 after all-in). Before,
+  the only bet above 5/4 pot was all-in. Six-action weights still load and play as
+  before: each consumer builds the legal mask for the model's own output count, and
+  the six-action mask is unchanged. The new policy starts from the shipped weights,
+  with the 2x row copied from the 5/4-pot row at half its probability.
+- Deep stacks: 60% of training sessions start at a common depth drawn around 100 bb
+  (log-normal, sigma 0.4, clipped to 40–250 bb). The rest keep the original mix, which
+  keeps short stacks common for escalating blinds.
+- A real-player opponent (`training/phh_bot.py`) built from the PHH predictor:
+  P(action | cards, state) is proportional to P(action | state) times
+  P(cards | action, state). It takes 35% of field seats. Its hole-card head learned from
+  shown-down hands, so it bluffs less than the real players did.
+- The range model is retrained on self-play plus real hands
+  (`phh_data.py --range-rows`; `train_range.py --phh-rows`), with real hands at 25% of
+  the loss weight split evenly between HandHQ and Pluribus. It replaces the shipped
+  model only if its self-play test loss is within 0.02 nats of the shipped model's.
+- PPO runs for 24 hours with the privileged critic, past iterations in the pool,
+  adaptive rule bots and the PHH bot.
+
+The job then plays the candidate and the shipped policy on identical seeds, both in
+the shipped configuration. It plays heads-up freezeouts against the field and the PHH
+bot, 6-seat freezeouts at the usual table and at a table with three PHH bots, and
+duplicate cash against the rival and the PHH bot. `sim/v4_report.py` writes the paired
+differences, all-in sizing (the share of all-ins that add at least 4x the pot before
+them) and a recommendation to `report.md`. Each stage writes a done-marker, so a rerun
+resumes, and nothing is shipped.
+
 ## Range model
 
 `bot/nlhe/range_model.py` predicts one opponent's hole cards. Its input is the
