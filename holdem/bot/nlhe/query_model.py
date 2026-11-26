@@ -21,6 +21,10 @@ class QueryModel:
         self.hand_layers = int(data["cfg_hand_layers"])
         self.n_hand = self.w["hand_w"].shape[1]  # older models read fewer hand features
 
+    @property
+    def n_actions(self):
+        return int(self.w["pol_w"].shape[0])
+
     def encode(self, board, pub, actions, action_valid):
         """Public memory (B, T, d) and its attention offsets (B, 1, 1, T)."""
         w = self.w

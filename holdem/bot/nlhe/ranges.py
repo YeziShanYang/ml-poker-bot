@@ -27,7 +27,7 @@ from chipzen import GameState
 from . import cards as C
 from . import evaluator as E
 from . import features as F
-from .actions import ALLIN, CALL, FOLD, LARGE, MEDIUM, SMALL, raise_totals
+from .actions import ALLIN, CALL, FOLD, LARGE, MEDIUM, N_ACTIONS, SIZE_ACTIONS, SMALL, aggressive, raise_totals
 from .engine import Hand
 from .obs import observe, opponents_in_hand
 from .transformer import masked_softmax
@@ -65,8 +65,9 @@ def tendency_bias(their_rates, our_rates, street):
     return float(np.clip(fold, -BIAS_CAP, BIAS_CAP)), float(np.clip(aggressive, -BIAS_CAP, BIAS_CAP))
 
 
-def observed_action(view, entry):
-    """Abstract action index closest to the concrete action in `entry`."""
+def observed_action(view, entry, n_actions=N_ACTIONS):
+    """Abstract action index closest to the concrete action in `entry`, among the first
+    `n_actions` (the scoring model's output count)."""
     kind = entry["action"]
     if kind == "fold":
         return FOLD
@@ -77,10 +78,12 @@ def observed_action(view, entry):
         return ALLIN
     totals = raise_totals(view)
     best, best_gap = SMALL, None
-    for k, total in enumerate(totals):
+    for action, total in zip(SIZE_ACTIONS, totals):
+        if action >= n_actions:
+            continue
         gap = abs(math.log(max(1, amount)) - math.log(max(1, total)))
         if best_gap is None or gap < best_gap:
-            best, best_gap = SMALL + k, gap
+            best, best_gap = action, gap
     return best
 
 
@@ -123,6 +126,10 @@ class RangeEstimator:
         self.cache = {}
         self.hand_key = None
         self.chunk = CHUNK
+
+    def _n_actions(self):
+        """Output count of the model that scores past actions (six for older weights)."""
+        return int(getattr(getattr(self.policy, "model", None), "n_actions", N_ACTIONS))
 
     def reset(self, hand_key):
         if hand_key != self.hand_key:
@@ -170,7 +177,7 @@ class RangeEstimator:
         """(likelihood over combos, complete?). Postflop combos are scored in chunks;
         if `deadline` passes, the combos not yet scored keep likelihood 1."""
         import time
-        action = observed_action(view, entry)
+        action = observed_action(view, entry, self._n_actions())
         opponent = tracker.features(opponents_in_hand(view))
         like = np.ones(C.N_COMBOS)
         if view.street == 0:
@@ -231,7 +238,7 @@ class RangeEstimator:
         logits, _ = self.policy.model.forward(cards, numeric, actions, valid)
         fold_bias, aggressive_bias = bias
         logits[:, FOLD] += fold_bias
-        logits[:, SMALL:ALLIN + 1] += aggressive_bias
+        logits[:, aggressive(logits.shape[1])] += aggressive_bias
         return masked_softmax(logits, mask)
 
 
@@ -249,6 +256,9 @@ class QueryRangeEstimator(RangeEstimator):
     def __init__(self, policy, query_model):
         super().__init__(policy)
         self.query = query_model
+
+    def _n_actions(self):
+        return int(getattr(self.query, "n_actions", N_ACTIONS))
         self.chunk = C.N_COMBOS  # one batched pass covers every hand
 
     def _probs(self, view, holes, opponent, bias):
@@ -261,5 +271,5 @@ class QueryRangeEstimator(RangeEstimator):
         logits = logits[0]
         fold_bias, aggressive_bias = bias
         logits[:, FOLD] += fold_bias
-        logits[:, SMALL:ALLIN + 1] += aggressive_bias
+        logits[:, aggressive(logits.shape[1])] += aggressive_bias
         return masked_softmax(logits, np.broadcast_to(mask, logits.shape))

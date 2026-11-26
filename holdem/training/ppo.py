@@ -26,7 +26,9 @@ for _p in (HOLDEM / "bot", HOLDEM):
         sys.path.insert(0, str(_p))
 
 from training.model_torch import (HandQueryPolicy, PolicyTransformer, export_policy,  # noqa: E402
-                                  init_privileged_head, load_query_npz, load_widened, policy_bytes)
+                                  init_privileged_head, load_query_npz, load_widened, npz_state_dict,
+                                  policy_bytes)
+from nlhe.actions import N_ACTIONS  # noqa: E402
 from training.selfplay import (PRIV_DIM, REWARD_SCALE, adaptive_field_weights, rollout,  # noqa: E402
                                update_field_ema)
 
@@ -139,7 +141,7 @@ def action_mix(data):
     for street, name in enumerate(("pre", "flop", "turn", "river")):
         sel = data["street"] == street
         if sel.sum():
-            counts = np.bincount(data["act"][sel], minlength=6) / sel.sum()
+            counts = np.bincount(data["act"][sel], minlength=N_ACTIONS) / sel.sum()
             out[name] = [round(float(x), 3) for x in counts]
     return out
 
@@ -166,7 +168,10 @@ def main():
     ap.add_argument("--pool-size", type=int, default=12)
     ap.add_argument("--resume", default=None, help="continue a run from its checkpoint.pt")
     ap.add_argument("--init-from", default=None,
-                    help="start from a checkpoint's weights but a fresh optimizer, pool and count")
+                    help="start from a checkpoint's (or an exported .npz policy's) weights, with a fresh "
+                         "optimizer, pool and count; fewer state features or actions are widened")
+    ap.add_argument("--n-actions", type=int, default=N_ACTIONS,
+                    help="policy outputs (6: the action set before the 2x pot size)")
     ap.add_argument("--frozen-opponents", default=None,
                     help="comma-separated policy .npz files: a fixed opponent pool (no snapshots join)")
     ap.add_argument("--pool-init", default=None,
@@ -218,7 +223,7 @@ def main():
             load_query_npz(model, args.init_npz)
     else:
         model = PolicyTransformer(d=args.d, heads=args.heads, layers=args.layers, ff=args.ff,
-                                  priv_dim=PRIV_DIM if args.privileged_critic else 0)
+                                  priv_dim=PRIV_DIM if args.privileged_critic else 0, n_actions=args.n_actions)
     start_iter = 0
     pool = []
     if args.resume:
@@ -233,7 +238,9 @@ def main():
         pool = ck.get("pool", [])
     elif args.init_from:
         # load_widened also accepts checkpoints trained with fewer state features.
-        load_widened(model, torch.load(args.init_from, map_location="cpu")["model"])
+        state = (npz_state_dict(args.init_from) if args.init_from.endswith(".npz")
+                 else torch.load(args.init_from, map_location="cpu")["model"])
+        load_widened(model, state)
     if args.pool_init:
         pool = [Path(f).read_bytes() for f in args.pool_init.split(",")] + pool
     frozen = None

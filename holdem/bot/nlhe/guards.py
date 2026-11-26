@@ -15,7 +15,7 @@ action afterwards.
 
 import numpy as np
 
-from .actions import ALLIN, CALL, LARGE, SMALL, raise_totals
+from .actions import ALLIN, CALL, SIZE_ACTIONS, raise_total
 from .obs import opponents_in_hand
 from .reads import equity_vs_ranges
 
@@ -36,9 +36,9 @@ def _effective_cap(o):
 
 def commit_raise(o, action):
     """ALLIN in place of a raise size that leaves too little of the effective stack behind, else `action`."""
-    if not SMALL <= action <= LARGE or "raise" not in o.valid:
+    if action not in SIZE_ACTIONS or "raise" not in o.valid:
         return action
-    total = raise_totals(o)[action - SMALL]
+    total = raise_total(o, action)
     cap = _effective_cap(o)
     if cap <= 0:
         return action

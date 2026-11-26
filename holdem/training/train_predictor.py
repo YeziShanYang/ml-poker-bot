@@ -58,7 +58,6 @@ for _p in (HOLDEM / "bot", HOLDEM):
 
 from nlhe import cards as C  # noqa: E402
 from nlhe import evaluator as E  # noqa: E402
-from nlhe.actions import N_ACTIONS  # noqa: E402
 from nlhe.features import F_STATE, NO_CARD  # noqa: E402
 from nlhe.opponents import Tracker  # noqa: E402
 from nlhe.tournament import MAX_FOLD  # noqa: E402
@@ -75,11 +74,12 @@ QQ_AK = None
 
 
 class Predictor(RangeTransformer):
-    def __init__(self, **kw):
+    def __init__(self, n_actions=6, **kw):
         super().__init__(**kw)
         head = self.cfg["head"]
-        self.action_head = nn.Linear(head, N_ACTIONS)
-        self.act_cond = nn.Embedding(N_ACTIONS, head)
+        self.cfg["n_actions"] = n_actions  # the rows' action set (phh_data.PHH_ACTIONS)
+        self.action_head = nn.Linear(head, n_actions)
+        self.act_cond = nn.Embedding(n_actions, head)
         nn.init.zeros_(self.act_cond.weight)
         incidence = np.zeros((53, C.N_COMBOS), dtype=bool)
         incidence[:52] = C.CARD_IN_COMBO
@@ -211,7 +211,8 @@ def range_probs(model, data, rows, chunk=2048):
 
 def train(data, sp, args):
     torch.manual_seed(args.seed)
-    model = Predictor(d=args.d, layers=args.layers, head=args.head, dropout=0.1, n_numeric=F_STATE)
+    model = Predictor(d=args.d, layers=args.layers, head=args.head, dropout=0.1, n_numeric=F_STATE,
+                      n_actions=int(data["legal"].shape[1]))
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     rng = np.random.default_rng(args.seed)
     train_idx, val_idx = sp["train"], sp["val"]
@@ -260,7 +261,7 @@ def _action_key(data, idx):
 
 def action_baselines(data, sp):
     tr, te = sp["train"], sp["test"]
-    counts = np.ones((4 * 2 * 4 * 3, N_ACTIONS))
+    counts = np.ones((4 * 2 * 4 * 3, data["legal"].shape[1]))
     np.add.at(counts, (_action_key(data, tr), data["act"][tr]), data["w"][tr])
     legal = data["legal"][te]
     p = counts[_action_key(data, te)] * legal
@@ -274,7 +275,7 @@ def action_baselines(data, sp):
 def range_baselines(data, sp, chunk=4096):
     tr = sp["train"][data["combo"][sp["train"]] >= 0]
     te = sp["test"][data["combo"][sp["test"]] >= 0]
-    freq = np.ones((4, N_ACTIONS, 169))
+    freq = np.ones((4, data["legal"].shape[1], 169))
     np.add.at(freq, (data["street"][tr], data["act"][tr], C.COMBO_CLASS[data["combo"][tr]]), data["w"][tr])
     per_combo = freq / CLASS_SIZE  # (4, 6, 169) per-combo weight of each class
     uni, fr = np.zeros(len(te)), np.zeros(len(te))

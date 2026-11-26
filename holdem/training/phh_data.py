@@ -180,18 +180,23 @@ def deck_for(p, rng):
     return deck + spare
 
 
+# The predictor's action set: the bot's first six actions (no 2x size). Human raises
+# map to the nearest of 1/3, 3/4 and 5/4 pot or all-in, so stored rows stay six wide.
+PHH_ACTIONS = 6
+
+
 def raise_class(o, total):
     """The bot's action nearest to a raise to `total`."""
     if total >= o.max_raise:
         return A.ALLIN
-    mask = A.legal_mask(o)
+    mask = A.legal_mask(o, PHH_ACTIONS)
     base = max(1, o.current_bet)
     best, best_d = A.ALLIN, abs(math.log(max(1, total - base + 1)) - math.log(max(1, o.max_raise - base + 1)))
-    for k, t in enumerate(A.raise_totals(o)):
-        if mask[A.SMALL + k]:
+    for action, t in zip(A.SIZE_ACTIONS, A.raise_totals(o)):
+        if action < PHH_ACTIONS and mask[action]:
             d = abs(math.log(max(1, total - base + 1)) - math.log(max(1, t - base + 1)))
             if d < best_d:
-                best, best_d = A.SMALL + k, d
+                best, best_d = action, d
     return best
 
 
@@ -209,7 +214,7 @@ def public_encoding(o):
     if rows:
         actions[:len(rows)] = rows
         valid[:len(rows)] = True
-    return cards, numeric, actions, valid, A.legal_mask(o), mapping
+    return cards, numeric, actions, valid, A.legal_mask(o, PHH_ACTIONS), mapping
 
 
 def strong_preflop_mask():

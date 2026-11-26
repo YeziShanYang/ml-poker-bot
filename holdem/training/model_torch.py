@@ -1,5 +1,6 @@
 """PyTorch twin of `nlhe.transformer.Transformer`, used for training and export."""
 
+import math
 import sys
 from pathlib import Path
 
@@ -50,9 +51,10 @@ class PolicyTransformer(nn.Module):
     layer starts at zero, so a freshly added head predicts exactly the ordinary value.
     """
 
-    def __init__(self, d=64, heads=4, layers=2, ff=128, head=128, priv_dim=0, priv_hidden=64):
+    def __init__(self, d=64, heads=4, layers=2, ff=128, head=128, priv_dim=0, priv_hidden=64,
+                 n_actions=N_ACTIONS):
         super().__init__()
-        self.cfg = {"d": d, "heads": heads, "layers": layers, "ff": ff, "head": head}
+        self.cfg = {"d": d, "heads": heads, "layers": layers, "ff": ff, "head": head, "n_actions": n_actions}
         if priv_dim:
             self.cfg.update(priv_dim=priv_dim, priv_hidden=priv_hidden)
         self.priv_dim = priv_dim
@@ -66,7 +68,7 @@ class PolicyTransformer(nn.Module):
         self.blocks = nn.ModuleList([Block(d, heads, ff) for _ in range(layers)])
         self.lnf = nn.LayerNorm(d)
         self.head = nn.Linear(d + F_STATE, head)
-        self.pol = nn.Linear(head, N_ACTIONS)
+        self.pol = nn.Linear(head, n_actions)
         self.val = nn.Linear(head, 1)
         if priv_dim:
             # Built on a forked RNG, so the rest of the model (and anything seeded after it)
@@ -238,8 +240,49 @@ def export_range_npz(model, path):
     np.savez(path, **arrays)
 
 
+def _widen_policy_rows(key, value, target):
+    """Policy-output rows for actions added after `value` was trained.
+
+    Actions are appended (`nlhe.actions`: 2x pot is index 6, after all-in). A new raise
+    size starts as a copy of its neighbour, the 5/4-pot row, with its bias lowered by
+    log 2, so it begins at half that size's probability and the other actions keep their
+    relative odds."""
+    from nlhe.actions import LARGE
+    out = torch.zeros_like(target)
+    k = value.shape[0]
+    out[:k] = value
+    for a in range(k, target.shape[0]):
+        out[a] = value[LARGE] - (math.log(2.0) if key == "pol.bias" else 0.0)
+    return out
+
+
+def npz_state_dict(path):
+    """A `PolicyTransformer` state dict from weights exported by `export_npz`."""
+    data = np.load(path, allow_pickle=False)
+    names = {"card_emb": "card_emb.weight", "kind_emb": "kind_emb.weight", "pos_emb": "pos_emb",
+             "state_w": "state_in.weight", "state_b": "state_in.bias", "act_w": "act_in.weight",
+             "act_b": "act_in.bias", "lnf_w": "lnf.weight", "lnf_b": "lnf.bias", "head_w": "head.weight",
+             "head_b": "head.bias", "pol_w": "pol.weight", "pol_b": "pol.bias", "val_w": "val.weight",
+             "val_b": "val.bias", "pval_base_w": "pval_base.weight", "pval_base_b": "pval_base.bias",
+             "pval_in_w": "pval_in.weight", "pval_in_b": "pval_in.bias", "pval_out_w": "pval_out.weight",
+             "pval_out_b": "pval_out.bias"}
+    block = {"ln1_w": "ln1.weight", "ln1_b": "ln1.bias", "qkv_w": "qkv.weight", "qkv_b": "qkv.bias",
+             "out_w": "out.weight", "out_b": "out.bias", "ln2_w": "ln2.weight", "ln2_b": "ln2.bias",
+             "ff1_w": "ff1.weight", "ff1_b": "ff1.bias", "ff2_w": "ff2.weight", "ff2_b": "ff2.bias"}
+    out = {}
+    for k in data.files:
+        if k.startswith("cfg_"):
+            continue
+        if k in names:
+            out[names[k]] = torch.as_tensor(data[k])
+        else:
+            layer, rest = k[1:].split("_", 1)
+            out[f"blocks.{int(layer)}.{block[rest]}"] = torch.as_tensor(data[k])
+    return out
+
+
 def load_widened(model, state_dict):
-    """Load a policy checkpoint trained with fewer state features into `model`.
+    """Load a policy checkpoint trained with fewer state features or actions into `model`.
 
     The new features' input weights (in the state-token projection and the head) start
     at zero, so the widened model makes exactly the old decisions until training moves
@@ -260,6 +303,8 @@ def load_widened(model, state_dict):
             old_numeric = value.shape[1] - d
             own[key] = torch.zeros_like(target)
             own[key][:, :d + old_numeric] = value
+        elif key in ("pol.weight", "pol.bias") and value.shape[0] < target.shape[0]:
+            own[key] = _widen_policy_rows(key, value, target)
         else:
             raise ValueError(f"cannot widen {key}: {tuple(value.shape)} -> {tuple(target.shape)}")
     model.load_state_dict(own)

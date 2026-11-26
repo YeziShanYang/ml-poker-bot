@@ -161,10 +161,12 @@ def apply_tilt(logits, eq_hu, tilt):
     out = logits.copy()
     out[:, A.FOLD] += fold
     strength = (eq_hu - 0.5) * 2.0  # equity vs one random hand, centred
-    out[:, A.SMALL:A.ALLIN + 1] += (aggressive + honesty * strength)[:, None]
+    out[:, A.aggressive(out.shape[1])] += (aggressive + honesty * strength)[:, None]
     out[:, A.SMALL] -= size
     out[:, A.LARGE] += size
     out[:, A.ALLIN] += 0.5 * size
+    if out.shape[1] > A.XLARGE:
+        out[:, A.XLARGE] += size
     return out
 
 _TABLES = None
@@ -550,7 +552,7 @@ def rollout(job):
             choice = (u[:, None] > np.cumsum(probs, axis=1)).sum(axis=1)
             for r, j in enumerate(idx):
                 a = int(choice[r])
-                if a >= A.N_ACTIONS or not masks[r, a]:
+                if a >= probs.shape[1] or not masks[r, a]:  # a six-action model never picks 2x
                     a = int(np.argmax(probs[r]))
                 sess = pending[j]
                 o = obs[j]

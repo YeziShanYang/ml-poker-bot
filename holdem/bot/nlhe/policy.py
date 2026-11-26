@@ -5,7 +5,6 @@ import hashlib
 import numpy as np
 
 from . import features as F
-from .actions import N_ACTIONS
 from .transformer import Transformer, masked_softmax
 
 PRUNE = 0.03  # drop actions below this probability before sampling, then renormalize
@@ -57,7 +56,7 @@ class Policy:
         if p.sum() <= 0:
             p = probs
         p = p / p.sum()
-        return int(self.rng.choice(N_ACTIONS, p=p))
+        return int(self.rng.choice(len(p), p=p))
 
 
 VALUE_SCALE = 20.0  # the value head predicts big blinds / 20 (training REWARD_SCALE)

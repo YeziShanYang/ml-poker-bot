@@ -136,11 +136,18 @@ class Transformer:
         return logits, value, pvalue
 
     @property
+    def n_actions(self):
+        return int(self.w["pol_w"].shape[0])
+
+    @property
     def privileged(self):
         return "pval_in_w" in self.w
 
 
 def masked_softmax(logits, mask):
+    """Softmax over legal actions. The mask is cut to the logits' width, so a model with
+    fewer outputs (six-action weights) pairs with the seven-action legal mask."""
+    mask = mask[..., :logits.shape[-1]]
     z = np.where(mask, logits, -np.inf)
     z = z - z.max(-1, keepdims=True)
     e = np.exp(z)
