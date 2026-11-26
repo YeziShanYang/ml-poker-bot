@@ -157,6 +157,9 @@ def main():
                     help="hero vetoes all-ins that lower its match-win chance by more than this (0: off)")
     ap.add_argument("--equity-samples", type=int, default=0,
                     help="hero's Monte Carlo deals for equity features (0: training's 64)")
+    ap.add_argument("--guards", action="store_true", help="hero uses the decision-layer guards (nlhe.guards)")
+    ap.add_argument("--raise-prior", action="store_true", help="hero blends the 4-bet prior into reads")
+    ap.add_argument("--models", default=None, help="hero's model directory (default: bot/models)")
     ap.add_argument("--opponents", default=",".join(OPPONENTS))
     ap.add_argument("--hands", type=int, default=400)
     ap.add_argument("--chunks", type=int, default=2, help="seed chunks per opponent (parallelism)")
@@ -169,7 +172,8 @@ def main():
     hero = {"kind": "transformer", "policy": args.policy, "solver": not args.no_solver,
             "query": args.query_policy, "query_ranges": args.query_ranges,
             "fixed_work": args.fixed_work, "pushfold": args.pushfold, "pushfold_spots": args.pushfold_spots,
-            "tournament": args.tournament or None, "equity_samples": args.equity_samples or None}
+            "tournament": args.tournament or None, "equity_samples": args.equity_samples or None,
+            "guards": args.guards, "raise_prior": args.raise_prior, "models": args.models}
     if args.baseline:
         opponents = [{"kind": "transformer", "policy": args.baseline, "solver": not args.no_solver,
                       "name": Path(args.baseline).name, "fixed_work": args.fixed_work,

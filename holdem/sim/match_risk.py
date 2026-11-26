@@ -39,6 +39,7 @@ STARTING_STACK = 1000
 BLINDS = ("post_small_blind", "post_big_blind", "post_ante")
 DEFAULT_PAIRS = {"rival": 400, "sdk_tag": 200, "tag": 200, "lag": 200, "nit": 200, "maniac": 200,
                  "station": 200, "pushfold": 200, "sdk_call": 100, "sdk_random": 100}
+EXTRA_PAIRS = {"phh": 200}  # opponents run only when named (phh: training/phh_bot.py, $PHH_MODEL)
 
 
 def equity_bin(eq):
@@ -52,6 +53,32 @@ def hero_role(history, hero):
         return "other"
     last = mine[-1]["action"]
     return {"raise": "moved in", "call": "called"}.get(last, "blind" if last in BLINDS else "other")
+
+
+OVERBET = 4.0  # an all-in counts as an overbet when it adds at least this many times the pot before it
+
+
+def raise_sizes(history, hero, start):
+    """[(chips added, pot before, all in?)] for each raise the hero made in one hand."""
+    pot, bets, phase, paid, out = 0, {}, None, 0, []
+    for e in history:
+        if e.get("phase") != phase:
+            phase, bets = e.get("phase"), {}
+        seat, kind, amount = e["seat"], e["action"], int(e.get("amount") or 0)
+        if kind == "raise":
+            added = amount - bets.get(seat, 0)
+            bets[seat] = amount
+        elif kind in ("call",) or kind in BLINDS:
+            added = amount
+            bets[seat] = bets.get(seat, 0) + amount
+        else:
+            added = 0
+        if seat == hero:
+            paid += added
+            if kind == "raise":
+                out.append((added, pot, paid >= start))
+        pot += added
+    return out
 
 
 def match_summary(m, hero):
@@ -76,7 +103,13 @@ def match_summary(m, hero):
             bust = {"kind": equity_bin(ev[0]["eq"]), "role": ev[0]["role"], "eq": ev[0]["eq"], "street": ev[0]["street"]}
         else:
             bust = {"kind": "no all-in before the river", "role": hero_role(last["history"], hero)}
-    return {"won": won, "luck": m["luck"][hero], "hands": m["hands"], "events": events, "bust": bust}
+    sizes = [x for r in m["hand_records"] for x in raise_sizes(r["history"], hero, r["start"][hero])]
+    allins = [x for x in sizes if x[2]]
+    sizing = {"raises": len(sizes), "allins": len(allins),
+              "overbet_allins": sum(1 for a, pot, _ in allins if a >= OVERBET * max(1, pot)),
+              "overbet_raises": sum(1 for a, pot, _ in sizes if a >= OVERBET * max(1, pot))}
+    return {"won": won, "luck": m["luck"][hero], "hands": m["hands"], "events": events, "bust": bust,
+            "sizing": sizing}
 
 
 def run_pair(job):
@@ -134,6 +167,12 @@ def report(results):
         if commits or prices:
             print(f"{'':<11}raises played all in {100 * commits / len(games):.1f}, folds overruled on price "
                   f"{100 * prices / len(games):.1f} per 100 matches")
+        sz = [g["sizing"] for g in games if "sizing" in g]
+        if sz:
+            allins, over = sum(x["allins"] for x in sz), sum(x["overbet_allins"] for x in sz)
+            hands = sum(g["hands"] for g in games)
+            print(f"{'':<11}all-ins {allins} ({100 * allins / max(1, hands):.1f} per 100 hands), of them at least "
+                  f"{OVERBET:g}x the pot {over} ({100 * over / max(1, allins):.0f}%)")
         rows.append((name, games))
     print(f"\n{'opponent':<11}{'stack-risking all-ins the bot chose, per 100 matches':<56}{'won with a chosen flip / without':>34}")
     for name, games in rows:
@@ -192,6 +231,7 @@ def main():
     ap.add_argument("--load", default=None)
     ap.add_argument("--opponents", default=",".join(DEFAULT_PAIRS))
     ap.add_argument("--pairs", type=int, default=None, help="pairs per opponent (default: DEFAULT_PAIRS)")
+    ap.add_argument("--pairs-scale", type=float, default=1.0, help="multiplies the default pairs per opponent")
     ap.add_argument("--policy", default=None)
     ap.add_argument("--no-solver", action="store_true", help="the bot under test plays the river with its policy")
     ap.add_argument("--tournament", type=float, default=0.0,
@@ -205,6 +245,7 @@ def main():
                     help="blend a tight prior into reads of deep preflop 4-bets (nlhe.raise_prior)")
     ap.add_argument("--equity-samples", type=int, default=0,
                     help="Monte Carlo deals for the equity features and read (0: training's 64)")
+    ap.add_argument("--models", default=None, help="model directory for the bot under test (default: bot/models)")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=3100)
     ap.add_argument("--out", default=None)
@@ -216,10 +257,10 @@ def main():
                 "query_ranges": str(HOLDEM / "bot" / "models" / "query.npz"), "tournament": args.tournament or None,
                 "tournament_model": args.tournament_model, "tournament_table": args.tournament_table,
                 "guards": args.guards, "raise_prior": args.raise_prior,
-                "equity_samples": args.equity_samples or None}
+                "equity_samples": args.equity_samples or None, "models": args.models}
         jobs = []
         for name in args.opponents.split(","):
-            n = args.pairs or DEFAULT_PAIRS.get(name, 200)
+            n = args.pairs or max(1, round(args.pairs_scale * {**DEFAULT_PAIRS, **EXTRA_PAIRS}.get(name, 200)))
             jobs += [(hero, {"kind": "field", "name": name}, args.seed + 7919 * i) for i in range(n)]
         with mp.get_context("spawn").Pool(args.workers) as pool:
             results = pool.map(run_pair, jobs, chunksize=1)
@@ -230,7 +271,7 @@ def main():
                                                   "tournament_table": args.tournament_table,
                                                   "guards": args.guards, "raise_prior": args.raise_prior,
                                                   "equity_samples": args.equity_samples,
-                                                  "results": results,
+                                                  "models": args.models, "results": results,
                                                   "seeds": [job[2] for job in jobs]}))
     report(results)
 
