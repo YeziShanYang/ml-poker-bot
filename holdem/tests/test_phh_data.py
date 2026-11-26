@@ -82,3 +82,26 @@ def test_heads_up_button_order_and_tracked_river_line():
     # Hand 2: the first player posted the small blind and moves in.
     shove = np.nonzero(rows["act"] == A.ALLIN)[0]
     assert len(shove) == 1
+
+
+def test_range_rows_for_known_observer_and_opponent():
+    from nlhe import cards as C
+    from nlhe.range_model import canonical_combo_index
+    h = parse(PLURIBUS_11)[0]
+    p, reason = prepare(h)
+    assert reason is None
+    out = Rows()
+    rng = np.random.default_rng(0)
+    assert replay(p, rng, Rows(), [], "pluribus", 0, 0.0, 0.0, None, 7, range_out=out, keep_range=0.0) is None
+    r = out.arrays()
+    # Every decision while two or more players are in has one row per other player (all cards known in
+    # Pluribus hands): 4 preflop folds see 5, 4, 3, 2 opponents; then 9 heads-up decisions see one.
+    assert len(r["street"]) == 5 + 4 + 3 + 2 + 1 + 9
+    assert (r["keep"] == 1.0).all() and (r["opp_kind"] == 4).all() and (r["session"] == 7).all()
+    assert not r["memory_valid"].any()
+    first = r["street"] == 0
+    assert (r["cards"][first][:, :2] != NO_CARD).all()  # the observer's own cards are visible
+    # Row 0: p3 (seat 2) to act, target p1 (seat 0) holds 4h Ac.
+    o_hole = (C.parse("4c"), C.parse("Kh"))
+    canon = canonical_combo_index(o_hole, [])
+    assert r["opp_combo"][0] == canon[C.COMBO_INDEX[C.parse("4h"), C.parse("Ac")]]

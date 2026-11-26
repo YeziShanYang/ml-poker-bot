@@ -17,6 +17,16 @@
    check (predicted vs actual frequency of two pair or better when the opponent has
    bet or raised on the current street).
 
+With `--phh-rows`, rows from real hands are mixed in (`phh_data.py --range-rows`:
+the observer's cards and the opponent's cards both known, no match memory). They
+carry `--phh-share` of the total loss weight, split between HandHQ (cards known only
+at showdown, so these lean strong) and Pluribus (every hand shown) by
+`--phh-handhq-share`, and within each source by 1 / keep probability. The report adds
+the self-play test loss of `--baseline` (the shipped range model) on the same rows,
+and, on real-hand test rows facing a tracked line (a deep preflop 4-bet, a river third
+barrel), the predicted share of QQ+/AK or two pair or better against the actual share,
+for the new model and the baseline.
+
     python holdem/training/train_range.py --policy holdem/bot/models/policy.npz \
         --decisions 900000 --out holdem/training/runs/range_v2
 """
@@ -41,7 +51,17 @@ from nlhe.cards import CARD_IN_COMBO  # noqa: E402
 from training.model_torch import RangeTransformer, export_range_npz  # noqa: E402
 from training.selfplay import N_BUCKETS, rollout  # noqa: E402
 
-KIND_NAMES = {0: "policy", 1: "tilted", 2: "checkpoint", 3: "rule bot"}
+KIND_NAMES = {0: "policy", 1: "tilted", 2: "checkpoint", 3: "rule bot", 4: "real player (PHH)"}
+
+
+def _qq_ak():
+    from nlhe.cards import COMBOS
+    rank = COMBOS // 4
+    hi, lo = rank.max(1), rank.min(1)
+    return torch.as_tensor(((hi == lo) & (hi >= 10)) | ((hi == 12) & (lo == 11)))
+
+
+QQ_AK_T = _qq_ak()
 BUCKET_NAMES = ("high card", "pair", "two pair", "trips", "straight", "flush", "boat+")
 INPUTS = ("cards", "numeric", "actions", "action_valid", "target_flags", "target", "memory",
           "memory_valid")
@@ -110,6 +130,7 @@ def forward_losses(model, b, cic):
 
 
 def train(data, splits, device, use_memory, max_epochs, batch_size, lr, seed, bucket_weight):
+    w_all = torch.as_tensor(data["w"], dtype=torch.float32, device=device)
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     model = RangeTransformer().to(device)
@@ -123,9 +144,11 @@ def train(data, splits, device, use_memory, max_epochs, batch_size, lr, seed, bu
         order = rng.permutation(train_idx)
         total, n = 0.0, 0
         for start in range(0, len(order) - batch_size + 1, batch_size):
-            b = batch_to(data, order[start:start + batch_size], device, use_memory, True, rng)
+            part = order[start:start + batch_size]
+            b = batch_to(data, part, device, use_memory, True, rng)
             _, combo_ce, _, bucket_ce, _, has, _, _ = forward_losses(model, b, cic)
-            loss = combo_ce.mean() + bucket_weight * (bucket_ce * has).sum() / has.sum().clamp(min=1)
+            w = w_all[part]
+            loss = (combo_ce * w).sum() / w.sum() + bucket_weight * (bucket_ce * has * w).sum() / (has * w).sum().clamp(min=1e-9)
             opt.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -133,7 +156,7 @@ def train(data, splits, device, use_memory, max_epochs, batch_size, lr, seed, bu
             total += loss.item()
             n += 1
         val = evaluate(model, data, val_idx, device, use_memory, cic)
-        score = val["combo_ce"] + bucket_weight * val["bucket_ce"]
+        score = val["w_combo_ce"] + bucket_weight * val["w_bucket_ce"]
         print(f"  {'memory' if use_memory else 'no memory'} epoch {epoch}: train {total / n:.4f} "
               f"val combo {val['combo_ce']:.4f} (uniform {val['uniform_ce']:.4f}) "
               f"class {val['bucket_ce']:.4f} (base rate {val['prior_ce']:.4f})", flush=True)
@@ -167,6 +190,8 @@ def evaluate(model, data, idx, device, use_memory, cic, detail=False, chunk=2048
         acc["strong"].append((lab >= 2).cpu())
         if detail:
             p = logp.exp()
+            acc.setdefault("p_qqak", []).append((p * QQ_AK_T.to(p.device)).sum(1).cpu())
+            acc.setdefault("is_qqak", []).append(QQ_AK_T.to(p.device)[b["y"]].cpu())
             sorted_p, order = p.sort(dim=1, descending=True)
             cum = sorted_p.cumsum(1)
             rank = (order == b["y"][:, None]).float().argmax(1)
@@ -176,9 +201,12 @@ def evaluate(model, data, idx, device, use_memory, cic, detail=False, chunk=2048
                 acc["size" + name].append(size.float().cpu())
     out = {k: torch.cat(v).numpy() for k, v in acc.items() if v}
     has = out["has"]
+    w = data["w"][idx] if "w" in data else np.ones(len(idx))
     summary = {"combo_ce": float(out["combo_ce"].mean()), "uniform_ce": float(out["uniform"].mean()),
                "bucket_ce": float(out["bucket_ce"][has].mean()) if has.any() else 0.0,
-               "prior_ce": float(out["prior_ce"][has].mean()) if has.any() else 0.0}
+               "prior_ce": float(out["prior_ce"][has].mean()) if has.any() else 0.0,
+               "w_combo_ce": float((out["combo_ce"] * w).sum() / w.sum()),
+               "w_bucket_ce": float((out["bucket_ce"] * w)[has].sum() / max(1e-9, w[has].sum())) if has.any() else 0.0}
     if detail:
         summary["arrays"] = out
     return summary
@@ -237,6 +265,91 @@ def report(data, idx, ev):
     return lines, strong
 
 
+def add_phh_rows(data, args):
+    """Self-play rows plus real-hand rows, with the loss weights `w` described above."""
+    n = len(data["opp_combo"])
+    data["w"] = np.ones(n, dtype=np.float32)
+    data["line"] = np.full(n, -1, dtype=np.int8)
+    data["site"] = np.full(n, -1, dtype=np.int8)
+    if not args.phh_rows:
+        return data
+    import glob
+    files = sorted(glob.glob(str(Path(args.phh_rows) / "rshard_*.npz")))
+    if not files:
+        raise SystemExit(f"no rshard_*.npz in {args.phh_rows}")
+    parts = [np.load(f) for f in files]
+    phh = {k: np.concatenate([p[k] for p in parts]) for k in data if k not in ("w",)}
+    phh["session"] = -1 - phh["session"].astype(np.int64)  # disjoint from self-play session ids
+    keep = np.concatenate([p["keep"] for p in parts]).astype(np.float64)
+    plur = phh["site"] == 6
+    inv = 1.0 / keep
+    total = args.phh_share / max(1e-9, 1 - args.phh_share) * n
+    w = np.zeros(len(keep))
+    for sel, share in ((~plur, args.phh_handhq_share), (plur, 1 - args.phh_handhq_share)):
+        if sel.any():
+            w[sel] = inv[sel] / inv[sel].sum() * share * total
+    if not plur.any() or plur.all():  # one source only: it takes the whole real-hand weight
+        w = inv / inv.sum() * total
+    phh["w"] = w.astype(np.float32)
+    print(f"real-hand rows: {len(keep):,} ({plur.sum():,} Pluribus), weight {w.sum():,.0f} vs self-play {n:,}",
+          flush=True)
+    out = {}
+    for k in data:
+        a, b = data[k], phh[k]
+        out[k] = np.concatenate([a, b.astype(a.dtype) if a.dtype != b.dtype and k != "session" else b])
+    return out
+
+
+def compare_baseline(data, idx, ev, baseline):
+    """Self-play test loss against the baseline model, and tracked-line shares on real hands."""
+    a = ev["arrays"]
+    sp = data["site"][idx] < 0
+    text, out = [], {}
+    base = None
+    if baseline:
+        from nlhe.cards import CARD_IN_COMBO
+        from nlhe.range_model import RangeModel
+        model = RangeModel(baseline)
+        cic = np.vstack([CARD_IN_COMBO, np.zeros((1, CARD_IN_COMBO.shape[1]), bool)])
+        ce, p_strong, p_qq = [], [], []
+        for s in range(0, len(idx), 2048):
+            part = idx[s:s + 2048]
+            logits = model.forward(*(data[k][part].astype(np.int64) if k == "cards" else
+                                     data[k][part].astype(np.float32) if data[k].dtype == np.float16 else
+                                     data[k][part] for k in INPUTS))
+            blocked = cic[data["cards"][part].astype(np.int64)].any(axis=1)
+            logits = np.where(blocked, -np.inf, logits)
+            logits -= logits.max(1, keepdims=True)
+            p = np.exp(logits)
+            p /= p.sum(1, keepdims=True)
+            y = data["opp_combo"][part].astype(np.int64)
+            ce.append(-np.log(np.maximum(p[np.arange(len(part)), y], 1e-12)))
+            bk = data["buckets"][part]
+            p_strong.append((p * ((bk >= 2) & (bk != 255))).sum(1) / np.maximum(1e-12, (p * (bk != 255)).sum(1)))
+            p_qq.append((p * QQ_AK_T.numpy()).sum(1))
+        base = {"ce": np.concatenate(ce), "p_strong": np.concatenate(p_strong), "p_qqak": np.concatenate(p_qq)}
+        out["self_play_combo_ce"] = {"new": float(a["combo_ce"][sp].mean()), "baseline": float(base["ce"][sp].mean()),
+                                     "rows": int(sp.sum())}
+        text.append(f"self-play test combo loss: new {out['self_play_combo_ce']['new']:.4f}, baseline "
+                    f"{out['self_play_combo_ce']['baseline']:.4f} ({int(sp.sum()):,} rows)")
+    line = data["line"][idx]
+    site = data["site"][idx]
+    for k, name, pred, actual, bkey in ((0, "deep preflop 4-bet: QQ+/AK", a.get("p_qqak"), a.get("is_qqak"), "p_qqak"),
+                                        (1, "river third barrel: two pair or better", a["p_strong"], a["strong"], "p_strong")):
+        for src, sm in (("Pluribus", site == 6), ("HandHQ", (site >= 0) & (site < 6))):
+            m = (line == k) & sm
+            if pred is None or not m.any():
+                continue
+            row = {"rows": int(m.sum()), "actual": float(actual[m].mean()), "new": float(pred[m].mean())}
+            if base is not None:
+                row["baseline"] = float(base[bkey][m].mean())
+            out[f"{name}, {src}"] = row
+            text.append(f"{name}, {src} ({row['rows']:,} test rows): actual {row['actual']:.0%}, new {row['new']:.0%}"
+                        + (f", baseline {row['baseline']:.0%}" if "baseline" in row else ""))
+    out["text"] = text
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--policy", default=str(HOLDEM / "bot" / "models" / "policy.npz"))
@@ -249,6 +362,12 @@ def main():
     ap.add_argument("--bucket-weight", type=float, default=1.0)
     ap.add_argument("--seed", type=int, default=2026)
     ap.add_argument("--no-ablation", action="store_true", help="skip the no-memory model")
+    ap.add_argument("--phh-rows", default=None, help="directory of rshard_*.npz from phh_data.py --range-rows")
+    ap.add_argument("--phh-share", type=float, default=0.25, help="share of the loss weight on real-hand rows")
+    ap.add_argument("--phh-handhq-share", type=float, default=0.5,
+                    help="share of the real-hand weight on HandHQ rows (the rest on Pluribus)")
+    ap.add_argument("--baseline", default=None, help="range model .npz to compare on the same test rows")
+    ap.add_argument("--torch-threads", type=int, default=None)
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     out = Path(args.out)
@@ -258,8 +377,11 @@ def main():
     t0 = time.time()
     policy = Path(args.policy).read_bytes()
     pool = [policy] + [Path(p).read_bytes() for p in args.pool.split(",") if p]
+    if args.torch_threads:
+        torch.set_num_threads(args.torch_threads)
     data = generate(policy, pool, args.decisions, args.workers, args.seed)
     print(f"{len(data['opp_combo'])} rows in {time.time() - t0:.0f} s", flush=True)
+    data = add_phh_rows(data, args)
 
     sessions = np.unique(data["session"])
     rng = np.random.default_rng(args.seed)
@@ -279,6 +401,10 @@ def main():
         ev = evaluate(model, data, splits["test"], device, use_memory, cic, detail=True)
         lines, strong = report(data, splits["test"], ev)
         result["models"][name] = {"breakdown": lines, "strong_action": strong}
+        if use_memory:
+            result["models"][name]["comparison"] = compare_baseline(data, splits["test"], ev, args.baseline)
+            for line in result["models"][name]["comparison"]["text"]:
+                print("  " + line)
         export_range_npz(model.cpu(), out / f"range_{name}.npz")
         print(f"\n{name}:")
         for g, v in lines.items():

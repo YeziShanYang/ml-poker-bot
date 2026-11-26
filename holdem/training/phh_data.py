@@ -61,7 +61,8 @@ from nlhe import evaluator as E  # noqa: E402
 from nlhe import features as F  # noqa: E402
 from nlhe.engine import Hand  # noqa: E402
 from nlhe.obs import observe  # noqa: E402
-from nlhe.range_model import target_inputs  # noqa: E402
+from nlhe.obs import opponents_in_hand  # noqa: E402
+from nlhe.range_model import canonical_combo_index, empty_memory, target_inputs  # noqa: E402
 
 SCALE = 100  # chips per currency unit: HandHQ stacks have cents
 SITES = {"ABS": 0, "FTP": 1, "IPN": 2, "ONG": 3, "PS": 4, "PTY": 5, "pluribus": 6}
@@ -269,8 +270,54 @@ class Rows:
         return {k: np.stack(v) if isinstance(v[0], np.ndarray) else np.array(v) for k, v in self.cols.items()}
 
 
-def replay(p, rng, rows, events, site, stakes, keep_known, keep_unknown, reader=None, hand_id=0):
-    """Replay one prepared hand, adding sampled decision rows and tracked-line events.
+_TABLES = None
+
+
+def _tables():
+    global _TABLES
+    if _TABLES is None:
+        _TABLES = F.Tables(HOLDEM / "bot" / "models" / "tables.npz")
+    return _TABLES
+
+
+def range_rows(range_out, o, p, rng, site, hand_id, last_line, keep_range):
+    """Range-model training rows at a decision of a player whose cards are known: one per
+    opponent in the hand whose cards are also known, in the format of
+    `selfplay.range_records` (the observer's full encoding, the opponent as target, no
+    match memory). Rows where an opponent's latest action this street started a tracked
+    line, and all Pluribus rows, are always kept; the rest with probability
+    `keep_range`. `keep` records that probability for weighting."""
+    if o.seat not in p["holes"]:
+        return
+    opps = [y for y in opponents_in_hand(o) if y in p["holes"]]
+    if not opps:
+        return
+    lines = {y: last_line[y][0] if y in last_line and last_line[y][1] == o.street else -1 for y in opps}
+    always = site == "pluribus" or any(v >= 0 for v in lines.values())
+    if not always and rng.random() >= keep_range:
+        return
+    from training.selfplay import combo_buckets
+    eq_multi, eq_hu = F.equity_pair(o, _tables(), rng)
+    enc = F.encode(o, eq_multi, eq_hu, None)
+    canon = canonical_combo_index(o.hole, o.board)
+    buckets = combo_buckets(enc[0])
+    memory, valid = empty_memory()
+    n_opp = len(opponents_in_hand(o))
+    for y in opps:
+        flags, target = target_inputs(o, y)
+        a, b = p["holes"][y]
+        range_out.add(cards=enc[0].astype(np.int8), numeric=enc[1].astype(np.float32),
+                      actions=enc[2].astype(np.float16), action_valid=enc[3], street=o.street,
+                      opp_combo=int(canon[C.COMBO_INDEX[a, b]]), target_flags=flags,
+                      target=target.astype(np.float32), memory=memory.astype(np.float16), memory_valid=valid,
+                      session=hand_id, opp_kind=4, n_opponents=n_opp, buckets=buckets,
+                      keep=np.float32(1.0 if always else keep_range), line=lines[y], site=SITES[site])
+
+
+def replay(p, rng, rows, events, site, stakes, keep_known, keep_unknown, reader=None, hand_id=0,
+           range_out=None, keep_range=0.0):
+    """Replay one prepared hand, adding sampled decision rows and tracked-line events
+    (and, with `range_out`, range-model rows: `range_rows`).
 
     Returns None, or a reason the engine disagreed with the history."""
     deck = deck_for(p, rng)
@@ -280,6 +327,7 @@ def replay(p, rng, rows, events, site, stakes, keep_known, keep_unknown, reader=
     bb = p["bb"]
     aggression = {}  # seat -> set of streets where it bet or raised
     pending = []     # tracked lines waiting for the next decision of another player
+    last_line = {}   # seat -> (tracked line its latest action started, street)
     for seat, kind, amount in p["actions"]:
         if hand.done:
             return "actions after the end"
@@ -287,6 +335,8 @@ def replay(p, rng, rows, events, site, stakes, keep_known, keep_unknown, reader=
             return "actor"
         gs = GameState.from_turn_request(hand.request(seat), your_seat=seat, dealer_seat=hand.dealer)
         o = observe(gs, bb)
+        if range_out is not None:
+            range_rows(range_out, o, p, rng, site, hand_id, last_line, keep_range)
         if kind == "cc":
             name = "check" if "check" in o.valid else "call"
             label = A.CALL
@@ -349,6 +399,10 @@ def replay(p, rng, rows, events, site, stakes, keep_known, keep_unknown, reader=
                      raises_street=o.raises_street, line=line, hand=hand_id)
         if name == "raise":
             aggression.setdefault(seat, set()).add(o.street)
+        if line >= 0:
+            last_line[seat] = (line, o.street)
+        else:
+            last_line.pop(seat, None)
         hand.act(seat, name, amount if name == "raise" else 0)
         if name == "raise" and hand.bet[seat] != amount and hand.stacks[seat] > 0:
             return "raise size"
@@ -361,6 +415,7 @@ def convert(job):
     rng = np.random.default_rng(cfg["seed"] + index)
     reader = ReadModel(cfg["reads"]) if cfg.get("reads") else None
     rows, events, counts, hand_id = Rows(), [], {}, 0
+    range_out = Rows() if cfg.get("range_rows") else None
     with zipfile.ZipFile(zip_path) as zf:
         for name in names:
             site, stakes = site_of(name), stakes_of(name)
@@ -378,19 +433,32 @@ def convert(job):
                     counts[reason] = counts.get(reason, 0) + 1
                     continue
                 before_rows, before_events = len(rows), len(events)
+                before_range = len(range_out.cols.get("street", [])) if range_out is not None else 0
                 hand_id += 1
                 keep_known = cfg["keep_pluribus"] if site == "pluribus" else cfg["keep_known"]
+                keep_unknown = cfg["keep_unknown"]
+                if range_out is not None:  # range mode writes no predictor rows
+                    keep_known = keep_unknown = 0.0
                 try:
                     reason = replay(p, rng, rows, events, site, stakes, keep_known,
-                                    cfg["keep_unknown"], reader, index * 10_000_000 + hand_id)
+                                    keep_unknown, reader, index * 10_000_000 + hand_id,
+                                    range_out, cfg.get("keep_range", 0.0))
                 except Exception:  # noqa: BLE001
                     reason = "engine error"
                 if reason is not None:
                     _truncate(rows, before_rows)
+                    if range_out is not None:
+                        _truncate(range_out, before_range)
                     del events[before_events:]
                     counts[reason] = counts.get(reason, 0) + 1
                 else:
                     counts["kept"] = counts.get("kept", 0) + 1
+    if range_out is not None:
+        n = len(range_out.cols.get("street", []))
+        if n:
+            np.savez_compressed(Path(out_dir) / f"rshard_{index:05d}.npz", **range_out.arrays())
+        counts["range rows"] = n
+        return counts
     if len(rows):
         arrays = rows.arrays()
         for key in ("actor", "kind", "row", "known", "strong", "site", "read_share", "read_share_prior"):
@@ -418,6 +486,11 @@ def main():
     ap.add_argument("--keep-unknown", type=float, default=0.03)
     ap.add_argument("--keep-pluribus", type=float, default=1.0, help="Pluribus hands show every player's cards")
     ap.add_argument("--reads", default=None, help="range model .npz: read the tracked lines as the bot would")
+    ap.add_argument("--range-rows", action="store_true",
+                    help="write range-model rows (rshard_*.npz: observer with known cards, opponent with known "
+                         "cards) instead of predictor rows")
+    ap.add_argument("--keep-range", type=float, default=0.15,
+                    help="with --range-rows: keep rate for HandHQ rows outside tracked lines")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
     out = Path(args.out)
@@ -439,7 +512,7 @@ def main():
         i += len(chunk)
     cfg = {"seed": args.seed, "keep_known": args.keep_known, "keep_unknown": args.keep_unknown,
            "keep_pluribus": args.keep_pluribus,
-           "reads": args.reads}
+           "reads": args.reads, "range_rows": args.range_rows, "keep_range": args.keep_range}
     jobs = [(args.zip, c, str(out), k, cfg) for k, c in enumerate(chunks)]
     totals, start = {}, time.time()
     with mp.get_context("spawn").Pool(args.workers) as pool:
