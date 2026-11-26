@@ -16,6 +16,13 @@ hands that gave up) are missing, and shown hands lean strong. The Pluribus hands
 every player's cards and are unbiased but small (10,000 hands, five professionals and
 Pluribus, 100 big blinds, 6 seats). The report separates the two.
 
+The converter keeps rows at different rates (every decision that starts a tracked line,
+`--keep-known` of decisions whose actor showed down, `--keep-unknown` of the rest), and
+an actor who showed down never folded in that hand. Every loss, baseline and rate here
+is weighted by 1 / keep probability, so the rows stand for all decisions again; without
+the weights, folds are badly under-counted (facing a postflop bet: 21% unweighted, 52%
+weighted).
+
 Splits keep each hand's rows together (by hand id): 80% train, 10% validation for
 early stopping, 10% test. The report gives held-out log loss against baselines (uniform
 over legal actions; action frequencies by street, facing a bet, raises this street and
@@ -60,7 +67,7 @@ from training.model_torch import RangeTransformer  # noqa: E402
 ACTION_NAMES = ("fold", "check/call", "raise 1/3", "raise 3/4", "raise 5/4", "all-in")
 ROW_KEYS = ("cards", "numeric", "actions", "action_valid", "legal", "target_flags", "target", "act",
             "combo", "known", "street", "n_players", "site", "to_call_bb", "pot_bb", "facing_allin",
-            "raised_pre", "raises_street", "hand")
+            "raised_pre", "raises_street", "hand", "line")
 EV_KEYS = ("ev_kind", "ev_row", "ev_known", "ev_strong", "ev_site", "ev_read_share", "ev_read_share_prior")
 PLURIBUS = 6
 CLASS_SIZE = np.bincount(C.COMBO_CLASS, minlength=169).astype(np.float64)
@@ -136,15 +143,39 @@ def batch(data, idx):
             t(data["legal"][idx]), t(data["act"][idx]), t(data["combo"][idx]))
 
 
-def losses(model, b, range_weight):
+def sample_weights(data, keep_known, keep_unknown, keep_pluribus):
+    """1 / the converter's keep probability for each row.
+
+    `phh_data.py` keeps every decision that starts a tracked line, and otherwise keeps a
+    decision with one probability when the actor's cards are known (they reached
+    showdown, so they never folded in that hand) and a much lower one when they are not.
+    Unweighted, folds are badly under-represented; these weights undo the sampling."""
+    plur = data["site"] == PLURIBUS
+    known = data["known"].astype(bool)
+    keep = np.where(data["line"] >= 0, 1.0,
+                    np.where(plur, keep_pluribus, np.where(known, keep_known, keep_unknown)))
+    return (1.0 / keep).astype(np.float32)
+
+
+def wmean(x, w, sel=None):
+    """Weighted mean of x (ignoring NaN), optionally over a boolean selection."""
+    x, w = np.asarray(x, dtype=np.float64), np.asarray(w, dtype=np.float64)
+    m = ~np.isnan(x) if sel is None else (sel & ~np.isnan(x))
+    return float((x[m] * w[m]).sum() / w[m].sum()) if m.any() else float("nan")
+
+
+def losses(model, b, range_weight, w=None):
     cards, numeric, actions, valid, flags, target, legal, act, combo = b
     logits, combo_logits = model(cards, numeric, actions, valid, flags, target, legal, act)
     la = Fn.cross_entropy(logits, act, reduction="none")
+    if w is None:
+        w = torch.ones_like(la)
     known = combo >= 0
     lr = torch.zeros_like(la)
     if known.any():
         lr[known] = Fn.cross_entropy(combo_logits[known], combo[known], reduction="none")
-    loss = la.mean() + range_weight * (lr.sum() / max(1, int(known.sum())))
+    range_term = (lr * w)[known].sum() / w[known].sum() if known.any() else lr.sum()
+    loss = (la * w).sum() / w.sum() + range_weight * range_term
     return loss, la, lr, known
 
 
@@ -193,7 +224,7 @@ def train(data, sp, args):
         total = 0.0
         for i in range(steps_per_epoch):
             idx = np.sort(perm[i * args.batch:(i + 1) * args.batch])
-            loss, _, _, _ = losses(model, batch(data, idx), args.range_weight)
+            loss, _, _, _ = losses(model, batch(data, idx), args.range_weight, torch.as_tensor(data["w"][idx]))
             opt.zero_grad()
             loss.backward()
             nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -201,9 +232,11 @@ def train(data, sp, args):
             sched.step()
             total += float(loss)
         la, lr, _ = evaluate(model, data, val_idx)
-        val = la.mean() + args.range_weight * np.nanmean(lr)
-        print(f"epoch {epoch + 1}: train {total / steps_per_epoch:.4f}, val action {la.mean():.4f}, "
-              f"val range {np.nanmean(lr):.4f} ({time.time() - start:.0f} s)", flush=True)
+        wv = data["w"][val_idx]
+        val_a, val_r = wmean(la, wv), wmean(lr, wv)
+        val = val_a + args.range_weight * val_r
+        print(f"epoch {epoch + 1}: train {total / steps_per_epoch:.4f}, val action {val_a:.4f}, "
+              f"val range {val_r:.4f} ({time.time() - start:.0f} s)", flush=True)
         if val < best - 1e-4:
             best, bad = val, 0
             best_state = {k: v.clone() for k, v in model.state_dict().items()}
@@ -228,7 +261,7 @@ def _action_key(data, idx):
 def action_baselines(data, sp):
     tr, te = sp["train"], sp["test"]
     counts = np.ones((4 * 2 * 4 * 3, N_ACTIONS))
-    np.add.at(counts, (_action_key(data, tr), data["act"][tr]), 1.0)
+    np.add.at(counts, (_action_key(data, tr), data["act"][tr]), data["w"][tr])
     legal = data["legal"][te]
     p = counts[_action_key(data, te)] * legal
     p /= p.sum(1, keepdims=True)
@@ -242,7 +275,7 @@ def range_baselines(data, sp, chunk=4096):
     tr = sp["train"][data["combo"][sp["train"]] >= 0]
     te = sp["test"][data["combo"][sp["test"]] >= 0]
     freq = np.ones((4, N_ACTIONS, 169))
-    np.add.at(freq, (data["street"][tr], data["act"][tr], C.COMBO_CLASS[data["combo"][tr]]), 1.0)
+    np.add.at(freq, (data["street"][tr], data["act"][tr], C.COMBO_CLASS[data["combo"][tr]]), data["w"][tr])
     per_combo = freq / CLASS_SIZE  # (4, 6, 169) per-combo weight of each class
     uni, fr = np.zeros(len(te)), np.zeros(len(te))
     inc = np.zeros((53, C.N_COMBOS), dtype=bool)
@@ -263,12 +296,13 @@ def fold_comparisons(data, idx, pfold):
     prior = Tracker().rates(0)  # an opponent with no record: the priors
     fold_pre, fold_post = min(MAX_FOLD, 1.0 - prior[0]), min(MAX_FOLD, prior[4])
     act = data["act"][idx]
+    w = data["w"][idx]
     lines = []
 
     def row(name, m, assumed):
         if m.sum() == 0:
             return
-        lines.append(f"| {name} | {m.sum():,} | {100 * (act[m] == 0).mean():.0f}% | {100 * pfold[m].mean():.0f}% "
+        lines.append(f"| {name} | {m.sum():,} | {100 * wmean(act == 0, w, m):.0f}% | {100 * wmean(pfold, w, m):.0f}% "
                      f"| {assumed} |")
     allin = data["facing_allin"][idx]
     pre = data["street"][idx] == 0
@@ -330,12 +364,16 @@ def main():
     ap.add_argument("--range-weight", type=float, default=0.5)
     ap.add_argument("--torch-threads", type=int, default=4)
     ap.add_argument("--seed", type=int, default=2026)
+    ap.add_argument("--keep-known", type=float, default=0.25, help="as passed to phh_data.py")
+    ap.add_argument("--keep-unknown", type=float, default=0.03, help="as passed to phh_data.py")
+    ap.add_argument("--keep-pluribus", type=float, default=1.0, help="as passed to phh_data.py")
     args = ap.parse_args()
     torch.set_num_threads(args.torch_threads)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     start = time.time()
     data = load(args.data, args.max_rows)
+    data["w"] = sample_weights(data, args.keep_known, args.keep_unknown, args.keep_pluribus)
     sp = splits(data)
     print(f"{len(data['act']):,} rows ({data['known'].mean():.0%} with known cards), "
           f"{len(data['ev_kind']):,} tracked lines; loaded in {time.time() - start:.0f} s", flush=True)
@@ -350,20 +388,23 @@ def main():
     plur = data["site"][te] == PLURIBUS
     plur_k = data["site"][te_k] == PLURIBUS
 
+    w_te, w_te_k = data["w"][te], data["w"][te_k]
+
     def nll(name, x, sel):
-        return f"{x[sel].mean():.3f}" if sel.any() else "-"
+        ww = w_te if len(x) == len(te) else w_te_k
+        return f"{wmean(x, ww, sel):.3f}" if sel.any() else "-"
     report = ["# PHH predictor", "",
               f"{len(data['act']):,} rows from real hands, {data['known'].mean():.0%} with the actor's cards known; "
               f"test split {len(te):,} rows. Log loss in nats per row, lower is better.", "",
               "## Action prediction (held out)", "",
               "| Model | All | HandHQ | Pluribus |", "|---|---|---|---|"]
     for name, x in (("Uniform over legal actions", uni_a), ("Frequencies by spot", freq_a), ("Predictor", la)):
-        report.append(f"| {name} | {x.mean():.3f} | {nll(name, x, ~plur)} | {nll(name, x, plur)} |")
+        report.append(f"| {name} | {wmean(x, w_te):.3f} | {nll(name, x, ~plur)} | {nll(name, x, plur)} |")
     report += ["", "## Hole cards given the action (held out, rows with known cards)", "",
                "| Model | All | HandHQ (shown down) | Pluribus (all cards) |", "|---|---|---|---|"]
     for name, x in (("Uniform over unblocked combos", uni_r), ("Class frequencies by street and action", freq_r),
                     ("Predictor", lr_k)):
-        report.append(f"| {name} | {x.mean():.3f} | {nll(name, x, ~plur_k)} | {nll(name, x, plur_k)} |")
+        report.append(f"| {name} | {wmean(x, w_te_k):.3f} | {nll(name, x, ~plur_k)} | {nll(name, x, plur_k)} |")
     report += ["", "## Folds: real players against the bot's assumptions (test split)", ""]
     report += fold_comparisons(data, te, pfold)
     report += ["", "## Strength of aggressive lines (all tracked lines)", ""]
