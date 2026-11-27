@@ -9,8 +9,8 @@ picks from a mixed strategy; it was trained by self-play PPO. On the river, when
 players remain, a CFR solver re-solves the rest of the hand from both players' ranges
 and leans toward the opponent's observed tendencies as evidence accumulates.
 
-This folder is separate from the three-card tournament bot in the rest of the
-repository and shares no code with it.
+This folder is separate from the three-card tournament bot in `no-limit-2026/` and
+shares no code with it. Commands in this README run from the repository root.
 
 ## The game and the objective
 
