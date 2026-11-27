@@ -98,7 +98,7 @@ RANGES = {
                 push=(0.40, 0.60), read=(0.5, 0.75), margin=(-0.03, 0.01), value=(0.55, 0.62),
                 raise_value=(0.74, 0.82), bluff=(1.1, 1.6), cbet=(0.6, 1.0), trap=(0.05, 0.2),
                 size=(0.5, 1.0), polar=(0.3, 1.0), adapt=(0.4, 0.9)),
-    "nit": dict(open_scale=(0.15, 0.45), limp=(0.1, 0.6), open_bb=(2.5, 4.0), defend_scale=(0.2, 0.5),
+    "nit": dict(open_scale=(0.08, 0.4), limp=(0.1, 0.6), open_bb=(2.5, 4.0), defend_scale=(0.2, 0.5),
                 threebet_scale=(0.2, 0.5), allin_call=(0.03, 0.08), pushfold=0.0, push_bb=(5, 10),
                 push=(0.10, 0.20), read=(0.85, 1.0), margin=(0.03, 0.08), value=(0.68, 0.78),
                 raise_value=(0.85, 0.92), bluff=(0.05, 0.3), cbet=(0.0, 0.3), trap=(0.1, 0.3),
@@ -442,16 +442,24 @@ class PopBot(Bot):
         read = self.p.read  # we read others' sizes, and expect ours to be read, the same way
         if kind == "raise":
             r = added / max(1, pot_before)
-            q = 0.5 / (1.0 + read * r)
+            # value: the top q of the range, smaller for a larger bet as far as sizes are read
+            # (read 0 leaves the range whole); bluffs: the bottom of the range in the share a
+            # balanced bettor of that size would have, more for opponents who bet a lot
+            q = (0.5 / (1.0 + r)) ** read
             if st.get("raises_street", 0) >= 1:
-                q *= 0.6
-            eps = 0.04 * (np.clip(self.aggression(seat) / REF_AGG, 0.3, 3.0) ** self.p.adapt if seat != o.seat else 1.0)
-            keep = soft_top(rank, q, TAU_POST) + 0.6 * fd * (street < 3)
-            w[seat] = weights * np.clip(eps + (1 - eps) * keep, 0.0, 1.0)
+                q *= 0.6 ** read
+            agg = float(np.clip(self.aggression(seat) / REF_AGG, 0.3, 3.0)) ** self.p.adapt if seat != o.seat else 1.0
+            # bluffs per value hand: the balanced r / (1 + r), discounted for large sizes, which
+            # players bluff with far less often than balance would have them
+            alpha = r / (1.0 + r) * (1.3 if street < 3 else 1.0) / (1.0 + 0.3 * r)
+            beta = float(np.clip(alpha * q / 0.35 * agg, 0.01, 1.0))
+            keep = (soft_top(rank, q, TAU_POST) + beta * (1.0 - soft_top(rank, 0.65, TAU_POST))
+                    + 0.6 * fd * (street < 3) + 0.1 * q + 0.005)
+            w[seat] = weights * np.clip(keep, 0.0, 1.0)
             st["raises_street"] = st.get("raises_street", 0) + 1
         elif kind == "call":
             r = added / max(1, pot_before - added)
-            cont = (1.0 / (1.0 + r)) ** max(read, 0.1)
+            cont = (1.0 / (1.0 + r)) ** read
             keep = soft_top(rank, cont, TAU_POST) + 0.8 * fd * (street < 3)
             w[seat] = weights * np.clip(keep, 0.0, 1.0) * (1.0 - 0.3 * soft_top(rank, 0.05, TAU_POST))
         elif kind == "check":
@@ -573,13 +581,17 @@ class PopBot(Bot):
         outs = straight_outs(o.hole, board) if not river else 0
         fd = bool(flush_draws(board)[C.COMBO_INDEX[o.hole[0], o.hole[1]]]) if not river else False
         strong_draw = fd or outs >= 2
-        hit = 0.0
+        hit, overs_hit = 0.0, 0.0
         if not river:
             two = o.street == 1
             hit = ((0.50 if two else 0.30) if fd and outs >= 2 else (0.35 if two else 0.19) if fd
                    else (0.31 if two else 0.17) if outs >= 2 else (0.16 if two else 0.09) if outs == 1 else 0.0)
+            if E.category(mine) == 0:  # no pair yet: overcards to the board can pair up
+                top = max(c >> 2 for c in board)
+                overs = sum(1 for c in o.hole if c >> 2 > top)
+                overs_hit = {0: 0.0, 1: 0.12, 2: 0.24}[overs] * (1.0 if two else 0.5)
         vuln = {1: 0.12, 2: 0.06, 3: 0.0}[o.street] * (1 - made)
-        eq = made * (1 - vuln) + (1 - made) * hit * 0.85
+        eq = made * (1 - vuln) + (1 - made) * (hit * 0.85 + overs_hit * 0.5)
         fold = self.fold_rate(opps)
         exploit = float(np.clip((fold / REF_FOLD) ** (1.5 * p.adapt), 0.3, 2.5))
         value_need = p.value - 0.08 * p.adapt * (REF_FOLD - fold) / REF_FOLD + 0.03 * (len(opps) - 1)

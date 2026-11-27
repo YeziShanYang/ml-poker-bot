@@ -9,8 +9,11 @@ they do in a Chipzen match. Session types:
 - pool:  one seat is the current policy, the others are past checkpoints.
 - field: one seat is the current policy, the others are rule bots in assorted
          styles, and with `phh_share` some seats are the real-player bot built from
-         the PHH predictor (`phh_bot.py`). The independent rival is not used here; it
-         is kept for evaluation.
+         the PHH predictor (`phh_bot.py`). With `population`, the rule bots are instead
+         range-tracking players drawn from `field/population.py`, and each other seat
+         is a past checkpoint with probability `mix_pool`, so one table mixes regulars,
+         weak players and earlier policies. The independent rival and the bots modeled
+         on the Chipzen field are not used here; they are kept for evaluation.
 
 Decisions go through the production path: the engine's wire payload, the SDK's
 `GameState.from_turn_request`, `nlhe.obs.observe`, `nlhe.features.encode` and the
@@ -19,7 +22,16 @@ NumPy transformer, batched across tables. Actions are sampled from the policy.
 With `tilt`, each past-checkpoint opponent gets a personality fixed for the session:
 logit offsets on folding and on aggression, an honesty term that ties aggression to
 hand strength (negative: bluff-heavy; positive: bets only good hands) and a sizing
-preference. Only non-learner seats are tilted, so PPO stays on-policy. With
+preference. With `tilt_extreme`, that share of personalities is drawn from extreme
+types instead (a nit who folds all but strong hands, a station, a maniac), which the
+normal draw almost never reaches. Only non-learner seats are tilted, so PPO stays
+on-policy.
+
+The learner's view of its opponents' match tendencies can be degraded per session, so
+the policy does not lean on statistics that may be missing or wrong: with probability
+`tendency_dropout` it sees the no-history values all session, and with probability
+`tendency_noise` each opponent's rates carry a fixed logit offset (standard deviation
+`tendency_noise_sd`) for the session, like a consistent misread. With
 `record_range`, heads-up decisions also store the opponent's actual cards and the
 match memory, the training data for the range model.
 
@@ -84,6 +96,14 @@ DEFAULT_CFG = {
     "deep_share": 0.0,  # share of sessions at a common depth around 100 bb (40-250); see session_stacks
     "phh_share": 0.0,  # share of field seats taken by the PHH real-player bot (field/phh.py)
     "phh_model": None,  # bytes of the PHH predictor export (.npz) for those seats
+    "population": False,  # field seats are field/population.py players (not the style bots)
+    "pop_weights": None,  # {archetype: weight} for those seats; None: population.DEFAULT_WEIGHTS
+    "mix_pool": 0.0,  # with population: chance each other field seat is a past checkpoint instead
+    "p_six": None,  # chance a multiway session has six seats (the rest 3-5); None: 3-6 uniform
+    "tilt_extreme": 0.0,  # share of tilted opponents drawn from extreme personalities
+    "tendency_dropout": 0.0,  # per learner seat and session: sees no-history tendencies
+    "tendency_noise": 0.0,  # per learner seat and session: fixed logit noise on each opponent's rates
+    "tendency_noise_sd": 0.6,
 }
 PRIV_DIM = 2
 PRIV_SAMPLES = 128
@@ -155,10 +175,47 @@ def update_field_ema(ema, results, decay=0.9, names=FIELD_NAMES):
     return out
 
 
-def sample_tilt(rng):
+EXTREME_TILTS = {  # (fold, aggression, honesty) ranges; sizing stays normal
+    "nit": ((2.5, 5.0), (-1.0, 0.5), (1.0, 3.0)),
+    "station": ((-5.0, -2.5), (-2.5, -0.5), (-0.5, 1.0)),
+    "maniac": ((-2.5, -0.5), (1.5, 3.5), (-2.0, 0.5)),
+}
+
+
+def sample_tilt(rng, extreme=0.0):
     """(fold offset, aggression offset, honesty, sizing preference) for one opponent."""
+    if extreme > 0 and rng.random() < extreme:
+        kind = ("nit", "nit", "station", "maniac")[int(rng.integers(4))]  # half are nits, as on Chipzen 6-max
+        (f0, f1), (a0, a1), (h0, h1) = EXTREME_TILTS[kind]
+        return (float(rng.uniform(f0, f1)), float(rng.uniform(a0, a1)), float(rng.uniform(h0, h1)),
+                float(rng.normal(0, 0.7)))
     return (float(rng.normal(0, 0.8)), float(rng.normal(0, 0.8)), float(rng.normal(0, 1.5)),
             float(rng.normal(0, 0.7)))
+
+
+def _logit(p):
+    p = np.clip(p, 1e-3, 1 - 1e-3)
+    return np.log(p / (1 - p))
+
+
+def learner_view(tracker, o, view):
+    """(mean tendencies, per-seat rows) the learner sees at decision `o` under its session view:
+    None (true statistics), "drop" (no-history values) or {seat: logit offsets on the rates}."""
+    if view == "drop":
+        return F.DEFAULT_OPPONENT.copy(), None
+    seats = tracker.seat_rows([s for s in o.live if s != o.seat])
+    if view is None:
+        return tracker.features(opponents_in_hand(o)), seats
+    from nlhe.opponents import N_FEATURES
+    n_rates = N_FEATURES - 1
+    for s, row in seats.items():
+        off = view.get(s)
+        if off is not None:
+            row[:n_rates] = 1.0 / (1.0 + np.exp(-(_logit(row[:n_rates]) + off)))
+    opps = opponents_in_hand(o)
+    mean = (np.mean([seats[s][:N_FEATURES] for s in opps], axis=0).astype(np.float32) if opps
+            else F.DEFAULT_OPPONENT.copy())
+    return mean, seats
 
 
 def apply_tilt(logits, eq_hu, tilt):
@@ -230,7 +287,7 @@ class Store:
     """Training samples from learner decisions, with GAE filled in at hand end."""
 
     def __init__(self):
-        self.cols = {k: [] for k in ("mask", "act", "logp", "value", "street")}
+        self.cols = {k: [] for k in ("mask", "act", "logp", "value", "street", "players")}
         self.adv = []
         self.ret = []
         self.done = 0
@@ -252,7 +309,7 @@ class Store:
         for k, v in row.items():
             r.setdefault(k, []).append(v)
 
-    def add(self, inputs, mask, act, logp, value, street, priv=None):
+    def add(self, inputs, mask, act, logp, value, street, priv=None, players=2):
         """`inputs`: the learner's model inputs by name (transformer or hand-query);
         `priv`: privileged features, stored for the privileged value head's training."""
         c = self.cols
@@ -267,6 +324,7 @@ class Store:
         c["logp"].append(logp)
         c["value"].append(value)
         c["street"].append(street)
+        c["players"].append(players)
         if priv is not None:
             c.setdefault("priv", []).append(priv)
         self.adv.append(0.0)
@@ -329,7 +387,12 @@ class Session:
         kind = "self" if u < cfg["p_self"] else ("pool" if u < cfg["p_self"] + cfg["p_pool"] else "field")
         if kind == "pool" and n_pool == 0:
             kind = "self"
-        n = 2 if rng.random() < cfg["p_heads_up"] else int(rng.integers(3, 7))
+        if rng.random() < cfg["p_heads_up"]:
+            n = 2
+        elif cfg.get("p_six") is not None:
+            n = 6 if rng.random() < cfg["p_six"] else int(rng.integers(3, 6))
+        else:
+            n = int(rng.integers(3, 7))
         self.n, self.kind = n, kind
         self.sb, self.bb = cfg["small_blind"], cfg["big_blind"]
         self.stacks = session_stacks(rng, n, self.bb, cfg.get("deep_share", 0.0))
@@ -347,6 +410,15 @@ class Session:
             elif kind == "pool":
                 self.agents.append(("P", int(rng.integers(n_pool))))
                 self.names.append("pool")
+            elif cfg.get("population") and n_pool and rng.random() < cfg.get("mix_pool", 0.0):
+                self.agents.append(("P", int(rng.integers(n_pool))))
+                self.names.append("pool")
+            elif cfg.get("population"):
+                from field.population import PopBot
+                bot = PopBot.sample(rng, seed * 31 + s, weights=cfg.get("pop_weights"))
+                bot.on_match_start({"game_config": {"big_blind": self.bb}})
+                self.agents.append(("B", bot))
+                self.names.append(f"pop_{bot.archetype}")
             elif cfg.get("phh_model") is not None and rng.random() < cfg.get("phh_share", 0.0):
                 from training.phh_bot import PhhBot, load_model
                 bot = PhhBot(load_model(cfg["phh_model"]), seed=seed * 31 + s)
@@ -364,7 +436,19 @@ class Session:
         if cfg.get("tilt"):
             for s, (kind_s, _) in enumerate(self.agents):
                 if kind_s == "P":
-                    self.tilts[s] = sample_tilt(rng)
+                    self.tilts[s] = sample_tilt(rng, cfg.get("tilt_extreme", 0.0))
+        # how each learner seat sees its opponents' tendencies this session (learner_view)
+        self.views = {}
+        for s, (kind_s, _) in enumerate(self.agents):
+            if kind_s != "L":
+                continue
+            u = rng.random()
+            if u < cfg.get("tendency_dropout", 0.0):
+                self.views[s] = "drop"
+            elif u < cfg.get("tendency_dropout", 0.0) + cfg.get("tendency_noise", 0.0):
+                from nlhe.opponents import N_FEATURES
+                sd = cfg.get("tendency_noise_sd", 0.6)
+                self.views[s] = {t: rng.normal(0, sd, N_FEATURES - 1) for t in range(n) if t != s}
         keep_memory = cfg.get("record_range") or cfg.get("range_model") is not None
         self.memory = MatchMemory(tables().preflop) if keep_memory else None
         self.calibrators = {}  # observer seat -> ReadCalibrator, as each bot keeps its own
@@ -405,6 +489,9 @@ class Session:
         if self.kind == "self":
             store.record("self", 0.0, adjusted)
         self.tracker.update(hand.history)
+        for kind_s, ref in self.agents:
+            if kind_s == "B" and hasattr(ref, "observe_hand"):
+                ref.observe_hand(hand.history)
         if self.memory is not None:
             self.memory.update(hand.result, hand.dealer, -1, self.bb,
                                board=[C.name(c) for c in hand.full_board])
@@ -532,8 +619,11 @@ def rollout(job):
                                              dealer_seat=hand.dealer)
             obs.append(observe(gs, sess.bb))
         eq = F.equity_batch([F.equity_request(o) for o in obs], tables(), rng)
-        enc_opp = [sess.tracker.features(opponents_in_hand(o)) for o, sess in zip(obs, pending)]
-        enc = [F.encode(o, e[0], e[1], f) for o, e, f in zip(obs, eq, enc_opp)]
+        views = [learner_view(sess.tracker, o, sess.views.get(sess.hand.actor))
+                 if sess.agents[sess.hand.actor][0] == "L" else
+                 (sess.tracker.features(opponents_in_hand(o)), None) for o, sess in zip(obs, pending)]
+        enc_opp = [v[0] for v in views]
+        enc = [F.encode(o, e[0], e[1], v[0], seats=v[1]) for o, e, v in zip(obs, eq, views)]
         if range_model is not None:
             users = [j for j, sess in enumerate(pending) if sess.agents[sess.hand.actor][0] != "B"]
             if users:
@@ -591,7 +681,7 @@ def rollout(job):
                             store.add_range(enc[j], o.street, row)
                     k = store.add({nm: inputs[c][r] for c, nm in enumerate(names)}, masks[r], a,
                                   float(np.log(max(probs[r, a], 1e-12))), float(values[r]), o.street,
-                                  None if priv is None else priv[r])
+                                  None if priv is None else priv[r], players=len(o.live))
                     if cfg.get("record_query"):
                         board, pub, _, _, _ = public_inputs(o, enc_opp[j])
                         store.add_query({

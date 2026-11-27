@@ -146,6 +146,14 @@ def action_mix(data):
     return out
 
 
+def players_mix(data):
+    """Share of learner decisions by players dealt into the hand."""
+    if "players" not in data or not len(data["players"]):
+        return {}
+    counts = np.bincount(data["players"].astype(np.int64), minlength=7)
+    return {str(k): round(float(counts[k]) / len(data["players"]), 3) for k in range(2, 7) if counts[k]}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
@@ -194,6 +202,21 @@ def main():
                     help="PHH predictor export (.npz): adds the real-player bot to field sessions")
     ap.add_argument("--phh-share", type=float, default=0.0,
                     help="share of field-bot seats played by the PHH real-player bot")
+    ap.add_argument("--population", action="store_true",
+                    help="field seats are range-tracking players from field/population.py, not the style bots")
+    ap.add_argument("--pop-weights", default=None,
+                    help="archetype weights for population seats, e.g. nit=0.4,reg=0.2 (others keep defaults)")
+    ap.add_argument("--mix-pool", type=float, default=0.0,
+                    help="with --population: chance each other field seat is a past checkpoint")
+    ap.add_argument("--p-six", type=float, default=None,
+                    help="chance a multiway session has six seats (the rest 3-5); default 3-6 uniform")
+    ap.add_argument("--tilt-extreme", type=float, default=0.0,
+                    help="share of tilted opponents with extreme personalities (nit, station, maniac)")
+    ap.add_argument("--tendency-dropout", type=float, default=0.0,
+                    help="chance per learner seat and session of seeing no-history opponent tendencies")
+    ap.add_argument("--tendency-noise", type=float, default=0.0,
+                    help="chance per learner seat and session of fixed logit noise on opponents' rates")
+    ap.add_argument("--tendency-noise-sd", type=float, default=0.6)
     ap.add_argument("--range-model", default=None,
                     help="range-model .npz: heads-up decisions get range-read features")
     ap.add_argument("--tilt", action="store_true",
@@ -267,6 +290,8 @@ def main():
     rng = np.random.default_rng(args.seed)
     range_bytes = Path(args.range_model).read_bytes() if args.range_model else None
     phh_bytes = Path(args.phh_model).read_bytes() if args.phh_model else None
+    pop_weights = ({k: float(v) for k, v in (kv.split("=") for kv in args.pop_weights.split(","))}
+                   if args.pop_weights else None)
     ctx = mp.get_context("spawn")
     run_start = time.time()
     last_it = saved_it = None
@@ -281,7 +306,11 @@ def main():
             cfg = {"tables": args.tables, "p_self": args.p_self, "p_pool": args.p_pool,
                    "p_heads_up": args.p_heads_up, "tilt": args.tilt, "range_model": range_bytes,
                    "field_weights": field_weights, "privileged": args.privileged_critic,
-                   "deep_share": args.deep_stacks, "phh_share": args.phh_share, "phh_model": phh_bytes}
+                   "deep_share": args.deep_stacks, "phh_share": args.phh_share, "phh_model": phh_bytes,
+                   "population": args.population, "pop_weights": pop_weights, "mix_pool": args.mix_pool,
+                   "p_six": args.p_six, "tilt_extreme": args.tilt_extreme,
+                   "tendency_dropout": args.tendency_dropout, "tendency_noise": args.tendency_noise,
+                   "tendency_noise_sd": args.tendency_noise_sd}
             jobs = [(weights, chosen, int(rng.integers(2**31)), args.samples, cfg)
                     for _ in range(args.workers)]
             results = workers.map(rollout, jobs)
@@ -312,6 +341,7 @@ def main():
                 "adv_std": round(float(data["adv"].std()), 4),  # before normalization
                 "results": summarize_stats([r[1] for r in results]),
                 "mix": action_mix(data),
+                "players": players_mix(data),
             }
             if args.field_adaptive:
                 record["field_weights"] = {k: round(v, 3) for k, v in field_weights.items()}

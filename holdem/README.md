@@ -298,17 +298,48 @@ at table B. At table A it played 70% of hands and folded to 18% of all-ins (v3: 
 48%). The PHH bot folds to 15% of postflop all-ins, so overbets paid against it. The
 candidate was not shipped.
 
-### Self-play-only run (`training/selfplay_only.sh`)
+### v5 runs (`training/v5.sh`)
 
 The sizing run's candidate gained against the rule bots it trained with and lost
-against every opponent held out of training. This run keeps that run's setup (seven
-actions, the privileged critic, deep-stack sessions, the same starting pool and its
-range model) and drops the rule bots and the PHH bot. Half of the sessions are
-self-play, and half are against past policies, each given a personality for the session
-(`--tilt`). PPO runs for 10 hours. The evaluation is the sizing run's with the guards
-off, plus both Chipzen-like 6-max tables. `sim/v4_report.py` treats rival cash and the
-Chipzen-like tables as held-out tests, and a candidate clearly worse on any of them is
-not recommended.
+against every opponent held out of training. The style bots call by equity against
+random hands, so a tight style bot pays off a shove of many times the pot, and the
+policy learned to limp and then overbet tight players. With the policy's tendency
+inputs held at their no-history values (`--default-tendencies`, guards off), v3's first
+place at the Chipzen-like tables rose from 28.3% to 61.8% at table A (+33.5 ± 3.8
+points) and from 28.7% to 35.5% at table B (+6.8 ± 3.7).
+
+`v5.sh` trains one policy for both formats (`MODE=shared`): it reads the table size and
+the occupied seats, so the same weights play heads-up and 6-max. `MODE=hu` and
+`MODE=6max` train a specialist for one format instead. Against the shipped policy's
+training it changes:
+
+- Rule-bot seats are the range-tracking population in `field/population.py`
+  (`--population`). Each bot keeps a range for every player in the hand, narrows it by
+  position, action and bet size, decides by equity against those ranges, bluffs in
+  proportion to its value bets, and adjusts to the statistics it has seen. Seven
+  archetypes (regular, loose-aggressive, nit, overbettor, station, maniac, limper) are
+  parameter ranges of the same engine, drawn per bot. The style bots, the SDK bots, the
+  rival and the Chipzen-like bots are all kept out of training and evaluated.
+- The state vector has one block per opponent seat (`features.seat_features`), learned
+  from zero weights.
+- In a fifth of sessions the learner sees no-history tendencies (`--tendency-dropout`),
+  and in another fifth each opponent's rates carry a fixed logit offset for the session
+  (`--tendency-noise`).
+- A quarter of the past policies' personalities are extreme (`--tilt-extreme`): nits that
+  fold all but strong hands, stations and maniacs.
+- Half the sessions are multiway, and 70% of those start six-handed (`--p-six`). Each
+  non-learner seat at a population table is a past policy with probability 0.3
+  (`--mix-pool`), so one table mixes regulars, weak players and earlier policies. The
+  population leans toward nits, as the Chipzen 6-max field does.
+
+PPO runs for 12 hours from the shipped weights, widened to seven actions and the
+per-seat inputs. The evaluation plays the candidate and the shipped policy, both in the
+shipped configuration with the guards off, on identical seeds: heads-up freezeouts
+against the field, rival cash, the 6-seat freezeouts and both Chipzen-like tables. `sim/v4_report.py` treats rival cash and the Chipzen-like
+tables as held-out tests, and a candidate clearly worse on any of them is not
+recommended.
+
+`ppo.py` logs the share of learner decisions by players dealt in.
 
 ## Range model
 
