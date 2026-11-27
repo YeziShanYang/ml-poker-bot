@@ -137,6 +137,12 @@ def make(name, seed=0):
     if name == "phh":  # the real-player bot from the PHH predictor ($PHH_MODEL or the default export)
         from training.phh_bot import PhhBot
         return PhhBot(seed=seed)
+    if name.startswith("x:"):  # any bot module in field/ with make(seed=...), e.g. x:ehs_bot
+        import importlib
+        return importlib.import_module(f"field.{name[2:]}").make(seed=seed)
+    if name.startswith("pop_"):  # training population (field/population.py), e.g. pop_reg
+        from field.population import make as make_pop
+        return make_pop(name[4:], seed=seed)
     if name in ("znit", "zreg", "zstation"):  # Chipzen 6-max field models (field/chipzen_field.py)
         from field.chipzen_field import ChipzenBot
         return ChipzenBot(name, seed=seed)
