@@ -1,9 +1,5 @@
 # ML Poker Bot
 
-## Introduction
-
-<!-- Introduction: to be written by the owner -->
-
 ## Layout
 
 Two poker bots for different games. They share no code, and each folder has its own
