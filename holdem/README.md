@@ -298,6 +298,18 @@ at table B. At table A it played 70% of hands and folded to 18% of all-ins (v3: 
 48%). The PHH bot folds to 15% of postflop all-ins, so overbets paid against it. The
 candidate was not shipped.
 
+### Self-play-only run (`training/selfplay_only.sh`)
+
+The sizing run's candidate gained against the rule bots it trained with and lost
+against every opponent held out of training. This run keeps that run's setup (seven
+actions, the privileged critic, deep-stack sessions, the same starting pool and its
+range model) and drops the rule bots and the PHH bot. Half of the sessions are
+self-play, and half are against past policies, each given a personality for the session
+(`--tilt`). PPO runs for 10 hours. The evaluation is the sizing run's with the guards
+off, plus both Chipzen-like 6-max tables. `sim/v4_report.py` treats rival cash and the
+Chipzen-like tables as held-out tests, and a candidate clearly worse on any of them is
+not recommended.
+
 ## Range model
 
 `bot/nlhe/range_model.py` predicts one opponent's hole cards. Its input is the

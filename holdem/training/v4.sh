@@ -186,7 +186,7 @@ for tag in cand base; do
 done
 
 # 7. report
-$PY holdem/sim/v4_report.py "$E" --out "$OUT/report.md" \
+$PY holdem/sim/v4_report.py "$E" --out "$OUT/report.md" --guards \
     --extra "$OUT/phh_bot_stats.txt" "$OUT/range_comparison.txt" "$OUT/policy_summary.txt" > /dev/null
 log "report: $(grep -A 2 '## Recommendation' "$OUT/report.md" | tail -n 1)"
 log "done"
