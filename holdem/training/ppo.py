@@ -217,6 +217,15 @@ def main():
     ap.add_argument("--tendency-noise", type=float, default=0.0,
                     help="chance per learner seat and session of fixed logit noise on opponents' rates")
     ap.add_argument("--tendency-noise-sd", type=float, default=0.6)
+    ap.add_argument("--persist-sessions", action="store_true",
+                    help="workers keep their tables across iterations, so sessions run to their full length")
+    ap.add_argument("--freezeout", type=float, default=0.0,
+                    help="share of sessions that are freezeouts on Chipzen's escalating blind schedule")
+    ap.add_argument("--freezeout-level-hands", type=int, default=20, help="hands per blind level in freezeouts")
+    ap.add_argument("--agent-bots", default=None,
+                    help="comma-separated bot modules in field/ that take some population seats, e.g. ehs_bot,exploit_bot")
+    ap.add_argument("--agent-share", type=float, default=0.0,
+                    help="with --population and --agent-bots: share of population seats taken by those bots")
     ap.add_argument("--range-model", default=None,
                     help="range-model .npz: heads-up decisions get range-read features")
     ap.add_argument("--tilt", action="store_true",
@@ -310,7 +319,10 @@ def main():
                    "population": args.population, "pop_weights": pop_weights, "mix_pool": args.mix_pool,
                    "p_six": args.p_six, "tilt_extreme": args.tilt_extreme,
                    "tendency_dropout": args.tendency_dropout, "tendency_noise": args.tendency_noise,
-                   "tendency_noise_sd": args.tendency_noise_sd}
+                   "tendency_noise_sd": args.tendency_noise_sd, "persist": args.persist_sessions,
+                   "freezeout": args.freezeout, "freezeout_level_hands": args.freezeout_level_hands,
+                   "agent_bots": tuple(args.agent_bots.split(",")) if args.agent_bots else None,
+                   "agent_share": args.agent_share}
             jobs = [(weights, chosen, int(rng.integers(2**31)), args.samples, cfg)
                     for _ in range(args.workers)]
             results = workers.map(rollout, jobs)

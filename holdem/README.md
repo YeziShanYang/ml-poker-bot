@@ -318,8 +318,19 @@ training it changes:
   position, action and bet size, decides by equity against those ranges, bluffs in
   proportion to its value bets, and adjusts to the statistics it has seen. Seven
   archetypes (regular, loose-aggressive, nit, overbettor, station, maniac, limper) are
-  parameter ranges of the same engine, drawn per bot. The style bots, the SDK bots, the
-  rival and the Chipzen-like bots are all kept out of training and evaluated.
+  parameter ranges of the same engine, drawn per bot. With `AGENT_BOTS`, a share of those
+  seats go to other rule bots in `field/`, each built on a different method. The style
+  bots, the SDK bots, the rival and the Chipzen-like bots are all kept out of training
+  and evaluated.
+- Workers keep their tables from one PPO iteration to the next (`--persist-sessions`).
+  Each iteration used to start fresh tables and stop once it had its learner decisions,
+  so 91% of training decisions came from the first 20 hands of a session and none from
+  past hand 50, while live matches run for hundreds of hands. With the tables kept,
+  40% came from the first 20 hands over the first eight iterations and the deepest hand
+  reached 283.
+- 60% of sessions are freezeouts (`--freezeout`): equal stacks around 100 big blinds,
+  Chipzen's blind schedule, play until one player has every chip. The reward is still
+  chips per hand.
 - The state vector has one block per opponent seat (`features.seat_features`), learned
   from zero weights.
 - In a fifth of sessions the learner sees no-history tendencies (`--tendency-dropout`),

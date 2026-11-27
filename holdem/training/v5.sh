@@ -14,6 +14,13 @@
 #     (--tendency-dropout) or a fixed logit misread per opponent (--tendency-noise).
 #   - Past policies get personalities, a quarter of them extreme (--tilt-extreme): nits that
 #     fold all but strong hands, stations and maniacs.
+#   - Workers keep their tables across iterations (--persist-sessions). Before, every
+#     iteration started fresh tables and 91% of training decisions came from a session's
+#     first 20 hands, so long matches and confident opponent statistics were never trained.
+#   - 60% of sessions are freezeouts at about 100 big blinds on Chipzen's blind schedule,
+#     played until one player has every chip (--freezeout). The reward is still chips per hand.
+#   - Optionally (AGENT_BOTS), a share of population seats are other rule bots from field/,
+#     each built on its own method.
 #   - shared and 6max: most multiway sessions start six-handed (--p-six) and population seats
 #     are often replaced by past policies (--mix-pool), so tables mix regulars, weak players
 #     and policies. shared: half the sessions are heads-up.
@@ -47,6 +54,9 @@ P_POOL=${P_POOL:-0.30}  # the rest of the sessions are population tables
 DROPOUT=${DROPOUT:-0.2}
 NOISE=${NOISE:-0.2}
 EXTREME=${EXTREME:-0.25}
+FREEZEOUT=${FREEZEOUT:-0.6}
+AGENT_BOTS=${AGENT_BOTS:-}       # e.g. ehs_bot,exploit_bot,sim_bot (modules in holdem/field/)
+AGENT_SHARE=${AGENT_SHARE:-0.35}  # share of population seats they take when set
 CHUNKS=${CHUNKS:-32}
 EVAL_SEED=${EVAL_SEED:-4200}
 Z6_SEED=${Z6_SEED:-6000}
@@ -71,15 +81,17 @@ mkdir -p "$OUT"
 log() { echo "[$(date '+%m-%d %H:%M:%S')] $*" | tee -a "$OUT/summary.txt"; }
 done_() { [ -f "$OUT/$1.done" ]; }
 mark() { touch "$OUT/$1.done"; }
-log "start: mode $MODE, seed $SEED, cpus $CPUS, workers $WORKERS, torch threads $TORCH_THREADS, out $OUT"
+log "start: mode $MODE, seed $SEED, agent bots ${AGENT_BOTS:-none}, cpus $CPUS, workers $WORKERS, torch threads $TORCH_THREADS, out $OUT"
 
 # 1. policy
 if ! done_ policy; then
     pool=$(for f in $POOL_FILES; do [ -f "$f" ] && echo "$f"; done | paste -sd, -)
     weights=(); [ -n "$POP_WEIGHTS" ] && weights=(--pop-weights "$POP_WEIGHTS")
+    agents=(); [ -n "$AGENT_BOTS" ] && agents=(--agent-bots "$AGENT_BOTS" --agent-share "$AGENT_SHARE")
     common=(--out "$OUT/policy" --n-actions 7 --privileged-critic --range-model "$RANGE" --deep-stacks "$DEEP"
             --p-self "$P_SELF" --p-pool "$P_POOL" --p-heads-up "$P_HU" ${FORMAT[@]+"${FORMAT[@]}"}
-            --population --mix-pool "$MIX_POOL" ${weights[@]+"${weights[@]}"}
+            --population --mix-pool "$MIX_POOL" ${weights[@]+"${weights[@]}"} ${agents[@]+"${agents[@]}"}
+            --persist-sessions --freezeout "$FREEZEOUT"
             --tilt --tilt-extreme "$EXTREME" --tendency-dropout "$DROPOUT" --tendency-noise "$NOISE"
             --pool-size 40 --snapshot 5 --workers "$WORKERS" --samples "$PPO_SAMPLES" --tables "$PPO_TABLES"
             --lr 0.0002 --lr-end 0.00005 --entropy-start 0.008 --entropy-end 0.003 --iters 100000

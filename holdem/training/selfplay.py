@@ -3,7 +3,17 @@
 Each worker keeps a set of tables. A table is a session: the same agents play
 20-150 hands with stacks carrying over (a fresh session starts when someone busts
 or the session ends), so the opponent-tendency features build up over hands as
-they do in a Chipzen match. Session types:
+they do in a Chipzen match. With `freezeout`, that share of sessions are freezeouts
+instead: equal stacks around 100 big blinds, Chipzen's blind schedule (raised every
+`freezeout_level_hands` hands), played until one player holds every chip.
+
+With `persist`, a worker keeps its tables from one rollout call (one PPO iteration)
+to the next; a hand still in progress when the call ends is dropped and the session
+resumes with a new hand. Without it every call starts fresh tables, and since a call
+ends once it has its learner decisions, sessions rarely got past their 20th hand:
+the learner almost never saw the long matches, confident opponent statistics or late
+blind levels it meets live. Past-checkpoint seats keep their personality across
+calls, but the checkpoint behind them is redrawn each call. Session types:
 
 - self:  every seat is the current policy; every decision is a training sample.
 - pool:  one seat is the current policy, the others are past checkpoints.
@@ -12,8 +22,13 @@ they do in a Chipzen match. Session types:
          the PHH predictor (`phh_bot.py`). With `population`, the rule bots are instead
          range-tracking players drawn from `field/population.py`, and each other seat
          is a past checkpoint with probability `mix_pool`, so one table mixes regulars,
-         weak players and earlier policies. The independent rival and the bots modeled
-         on the Chipzen field are not used here; they are kept for evaluation.
+         weak players and earlier policies. With `agent_bots`, a share `agent_share`
+         of those rule-bot seats are bots from the named modules in `field/` instead
+         (each with `make(seed=...)`). The independent rival and the bots modeled on
+         the Chipzen field are not used here; they are kept for evaluation.
+
+Rule bots get the hooks the evaluation harness sends (match start with their seat,
+round start, round result), so they track the table the same way in both.
 
 Decisions go through the production path: the engine's wire payload, the SDK's
 `GameState.from_turn_request`, `nlhe.obs.observe`, `nlhe.features.encode` and the
@@ -104,7 +119,15 @@ DEFAULT_CFG = {
     "tendency_dropout": 0.0,  # per learner seat and session: sees no-history tendencies
     "tendency_noise": 0.0,  # per learner seat and session: fixed logit noise on each opponent's rates
     "tendency_noise_sd": 0.6,
+    "persist": False,  # keep tables across rollout calls (see the module docstring)
+    "freezeout": 0.0,  # share of sessions that are freezeouts on Chipzen's blind schedule
+    "freezeout_level_hands": 20,
+    "agent_bots": None,  # module names in field/ for some rule-bot seats, e.g. ("ehs_bot", "exploit_bot")
+    "agent_share": 0.0,  # share of population seats taken by those bots
 }
+FREEZEOUT_DEPTH_BB, FREEZEOUT_SIGMA, FREEZEOUT_RANGE_BB = 100.0, 0.25, (50.0, 200.0)
+FREEZEOUT_MAX_HANDS = 1500  # a safety cap; Chipzen's levels end most matches far sooner
+_PERSISTED = {}  # per worker process: the tables kept across rollout calls
 PRIV_DIM = 2
 PRIV_SAMPLES = 128
 
@@ -394,8 +417,16 @@ class Session:
         else:
             n = int(rng.integers(3, 7))
         self.n, self.kind = n, kind
-        self.sb, self.bb = cfg["small_blind"], cfg["big_blind"]
-        self.stacks = session_stacks(rng, n, self.bb, cfg.get("deep_share", 0.0))
+        self.base_blinds = (cfg["small_blind"], cfg["big_blind"])
+        self.sb, self.bb = self.base_blinds
+        self.freezeout = rng.random() < cfg.get("freezeout", 0.0)
+        self.level_hands = int(cfg.get("freezeout_level_hands", 20))
+        if self.freezeout:
+            depth = float(np.clip(np.exp(rng.normal(np.log(FREEZEOUT_DEPTH_BB), FREEZEOUT_SIGMA)),
+                                  *FREEZEOUT_RANGE_BB))
+            self.stacks = [int(depth * self.bb)] * n
+        else:
+            self.stacks = session_stacks(rng, n, self.bb, cfg.get("deep_share", 0.0))
         learner = int(rng.integers(n))
         self.agents = []
         self.names = []
@@ -413,10 +444,14 @@ class Session:
             elif cfg.get("population") and n_pool and rng.random() < cfg.get("mix_pool", 0.0):
                 self.agents.append(("P", int(rng.integers(n_pool))))
                 self.names.append("pool")
+            elif cfg.get("population") and cfg.get("agent_bots") and rng.random() < cfg.get("agent_share", 0.0):
+                from field.styles import make
+                name = cfg["agent_bots"][int(rng.integers(len(cfg["agent_bots"])))]
+                self.agents.append(("B", make(f"x:{name}", seed * 31 + s)))
+                self.names.append(name)
             elif cfg.get("population"):
                 from field.population import PopBot
                 bot = PopBot.sample(rng, seed * 31 + s, weights=cfg.get("pop_weights"))
-                bot.on_match_start({"game_config": {"big_blind": self.bb}})
                 self.agents.append(("B", bot))
                 self.names.append(f"pop_{bot.archetype}")
             elif cfg.get("phh_model") is not None and rng.random() < cfg.get("phh_share", 0.0):
@@ -430,8 +465,13 @@ class Session:
                                    else int(rng.integers(len(FIELD_NAMES)))]
                 self.agents.append(("B", make_field_bot(name, seed * 31 + s, self.bb)))
                 self.names.append(name)
-        self.hands_left = int(rng.integers(*cfg["session_hands"]))
+        self.hands_left = FREEZEOUT_MAX_HANDS if self.freezeout else int(rng.integers(*cfg["session_hands"]))
         self.uid = seed
+        self._bot_hook_all("on_match_start", lambda s: {
+            "type": "match_start", "match_id": f"train_{seed}", "your_seat": s,
+            "seats": [{"seat": t, "display_name": f"seat{t}", "is_self": t == s} for t in range(n)],
+            "game_config": {"small_blind": self.sb, "big_blind": self.bb, "starting_stack": max(self.stacks),
+                            "num_players": n}})
         self.tilts = {}
         if cfg.get("tilt"):
             for s, (kind_s, _) in enumerate(self.agents):
@@ -465,18 +505,43 @@ class Session:
         label = others[0] if self.kind == "field" and len(others) == 1 else self.kind
         return f"{label}/{'hu' if self.n == 2 else 'multi'}"
 
+    def _bot_hook_all(self, hook, message):
+        """Call `hook(message(seat))` on every rule-bot seat; hook errors never stop training."""
+        for seat, (kind_s, ref) in enumerate(self.agents):
+            if kind_s == "B" and hasattr(ref, hook):
+                try:
+                    getattr(ref, hook)(message(seat))
+                except Exception:  # noqa: BLE001
+                    pass
+
     def alive(self):
         return self.hands_left > 0 and sum(1 for x in self.stacks if x > 0) >= 2
 
     def start_hand(self, rng):
         self.hand_number += 1
         self.hands_left -= 1
+        if self.freezeout:
+            from sim.harness import CHIPZEN_LEVELS, blinds_at
+            self.sb, self.bb = blinds_at(self.hand_number, *self.base_blinds, self.level_hands,
+                                         levels=CHIPZEN_LEVELS)
         self.hand = Hand(self.stacks, self.dealer, self.sb, self.bb, 0, rng.permutation(52),
                          self.hand_number)
         self.hand.bb = self.bb
         self.buffers = {}
         for cal in self.calibrators.values():
             cal.new_hand()
+        hand = self.hand
+        self._bot_hook_all("on_round_start", lambda s: {
+            "type": "round_start", "round_id": f"r_{hand.hand_number}", "round_number": hand.hand_number,
+            "state": hand.round_start_state(s)} if s in hand.hole else {"type": "round_start", "state": {}})
+
+    def abandon_hand(self):
+        """Drop an unfinished hand as if it had not been dealt (stacks and statistics unchanged)."""
+        if self.hand is not None and not self.hand.done:
+            self.hand = None
+            self.buffers = {}
+            self.hand_number -= 1
+            self.hands_left += 1
 
     def finish_hand(self, rng, store):
         hand = self.hand
@@ -489,9 +554,9 @@ class Session:
         if self.kind == "self":
             store.record("self", 0.0, adjusted)
         self.tracker.update(hand.history)
-        for kind_s, ref in self.agents:
-            if kind_s == "B" and hasattr(ref, "observe_hand"):
-                ref.observe_hand(hand.history)
+        self._bot_hook_all("on_round_result", lambda s: {
+            "type": "round_result", "round_id": f"r_{hand.hand_number}", "round_number": hand.hand_number,
+            "result": hand.result})
         if self.memory is not None:
             self.memory.update(hand.result, hand.dealer, -1, self.bb,
                                board=[C.name(c) for c in hand.full_board])
@@ -583,8 +648,19 @@ def rollout(job):
         sess.start_hand(rng)
         return sess
 
-    sessions = [fresh(i) for i in range(cfg["tables"])]
-    counter = cfg["tables"]
+    kept = _PERSISTED.get("sessions") if cfg.get("persist") else None
+    if kept is not None and len(kept) == cfg["tables"]:
+        sessions, counter = kept, _PERSISTED["counter"]
+        for i, sess in enumerate(sessions):
+            if sess.hand is None:
+                if sess.alive():
+                    sess.start_hand(rng)
+                else:
+                    counter += 1
+                    sessions[i] = fresh(counter)
+    else:
+        sessions = [fresh(i) for i in range(cfg["tables"])]
+        counter = cfg["tables"]
     while store.done < target:
         pending = []
         for i, sess in enumerate(sessions):
@@ -641,7 +717,7 @@ def rollout(job):
             kind, ref = sess.agents[sess.hand.actor]
             groups.setdefault(("L", 0) if kind == "L" else ("P", ref), []).append(j)
         for (kind, ref), idx in groups.items():
-            model = learner if kind == "L" else pool[ref]
+            model = learner if kind == "L" else pool[ref % len(pool)]
             if isinstance(model, QueryModel):
                 built = [query_inputs(obs[j], enc[j], eq[j], enc_opp[j]) for j in idx]
                 names = QUERY_INPUTS
@@ -702,6 +778,15 @@ def rollout(job):
         for idxs in sess.buffers.values():
             finished[idxs] = False
     data = {k: v[finished] for k, v in data.items()}
+    if cfg.get("persist"):
+        for sess in sessions:
+            if sess.hand is not None and sess.hand.done:  # played out: apply it, record nothing
+                sess.buffers = {}
+                sess.finish_hand(rng, Store())
+                sess.hand = None
+            else:
+                sess.abandon_hand()
+        _PERSISTED.update(sessions=sessions, counter=counter)
     if cfg.get("record_query"):
         q = {k: np.stack(v) if isinstance(v[0], np.ndarray) else np.array(v)
              for k, v in store.query_cols.items()}

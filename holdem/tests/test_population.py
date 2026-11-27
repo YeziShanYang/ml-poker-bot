@@ -109,3 +109,22 @@ def test_learner_views_of_tendencies():
     rng = np.random.default_rng(0)
     folds = [sample_tilt(rng, extreme=1.0)[0] for _ in range(200)]
     assert max(folds) > 2.5 and min(folds) < -2.5
+
+
+def test_sessions_persist_across_rollouts_and_freezeout_blinds_rise():
+    from training import selfplay as SP
+    weights = (HOLDEM / "bot" / "models" / "policy.npz").read_bytes()
+    cfg = {"tables": 6, "p_self": 0.5, "p_pool": 0.0, "p_heads_up": 1.0, "population": True,
+           "persist": True, "freezeout": 1.0, "freezeout_level_hands": 2}
+    SP._PERSISTED.clear()
+    SP.rollout((weights, [], 1, 150, cfg))
+    first = list(SP._PERSISTED["sessions"])
+    depth = [s.hand_number for s in first]
+    SP.rollout((weights, [], 2, 150, cfg))
+    second = SP._PERSISTED["sessions"]
+    kept = [i for i, s in enumerate(second) if s is first[i]]
+    assert kept, "no table survived into the next call"
+    assert all(second[i].hand_number >= depth[i] for i in kept)
+    deep = max(second, key=lambda s: s.hand_number)
+    assert deep.freezeout and deep.bb > cfg.get("big_blind", 10) and len(set(deep.stacks)) > 1
+    SP._PERSISTED.clear()
