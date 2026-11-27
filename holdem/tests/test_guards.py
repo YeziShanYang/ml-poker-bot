@@ -102,7 +102,7 @@ def test_price_check_skips_small_pots_and_open_betting():
 
 def test_bot_applies_both_guards():
     from bot import TransformerBot
-    bot = TransformerBot(seed=0, solver=False, summary=False)
+    bot = TransformerBot(seed=0, solver=False, summary=False, guards=True)
     state, _ = _hand(("Ah", "Qd"))
     bot.policy.choose = lambda probs: SMALL
     action = bot.decide(state)

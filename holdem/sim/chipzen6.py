@@ -240,7 +240,7 @@ def compare(path_a, path_b):
 def hero_spec(args):
     return {"kind": "transformer", "policy": args.policy, "solver": False, "fixed_work": True,
             "tournament": args.tournament or None, "tournament_model": args.tournament_model,
-            "tournament_table": args.tournament_table, "guards": not args.no_guards,
+            "tournament_table": args.tournament_table, "guards": args.guards,
             "raise_prior": not args.no_raise_prior, "equity_samples": args.equity_samples, "models": args.models}
 
 
@@ -260,7 +260,7 @@ def main():
     ap.add_argument("--tournament", type=float, default=0.02, help="all-in veto margin (0: off); shipped 0.02")
     ap.add_argument("--tournament-model", default=str(MODELS / "tournament.npz"))
     ap.add_argument("--tournament-table", default=str(MODELS / "tournament_table.npz"))
-    ap.add_argument("--no-guards", action="store_true")
+    ap.add_argument("--guards", action="store_true", help="decision-layer guards (nlhe.guards); off in the shipped bot")
     ap.add_argument("--no-raise-prior", action="store_true")
     ap.add_argument("--equity-samples", type=int, default=8000)
     ap.add_argument("--default-tendencies", action="store_true",

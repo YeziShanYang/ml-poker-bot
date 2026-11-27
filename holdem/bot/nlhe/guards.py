@@ -1,4 +1,5 @@
-"""Decision-layer guards on the policy's choice, applied by the live bot only.
+"""Decision-layer guards on the policy's choice, applied by the live bot when
+`bot.GUARDS` is on (off by default).
 
 Training uses the action set in `nlhe.actions` unchanged; these guards adjust a chosen
 action afterwards.

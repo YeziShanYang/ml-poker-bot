@@ -287,6 +287,17 @@ differences, all-in sizing (the share of all-ins that add at least 4x the pot be
 them) and a recommendation to `report.md`. Each stage writes a done-marker, so a rerun
 resumes, and nothing is shipped.
 
+The first job (1,433 PPO iterations) kept the new range model. Against the shipped
+policy, the candidate gained 2.1 ± 1.2 points of heads-up match wins pooled over eleven
+opponents, but −3.7 ± 3.8 against the rival, and was within the noise at both 6-seat
+tables. In duplicate cash it lost 177 ± 42 bb/100 more than the shipped policy against
+the rival (−162 against +16) and won 305 ± 63 more against the PHH bot. It moved all in
+11.1 times per 100 heads-up hands, against 7.3. At the Chipzen-like 6-max tables with
+the guards off, it placed first 5.3 ± 3.7 points less often at table A and 6.9 ± 3.5 less
+at table B. At table A it played 70% of hands and folded to 18% of all-ins (v3: 54% and
+48%). The PHH bot folds to 15% of postflop all-ins, so overbets paid against it. The
+candidate was not shipped.
+
 ## Range model
 
 `bot/nlhe/range_model.py` predicts one opponent's hole cards. Its input is the
@@ -439,17 +450,21 @@ limp rates and overbet all-ins per 100 hands, and `--field-stats` measures the s
 frequencies in replay files. The bots' parameters were set from two 6-max replays
 (256 and 96 hands).
 
-The shipped configuration over 1,000 matches per lineup:
+The v3 policy over 1,000 matches per lineup, with the decision-layer guards on (as
+shipped when the test was built) and off (as shipped now). Table A is four `znit` and
+one `zstation`. Table B is `zstation`, two `zreg` and two `znit`.
 
-| Lineup | First place | Mean finish | VPIP / PFR / limp | Overbet all-ins per 100 hands |
-|---|---|---|---|---|
-| A: four `znit`, one `zstation` | 26.0% ± 2.7% | 3.71 | 54% / 5% / 48% | 19.0 |
-| B: `zstation`, two `zreg`, two `znit` | 25.1% ± 2.7% | 3.37 | 42% / 10% / 26% | 7.3 |
+| Lineup | Guards | First place | Mean finish | VPIP / PFR / limp | Overbet all-ins per 100 hands |
+|---|---|---|---|---|---|
+| A | on | 26.0% ± 2.7% | 3.71 | 54% / 5% / 48% | 19.0 |
+| A | off | 28.3% ± 2.8% | 3.64 | 54% / 6% / 47% | 19.0 |
+| B | on | 25.1% ± 2.7% | 3.37 | 42% / 10% / 26% | 7.3 |
+| B | off | 28.7% ± 2.8% | 3.24 | 43% / 10% / 26% | 6.7 |
 
-With the bot's per-opponent tendency inputs held at their no-history values
-(`--default-tendencies`, a diagnostic), first place rose by 33.7 ± 3.8 points at
-table A and 6.3 ± 3.5 at table B on the same seeds, and overbet all-ins fell to 4.4
-and 2.2 per 100 hands. Against tight opponents the policy limps, then moves in with
+With the guards on and the bot's per-opponent tendency inputs held at their
+no-history values (`--default-tendencies`, a diagnostic), first place rose by 33.7 ±
+3.8 points at table A and 6.3 ± 3.5 at table B on the same seeds, and overbet all-ins
+fell to 4.4 and 2.2 per 100 hands. Against tight opponents the policy limps, then moves in with
 its strong hands for many times the pot, and these bots fold to that.
 
 Results for the configuration shipped before the solver was turned off (policy, calibrated
@@ -552,7 +567,7 @@ from our seat. The baseline removes much of the card luck and is the main number
 raw result and the result with all-in luck removed are reported next to it. All-in
 luck rarely applies here, because most big pots go in on the river (1 hand in the
 first 300). The tournament veto is off, since these are cash hands with stacks that
-reset. The guards and the 4-bet prior stay on.
+reset. The guards (then on by default) and the 4-bet prior were on.
 
 In the first 300 hands the standard deviation was 24.3 big blinds per hand raw and
 16.8 for the baseline. A ±10 bb/100 interval on the baseline therefore takes about
@@ -850,6 +865,15 @@ by more than 0.03. A recorded 6-max hand prompted both: the minimum raise turned
 policy's small raise into 7,680 of 9,900 chips, and the bot then folded 2,220 more
 into a pot of about 19,900. Heads-up −0.1 ± 0.7 points overall (maniac +2.8 ± 2.1,
 others between −1.2 and +1.6). Six seats −0.3 ± 1.6.
+
+The guards are now off by default. In a later paired test of the v3 policy, turning
+them off raised first place at the Chipzen-like 6-max tables (`sim/chipzen6.py`, 1,000
+matches per lineup) by 2.3 ± 1.4 points at table A and 3.6 ± 2.3 at table B. Without
+them the bot folded to 9 to 12 points more of the all-ins it faced. Over 2,000
+heads-up duplicate pairs against ten opponents, match wins were unchanged (+0.3 ± 0.7
+points raw, −0.0 ± 0.6 luck-adjusted), and all-ins fell from 7.2 to 5.8 per 100 hands.
+With the guards on, a raise was played all-in 67 times and a fold was overruled 8
+times per 100 heads-up matches.
 
 **Prior on deep preflop 4-bets** (`bot/nlhe/raise_prior.py`, `RAISE_PRIOR`). The
 range model learned from self-play and loose rule bots that 4-bets are often light.

@@ -11,10 +11,10 @@ Decision flow (`TransformerBot.decide`):
    betting and re-solves the remaining betting with CFR, biased toward the
    opponent's observed tendencies as far as the evidence supports. The solver's
    action replaces the policy's when the solve completes within the time budget.
-   `nlhe.guards` then plays a raise size that would leave less than half the
-   street's effective stack behind as all-in, and, in large pots where no betting
-   can follow a call, calls instead of folding when our equity against the read
-   range beats the price.
+   With `GUARDS` on (off by default), `nlhe.guards` then plays a raise size that
+   would leave less than half the street's effective stack behind as all-in, and,
+   in large pots where no betting can follow a call, calls instead of folding when
+   our equity against the read range beats the price.
 4. Optionally (`TOURNAMENT`), heads-up, an action that would put a whole stack in
    the middle is checked against `nlhe.tournament`: when folding gives a better chance
    of winning the match than committing, the bot folds (or checks if that is free).
@@ -71,7 +71,10 @@ FIXED_SOLVER_ITERATIONS = 200  # fixed-work (reproducible) evaluation mode
 TOURNAMENT = True  # heads-up veto on stack-risking all-ins that lower the chance of winning the match
 TOURNAMENT_MARGIN = 0.02  # veto only when folding is better by more than this in match-win probability
 TOURNAMENT_TABLE = True  # the same veto with three or more players left (models/tournament_table.npz)
-GUARDS = True  # nlhe.guards: raises that commit most of the stack go all in; no folds at a clear price
+# nlhe.guards: raises that commit most of the stack go all in; no folds at a clear price.
+# Off: on the same seeds, turning them off placed first more often at the Chipzen-like
+# 6-max tables and left heads-up match wins unchanged (README, Decision-layer guards).
+GUARDS = False
 RAISE_PRIOR = True  # nlhe.raise_prior: blend a tight prior into the read of a deep preflop 4-bet or more
 # Monte Carlo deals for the postflop equity features and the read's pot share. Training uses 64
 # (about ±6% standard error), and the policy's mix moved by tens of points between repeated calls
