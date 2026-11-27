@@ -223,7 +223,8 @@ def main():
                     help="share of sessions that are freezeouts on Chipzen's escalating blind schedule")
     ap.add_argument("--freezeout-level-hands", type=int, default=20, help="hands per blind level in freezeouts")
     ap.add_argument("--agent-bots", default=None,
-                    help="comma-separated bot modules in field/ that take some population seats, e.g. ehs_bot,exploit_bot")
+                    help="bot modules in field/ that take some population seats, optionally weighted: "
+                         "ehs_bot,exploit_bot,sim_bot=0.5")
     ap.add_argument("--agent-share", type=float, default=0.0,
                     help="with --population and --agent-bots: share of population seats taken by those bots")
     ap.add_argument("--range-model", default=None,
@@ -301,6 +302,8 @@ def main():
     phh_bytes = Path(args.phh_model).read_bytes() if args.phh_model else None
     pop_weights = ({k: float(v) for k, v in (kv.split("=") for kv in args.pop_weights.split(","))}
                    if args.pop_weights else None)
+    agent_bots = ({kv.split("=")[0]: float(kv.split("=")[1]) if "=" in kv else 1.0
+                   for kv in args.agent_bots.split(",")} if args.agent_bots else None)
     ctx = mp.get_context("spawn")
     run_start = time.time()
     last_it = saved_it = None
@@ -321,7 +324,7 @@ def main():
                    "tendency_dropout": args.tendency_dropout, "tendency_noise": args.tendency_noise,
                    "tendency_noise_sd": args.tendency_noise_sd, "persist": args.persist_sessions,
                    "freezeout": args.freezeout, "freezeout_level_hands": args.freezeout_level_hands,
-                   "agent_bots": tuple(args.agent_bots.split(",")) if args.agent_bots else None,
+                   "agent_bots": agent_bots,
                    "agent_share": args.agent_share}
             jobs = [(weights, chosen, int(rng.integers(2**31)), args.samples, cfg)
                     for _ in range(args.workers)]

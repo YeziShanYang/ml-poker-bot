@@ -55,8 +55,11 @@ DROPOUT=${DROPOUT:-0.2}
 NOISE=${NOISE:-0.2}
 EXTREME=${EXTREME:-0.25}
 FREEZEOUT=${FREEZEOUT:-0.6}
-AGENT_BOTS=${AGENT_BOTS:-}       # e.g. ehs_bot,exploit_bot,sim_bot (modules in holdem/field/)
-AGENT_SHARE=${AGENT_SHARE:-0.35}  # share of population seats they take when set
+# Other rule bots in holdem/field/ for some population seats, optionally weighted. sim_bot
+# takes about 13 ms a decision against 2-3 for the others; in a local test the three at
+# these settings slowed rollouts by about 45%, most of it from ehs_bot and exploit_bot.
+AGENT_BOTS=${AGENT_BOTS:-ehs_bot,exploit_bot,sim_bot=0.2}
+AGENT_SHARE=${AGENT_SHARE:-0.3}  # share of population seats they take
 CHUNKS=${CHUNKS:-32}
 EVAL_SEED=${EVAL_SEED:-4200}
 Z6_SEED=${Z6_SEED:-6000}

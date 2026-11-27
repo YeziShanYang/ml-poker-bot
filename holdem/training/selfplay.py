@@ -122,7 +122,7 @@ DEFAULT_CFG = {
     "persist": False,  # keep tables across rollout calls (see the module docstring)
     "freezeout": 0.0,  # share of sessions that are freezeouts on Chipzen's blind schedule
     "freezeout_level_hands": 20,
-    "agent_bots": None,  # module names in field/ for some rule-bot seats, e.g. ("ehs_bot", "exploit_bot")
+    "agent_bots": None,  # {module in field/: weight} (or a list) for some rule-bot seats
     "agent_share": 0.0,  # share of population seats taken by those bots
 }
 FREEZEOUT_DEPTH_BB, FREEZEOUT_SIGMA, FREEZEOUT_RANGE_BB = 100.0, 0.25, (50.0, 200.0)
@@ -446,7 +446,10 @@ class Session:
                 self.names.append("pool")
             elif cfg.get("population") and cfg.get("agent_bots") and rng.random() < cfg.get("agent_share", 0.0):
                 from field.styles import make
-                name = cfg["agent_bots"][int(rng.integers(len(cfg["agent_bots"])))]
+                bots = cfg["agent_bots"]  # {module: weight} or a sequence of modules
+                names_w = list(bots.items()) if isinstance(bots, dict) else [(b, 1.0) for b in bots]
+                w = np.array([x for _, x in names_w], dtype=float)
+                name = names_w[int(rng.choice(len(names_w), p=w / w.sum()))][0]
                 self.agents.append(("B", make(f"x:{name}", seed * 31 + s)))
                 self.names.append(name)
             elif cfg.get("population"):
