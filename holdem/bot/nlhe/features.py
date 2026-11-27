@@ -6,9 +6,11 @@ A decision becomes a sequence of typed tokens:
 
 - The STATE token carries the current numeric facts (street, pot, price, stacks,
   position, players left, equity estimates, made-hand class, board texture), the
-  match-long tendencies of the opponents still in the hand (`opponents.py`), and
-  the table around us this street (`table_features`: who is still to act, callers,
-  all-in players, opponents' stacks, postflop order).
+  match-long tendencies of the opponents still in the hand (`opponents.py`), the
+  table around us this street (`table_features`: who is still to act, callers,
+  all-in players, opponents' stacks, postflop order), and one block per opponent
+  seat in clockwise order from us (`seat_features`: whether they are in the hand,
+  chips, bet, position, and their own tendencies with confidences).
   The same vector also feeds the output heads directly, so current facts reach
   the decision without passing through attention.
 - Card tokens carry a card id. Suits are relabelled in order of first appearance
@@ -31,9 +33,10 @@ from . import cards as C
 from . import evaluator as E
 from .actions import legal_mask
 from .obs import effective_behind, opponents_in_hand, position_kind
-from .opponents import Tracker
+from .opponents import N_SEAT_STATS, Tracker
 
 DEFAULT_OPPONENT = Tracker().features([])
+DEFAULT_SEAT_STATS = Tracker().seat_row(-1)
 
 MAX_ACTIONS = 32
 N_CARD_SLOTS = 7  # two hole cards, then flop, turn, river
@@ -46,11 +49,16 @@ TOKEN_KINDS = np.array([KIND_STATE, KIND_HOLE, KIND_HOLE, KIND_FLOP, KIND_FLOP, 
                         KIND_TURN, KIND_RIVER] + [KIND_ACTION] * MAX_ACTIONS, dtype=np.int64)
 # 46 situation features, opponents.N_FEATURES tendency features, 3 range-read features
 # (equity against the range model's prediction, whether there is one, its concentration),
-# then 8 table features (`table_features`). Models trained before a group was added read
-# only the leading columns they know.
-F_STATE = 63
+# 8 table features (`table_features`), then SEAT_SLOTS blocks of F_SEAT per-seat features
+# (`seat_features`). Models trained before a group was added read only the leading
+# columns they know.
 F_TABLE = 8
 TABLE_START = 55
+SEAT_SLOTS = 5
+SEAT_DYNAMIC = 8
+F_SEAT = SEAT_DYNAMIC + N_SEAT_STATS
+SEATS_START = TABLE_START + F_TABLE
+F_STATE = SEATS_START + SEAT_SLOTS * F_SEAT
 F_ACTION = 21
 EQUITY_SAMPLES = 64
 
@@ -106,8 +114,12 @@ def equity_request(o):
     return o.hole, o.board, max(1, len(opponents_in_hand(o)))
 
 
-def encode(o, eq_multi, eq_hu, opponent=None, read=None):
+def encode(o, eq_multi, eq_hu, opponent=None, read=None, seats=None):
     """Model inputs for one decision.
+
+    `opponent` is the mean tendency row over the opponents in the hand
+    (`Tracker.features`) and `seats` maps opponent seats to their own rows
+    (`Tracker.seat_row`); either may be None for the no-history values.
 
     Returns (cards (7,) int64 with NO_CARD for undealt slots, numeric (F_STATE,),
     actions (MAX_ACTIONS, F_ACTION) left-aligned, action_valid (MAX_ACTIONS,) bool,
@@ -120,7 +132,7 @@ def encode(o, eq_multi, eq_hu, opponent=None, read=None):
         cards[i] = canonical(c, mapping)
     for i, c in enumerate(o.board):
         cards[2 + i] = canonical(c, mapping)
-    numeric = state_vector(o, eq_multi, eq_hu, opponent, read)
+    numeric = state_vector(o, eq_multi, eq_hu, opponent, read, seats)
     actions = np.zeros((MAX_ACTIONS, F_ACTION), dtype=np.float32)
     action_valid = np.zeros(MAX_ACTIONS, dtype=bool)
     rows = action_rows(o)[-MAX_ACTIONS:]
@@ -130,7 +142,7 @@ def encode(o, eq_multi, eq_hu, opponent=None, read=None):
     return cards, numeric, actions, action_valid, legal_mask(o)
 
 
-def state_vector(o, eq_multi, eq_hu, opponent=None, read=None):
+def state_vector(o, eq_multi, eq_hu, opponent=None, read=None, seats=None):
     v = np.zeros(F_STATE, dtype=np.float32)
     bb = float(o.bb)
     me = o.seat
@@ -179,7 +191,44 @@ def state_vector(o, eq_multi, eq_hu, opponent=None, read=None):
     v[46:52] = DEFAULT_OPPONENT if opponent is None else opponent
     set_read(v, eq_hu, read)
     v[TABLE_START:TABLE_START + F_TABLE] = table_features(o)
+    v[SEATS_START:SEATS_START + SEAT_SLOTS * F_SEAT] = seat_features(o, seats).ravel()
     return v
+
+
+def seat_order(o):
+    """The other seats dealt into this hand, clockwise from us (the next seat first)."""
+    live = o.live
+    i = live.index(o.seat) if o.seat in live else 0
+    return [s for s in live[i + 1:] + live[:i] if s != o.seat]
+
+
+def seat_features(o, seats=None):
+    """(SEAT_SLOTS, F_SEAT): one row per opponent dealt in, clockwise from us; empty
+    slots are zero.
+
+    0 present, 1 still in the hand, 2 all in, 3 still to act this street (has chips and
+    has not acted or faces a larger bet), 4 chips (behind plus this street's bet) in big
+    blinds, 5 bet this street and 6 contribution this hand relative to the pot, 7
+    position (0 the button, as `obs.position`), then that seat's tendencies
+    (`Tracker.seat_row`: five rates, confidence by hands, by bets faced after the flop
+    and by postflop actions), from `seats` or the no-history values."""
+    out = np.zeros((SEAT_SLOTS, F_SEAT), dtype=np.float32)
+    pot = max(1, o.pot)
+    n_live = len(o.live)
+    for k, s in enumerate(seat_order(o)[:SEAT_SLOTS]):
+        row = out[k]
+        in_hand = s not in o.folded
+        row[0] = 1.0
+        row[1] = float(in_hand)
+        row[2] = float(in_hand and o.stacks[s] <= 0)
+        row[3] = float(in_hand and o.stacks[s] > 0 and (s not in o.acted_street or o.bets[s] < o.current_bet))
+        row[4] = _log((o.stacks[s] + o.bets[s]) / o.bb)
+        row[5] = min(3.0, o.bets[s] / pot)
+        row[6] = min(1.0, o.contrib[s] / pot)
+        row[7] = o.position.get(s, 0) / max(1, n_live - 1)
+        stats = None if seats is None else seats.get(s)
+        row[SEAT_DYNAMIC:] = DEFAULT_SEAT_STATS if stats is None else stats
+    return out
 
 
 def _postflop_order(o, seat):

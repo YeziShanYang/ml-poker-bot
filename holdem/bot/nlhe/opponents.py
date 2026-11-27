@@ -26,6 +26,11 @@ RATES = (
 PRIOR_WEIGHT = 8.0
 CONFIDENCE_HANDS = 30.0
 N_FEATURES = len(RATES) + 1
+# Per-seat rows (`seat_row`) add confidences that count the opportunities behind the
+# postflop rates rather than hands seen: a seat seen for 100 hands that has faced
+# three bets has a fold-to-bet rate close to the prior.
+CONFIDENCE_CHANCES = 10.0
+N_SEAT_STATS = N_FEATURES + 2
 
 
 class Tracker:
@@ -113,6 +118,19 @@ class Tracker:
             out.append((row[num] + prior * PRIOR_WEIGHT) / (d + PRIOR_WEIGHT))
         out.append(row[HANDS] / (row[HANDS] + CONFIDENCE_HANDS))
         return np.array(out, dtype=np.float32)
+
+    def seat_row(self, seat):
+        """`rates(seat)` plus two confidences, chances / (chances + CONFIDENCE_CHANCES):
+        bets faced after the flop (behind fold to a bet) and postflop actions (behind
+        aggression)."""
+        row = self.counts.get(seat)
+        faced, actions = (0.0, 0.0) if row is None else (row[FACED_BET], row[AGGRESSIVE] + row[PASSIVE])
+        extra = [faced / (faced + CONFIDENCE_CHANCES), actions / (actions + CONFIDENCE_CHANCES)]
+        return np.concatenate([self.rates(seat), np.array(extra, dtype=np.float32)])
+
+    def seat_rows(self, seats):
+        """{seat: seat_row(seat)} for `seats`."""
+        return {s: self.seat_row(s) for s in seats}
 
     def fourbets(self, seat):
         """(preflop actions facing a 3-bet or more, raises among them) for `seat`."""

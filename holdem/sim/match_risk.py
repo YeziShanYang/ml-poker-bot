@@ -246,6 +246,8 @@ def main():
     ap.add_argument("--equity-samples", type=int, default=0,
                     help="Monte Carlo deals for the equity features and read (0: training's 64)")
     ap.add_argument("--models", default=None, help="model directory for the bot under test (default: bot/models)")
+    ap.add_argument("--default-tendencies", action="store_true",
+                    help="diagnostic: the policy reads no-history opponent tendencies (the veto still tracks them)")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=3100)
     ap.add_argument("--out", default=None)
@@ -257,7 +259,8 @@ def main():
                 "query_ranges": str(HOLDEM / "bot" / "models" / "query.npz"), "tournament": args.tournament or None,
                 "tournament_model": args.tournament_model, "tournament_table": args.tournament_table,
                 "guards": args.guards, "raise_prior": args.raise_prior,
-                "equity_samples": args.equity_samples or None, "models": args.models}
+                "equity_samples": args.equity_samples or None, "models": args.models,
+                "tendency_inputs": not args.default_tendencies}
         jobs = []
         for name in args.opponents.split(","):
             n = args.pairs or max(1, round(args.pairs_scale * {**DEFAULT_PAIRS, **EXTRA_PAIRS}.get(name, 200)))
@@ -271,7 +274,9 @@ def main():
                                                   "tournament_table": args.tournament_table,
                                                   "guards": args.guards, "raise_prior": args.raise_prior,
                                                   "equity_samples": args.equity_samples,
-                                                  "models": args.models, "results": results,
+                                                  "models": args.models,
+                                                  "default_tendencies": args.default_tendencies,
+                                                  "results": results,
                                                   "seeds": [job[2] for job in jobs]}))
     report(results)
 

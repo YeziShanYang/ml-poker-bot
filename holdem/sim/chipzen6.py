@@ -25,8 +25,9 @@ and buttons, so `--compare` pairs two runs match by match.
     python holdem/sim/chipzen6.py --compare b.json a.json
     python holdem/sim/chipzen6.py --field-stats replay1.json replay2.json
 
-`--default-tendencies` is a diagnostic. It replaces the bot's per-opponent tendency
-inputs with their no-history values, to measure how much of the result they drive.
+`--default-tendencies` is a diagnostic. It replaces the policy's per-opponent tendency
+inputs (and so its range read's) with their no-history values, to measure how much of
+the result they drive. The all-in veto still reads the tracked tendencies.
 """
 
 import argparse
@@ -176,9 +177,7 @@ def finish_place(records, hero):
 def run_match(job):
     hero_spec, lineup, seed, max_hands, default_tendencies = job
     if default_tendencies:
-        from nlhe import opponents
-        from nlhe.features import DEFAULT_OPPONENT
-        opponents.Tracker.features = lambda self, seats: DEFAULT_OPPONENT.copy()
+        hero_spec = dict(hero_spec, tendency_inputs=False)
     from field.styles import make
     from sim.evaluate import _bot_factory
     from sim.harness import CHIPZEN_LEVEL_HANDS, CHIPZEN_LEVELS, play_match

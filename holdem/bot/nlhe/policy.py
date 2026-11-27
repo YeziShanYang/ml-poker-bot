@@ -29,13 +29,14 @@ class Policy:
         self.tables = F.Tables(tables_path)
         self.rng = np.random.default_rng(seed)
 
-    def evaluate(self, o, opponent=None, reader=None):
+    def evaluate(self, o, opponent=None, reader=None, seats=None):
         """(action probabilities, value in big blinds, model inputs, predicted range).
 
         `reader(o, enc)` may return (ranges, (pot share vs those ranges, concentration))
-        to fill the range-read features; the ranges are passed back."""
+        to fill the range-read features; the ranges are passed back. `seats` holds each
+        opponent's own tendency row (`features.seat_features`)."""
         eq_multi, eq_hu = F.equity_pair(o, self.tables, self.feature_rng(o), self.equity_samples)
-        enc = F.encode(o, eq_multi, eq_hu, opponent)
+        enc = F.encode(o, eq_multi, eq_hu, opponent, seats=seats)
         predicted = None
         if reader is not None:
             result = reader(o, enc)
@@ -74,7 +75,7 @@ class QueryPolicy(Policy):
         self.tables = F.Tables(tables_path)
         self.rng = np.random.default_rng(seed)
 
-    def evaluate(self, o, opponent=None, reader=None):
+    def evaluate(self, o, opponent=None, reader=None, seats=None):
         from .query_features import canonical_hands, hand_features, public_inputs
         eq_multi, eq_hu = F.equity_pair(o, self.tables, self.feature_rng(o), self.equity_samples)
         board, pub, actions, valid, mask = public_inputs(o, opponent)

@@ -43,6 +43,7 @@ if str(HERE) not in sys.path:
 from nlhe.actions import ALLIN, CALL, FOLD, to_chipzen  # noqa: E402
 from nlhe import cards as C  # noqa: E402
 from nlhe.calibration import ReadCalibrator  # noqa: E402
+from nlhe.features import DEFAULT_OPPONENT  # noqa: E402
 from nlhe.guards import commit_raise, price_call  # noqa: E402
 from nlhe.match_log import big_pot_lines, big_pot_record, opponent_lines, result_line, stack_line  # noqa: E402
 from nlhe.memory import MatchMemory  # noqa: E402
@@ -113,7 +114,8 @@ class TransformerBot(Bot):
                  range_model=True, query=True, query_policy=False, fixed_work=False,
                  pushfold_bb=PUSHFOLD_MAX_BB, pushfold_spots=PUSHFOLD_SPOTS,
                  tournament=TOURNAMENT, tournament_margin=TOURNAMENT_MARGIN, tournament_table=TOURNAMENT_TABLE,
-                 guards=GUARDS, raise_prior=RAISE_PRIOR, equity_samples=EQUITY_SAMPLES, seeded_features=True):
+                 guards=GUARDS, raise_prior=RAISE_PRIOR, equity_samples=EQUITY_SAMPLES, seeded_features=True,
+                 tendency_inputs=True):
         models = Path(models) if models else HERE / "models"
         # The transformer policy decides. The hand-query network (a distilled copy of it),
         # when present, computes our own range for the river solver in one batched pass
@@ -158,6 +160,9 @@ class TransformerBot(Bot):
         self.tournament_rng = np.random.default_rng(None if seed is None else seed + 7)  # keeps policy sampling unchanged
         self.guards = guards
         self.raise_prior = raise_prior
+        # False is a diagnostic: the policy and its range read get the no-history tendency
+        # values instead of the tracked ones (the all-in veto still reads the tracker).
+        self.tendency_inputs = tendency_inputs
         self.guard_rng = np.random.default_rng(None if seed is None else seed + 11)
         self.range_model = None
         if range_model and (models / "range.npz").exists():
@@ -369,9 +374,13 @@ class TransformerBot(Bot):
                 self.last = {"probs": probs, "value_bb": None, "solver": None, "pushfold": self.pushfold.last}
                 self.last_range = None
                 return legal_action(state, *to_chipzen(o, table))
-        opponent = self.tracker.features(opponents_in_hand(o))
+        if self.tendency_inputs:
+            opponent = self.tracker.features(opponents_in_hand(o))
+            seats = self.tracker.seat_rows([s for s in o.live if s != o.seat])
+        else:
+            opponent, seats = DEFAULT_OPPONENT.copy(), None
         reader = self._reader if self.range_model is not None else None
-        probs, value, enc, ranges = self.policy.evaluate(o, opponent, reader)
+        probs, value, enc, ranges = self.policy.evaluate(o, opponent, reader, seats=seats)
         choice = self.policy.choose(probs)
         committed = commit_raise(o, choice) if self.guards else choice
         if committed != choice:
