@@ -29,8 +29,8 @@ from training.model_torch import (HandQueryPolicy, PolicyTransformer, export_pol
                                   init_privileged_head, load_query_npz, load_widened, npz_state_dict,
                                   policy_bytes)
 from nlhe.actions import N_ACTIONS  # noqa: E402
-from training.selfplay import (PRIV_DIM, REWARD_SCALE, adaptive_field_weights, rollout,  # noqa: E402
-                               update_field_ema)
+from training.selfplay import (PRIV_DIM, REWARD_SCALE, SEAT_HANDS, adaptive_field_weights,  # noqa: E402
+                               rollout, update_field_ema)
 
 
 TRANSFORMER_INPUTS = ("cards", "numeric", "actions", "action_valid")
@@ -154,48 +154,12 @@ def players_mix(data):
     return {str(k): round(float(counts[k]) / len(data["players"]), 3) for k in range(2, 7) if counts[k]}
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--out", required=True)
-    ap.add_argument("--iters", type=int, default=200)
-    ap.add_argument("--workers", type=int, default=8)
-    ap.add_argument("--samples", type=int, default=12000, help="learner decisions per worker per iteration")
+def add_rollout_args(ap):
+    """Flags that shape the training tables (also read by training/distill.py)."""
     ap.add_argument("--tables", type=int, default=160)
-    ap.add_argument("--epochs", type=int, default=3)
-    ap.add_argument("--minibatch", type=int, default=4096)
-    ap.add_argument("--lr", type=float, default=3e-4)
-    ap.add_argument("--lr-end", type=float, default=None,
-                    help="decay the learning rate linearly from --lr to this by the last iteration")
-    ap.add_argument("--clip", type=float, default=0.2)
-    ap.add_argument("--vf", type=float, default=0.5)
-    ap.add_argument("--grad-clip", type=float, default=0.5)
-    ap.add_argument("--target-kl", type=float, default=0.03)
-    ap.add_argument("--entropy-start", type=float, default=0.02)
-    ap.add_argument("--entropy-end", type=float, default=0.003)
-    ap.add_argument("--snapshot", type=int, default=5)
-    ap.add_argument("--pool-size", type=int, default=12)
-    ap.add_argument("--resume", default=None, help="continue a run from its checkpoint.pt")
-    ap.add_argument("--init-from", default=None,
-                    help="start from a checkpoint's (or an exported .npz policy's) weights, with a fresh "
-                         "optimizer, pool and count; fewer state features or actions are widened")
-    ap.add_argument("--n-actions", type=int, default=N_ACTIONS,
-                    help="policy outputs (6: the action set before the 2x pot size)")
-    ap.add_argument("--frozen-opponents", default=None,
-                    help="comma-separated policy .npz files: a fixed opponent pool (no snapshots join)")
-    ap.add_argument("--pool-init", default=None,
-                    help="comma-separated policy .npz files that start the opponent pool")
     ap.add_argument("--p-self", type=float, default=0.55)
     ap.add_argument("--p-pool", type=float, default=0.20, help="the rest of the sessions are field bots")
     ap.add_argument("--p-heads-up", type=float, default=0.75)
-    ap.add_argument("--field-adaptive", action="store_true",
-                    help="draw field bots less often the more the policy beats them (none drops out)")
-    ap.add_argument("--field-cap", type=float, default=1000.0,
-                    help="bb/100 against a field bot at which its weight reaches the floor")
-    ap.add_argument("--field-floor", type=float, default=0.25, help="smallest field-bot sampling weight")
-    ap.add_argument("--field-decay", type=float, default=0.9,
-                    help="decay of the per-bot moving average of training bb/100")
-    ap.add_argument("--time-limit-s", type=float, default=None,
-                    help="stop after the iteration that passes this many seconds; saves checkpoint.pt on exit")
     ap.add_argument("--deep-stacks", type=float, default=0.0,
                     help="share of sessions at a common depth around 100 bb, 40-250 (selfplay.session_stacks)")
     ap.add_argument("--phh-model", default=None,
@@ -231,6 +195,107 @@ def main():
                     help="range-model .npz: heads-up decisions get range-read features")
     ap.add_argument("--tilt", action="store_true",
                     help="give past-checkpoint opponents a personality fixed per session")
+    ap.add_argument("--end-at-heads-up", action="store_true",
+                    help="3-6 seat sessions end when two players are left (6-max training: the heads-up "
+                         "policy plays from there)")
+
+
+def parse_weights(text, default=1.0):
+    """{name: weight} from "a=0.5,b,c=2" (a bare name gets `default`); None for empty text."""
+    if not text:
+        return None
+    return {kv.split("=")[0]: float(kv.split("=")[1]) if "=" in kv else default for kv in text.split(",")}
+
+
+def rollout_cfg(args, range_bytes=None, phh_bytes=None, field_weights=None, pop_weights=None, agent_bots=None):
+    """The rollout config (`selfplay.DEFAULT_CFG` keys) for the flags of `add_rollout_args`."""
+    return {"tables": args.tables, "p_self": args.p_self, "p_pool": args.p_pool,
+            "p_heads_up": args.p_heads_up, "tilt": args.tilt, "range_model": range_bytes,
+            "field_weights": field_weights, "privileged": getattr(args, "privileged_critic", False),
+            "deep_share": args.deep_stacks, "phh_share": args.phh_share, "phh_model": phh_bytes,
+            "population": args.population, "pop_weights": pop_weights, "mix_pool": args.mix_pool,
+            "p_six": args.p_six, "tilt_extreme": args.tilt_extreme,
+            "tendency_dropout": args.tendency_dropout, "tendency_noise": args.tendency_noise,
+            "tendency_noise_sd": args.tendency_noise_sd, "persist": args.persist_sessions,
+            "freezeout": args.freezeout, "freezeout_level_hands": args.freezeout_level_hands,
+            "agent_bots": agent_bots, "agent_share": args.agent_share,
+            "end_at_heads_up": args.end_at_heads_up}
+
+
+def update_balance(factors, ema, results, targets, gain=0.05, decay=0.9, lo=0.1, hi=10.0):
+    """Sampling factors that steer each rule bot's share of hands toward its weight.
+
+    Sessions against some bots last longer (nits rarely bust anyone), so drawing
+    opponents by weight alone gives those bots more than their share of hands.
+    `results` holds this iteration's "seats:<name>" hand counts; `ema` their moving
+    average. For each group of names in `targets` ({name: weight}), each factor is
+    multiplied by (target share / observed share) ** gain, so the correction
+    accumulates until shares match. Sessions persist across iterations, so shares
+    respond to a new factor only as tables turn over; the small default gain keeps the
+    correction from overshooting during that lag."""
+    for name, row in results.items():
+        if name.startswith(SEAT_HANDS):
+            key = name[len(SEAT_HANDS):]
+            ema[key] = decay * ema.get(key, row["hands"]) + (1 - decay) * row["hands"]
+    for group in targets:
+        seen = sum(ema.get(k, 0.0) for k in group)
+        total = sum(group.values())
+        if seen <= 0 or total <= 0:
+            continue
+        for k, w in group.items():
+            share = max(ema.get(k, 0.0) / seen, 1e-3)
+            factors[k] = float(np.clip(factors.get(k, 1.0) * ((w / total) / share) ** gain, lo, hi))
+    return factors, ema
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--iters", type=int, default=200)
+    ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--samples", type=int, default=12000, help="learner decisions per worker per iteration")
+    add_rollout_args(ap)
+    ap.add_argument("--epochs", type=int, default=3)
+    ap.add_argument("--minibatch", type=int, default=4096)
+    ap.add_argument("--lr", type=float, default=3e-4)
+    ap.add_argument("--lr-end", type=float, default=None,
+                    help="decay the learning rate linearly from --lr to this by the last iteration")
+    ap.add_argument("--clip", type=float, default=0.2)
+    ap.add_argument("--vf", type=float, default=0.5)
+    ap.add_argument("--grad-clip", type=float, default=0.5)
+    ap.add_argument("--target-kl", type=float, default=0.03)
+    ap.add_argument("--entropy-start", type=float, default=0.02)
+    ap.add_argument("--entropy-end", type=float, default=0.003)
+    ap.add_argument("--entropy-target", type=float, default=None,
+                    help="instead of the start-to-end schedule, adjust the entropy bonus each iteration "
+                         "toward this policy entropy (starting from --entropy-start)")
+    ap.add_argument("--entropy-gain", type=float, default=0.5)
+    ap.add_argument("--entropy-min", type=float, default=0.001)
+    ap.add_argument("--entropy-max", type=float, default=0.05)
+    ap.add_argument("--balance-hands", action="store_true",
+                    help="steer each population archetype's and agent bot's share of hands toward its weight")
+    ap.add_argument("--balance-gain", type=float, default=0.05)
+    ap.add_argument("--snapshot", type=int, default=5)
+    ap.add_argument("--pool-size", type=int, default=12)
+    ap.add_argument("--resume", default=None, help="continue a run from its checkpoint.pt")
+    ap.add_argument("--init-from", default=None,
+                    help="start from a checkpoint's (or an exported .npz policy's) weights, with a fresh "
+                         "optimizer, pool and count; fewer state features or actions are widened")
+    ap.add_argument("--n-actions", type=int, default=N_ACTIONS,
+                    help="policy outputs (6: the action set before the 2x pot size)")
+    ap.add_argument("--frozen-opponents", default=None,
+                    help="comma-separated policy .npz files: a fixed opponent pool (no snapshots join)")
+    ap.add_argument("--pool-init", default=None,
+                    help="comma-separated policy .npz files that start the opponent pool")
+    ap.add_argument("--field-adaptive", action="store_true",
+                    help="draw field bots less often the more the policy beats them (none drops out)")
+    ap.add_argument("--field-cap", type=float, default=1000.0,
+                    help="bb/100 against a field bot at which its weight reaches the floor")
+    ap.add_argument("--field-floor", type=float, default=0.25, help="smallest field-bot sampling weight")
+    ap.add_argument("--field-decay", type=float, default=0.9,
+                    help="decay of the per-bot moving average of training bb/100")
+    ap.add_argument("--time-limit-s", type=float, default=None,
+                    help="stop after the iteration that passes this many seconds; saves checkpoint.pt on exit")
     ap.add_argument("--seed", type=int, default=2026)
     ap.add_argument("--privileged-critic", action="store_true",
                     help="advantage baseline from a value head that also sees the opponents' actual cards")
@@ -243,6 +308,8 @@ def main():
     ap.add_argument("--heads", type=int, default=4)
     ap.add_argument("--ff", type=int, default=128)
     ap.add_argument("--arch", choices=("transformer", "query"), default="transformer")
+    ap.add_argument("--seat-tokens", action="store_true", help="one transformer token per opponent seat")
+    ap.add_argument("--cand-head", action="store_true", help="score each action from its candidate features")
     ap.add_argument("--init-npz", default=None, help="start a hand-query policy from exported weights")
     ap.add_argument("--ema", type=float, default=0.0,
                     help="per-iteration weight moving average; snapshots and exports use it")
@@ -262,7 +329,8 @@ def main():
             load_query_npz(model, args.init_npz)
     else:
         model = PolicyTransformer(d=args.d, heads=args.heads, layers=args.layers, ff=args.ff,
-                                  priv_dim=PRIV_DIM if args.privileged_critic else 0, n_actions=args.n_actions)
+                                  priv_dim=PRIV_DIM if args.privileged_critic else 0, n_actions=args.n_actions,
+                                  seat_tokens=args.seat_tokens, cand_head=args.cand_head)
     start_iter = 0
     pool = []
     if args.resume:
@@ -300,10 +368,15 @@ def main():
     rng = np.random.default_rng(args.seed)
     range_bytes = Path(args.range_model).read_bytes() if args.range_model else None
     phh_bytes = Path(args.phh_model).read_bytes() if args.phh_model else None
-    pop_weights = ({k: float(v) for k, v in (kv.split("=") for kv in args.pop_weights.split(","))}
-                   if args.pop_weights else None)
-    agent_bots = ({kv.split("=")[0]: float(kv.split("=")[1]) if "=" in kv else 1.0
-                   for kv in args.agent_bots.split(",")} if args.agent_bots else None)
+    pop_weights = parse_weights(args.pop_weights)
+    agent_bots = parse_weights(args.agent_bots)
+    if args.balance_hands and args.population and pop_weights is None:
+        from field.population import DEFAULT_WEIGHTS
+        pop_weights = dict(DEFAULT_WEIGHTS)
+    balance_targets = [{f"pop_{k}": w for k, w in (pop_weights or {}).items()}, dict(agent_bots or {})]
+    balance = dict(ck.get("balance", {})) if args.resume else {}
+    seat_ema = dict(ck.get("seat_ema", {})) if args.resume else {}
+    entropy_state = ck.get("entropy_coef", args.entropy_start) if args.resume else args.entropy_start
     ctx = mp.get_context("spawn")
     run_start = time.time()
     last_it = saved_it = None
@@ -315,17 +388,10 @@ def main():
             field_weights = (adaptive_field_weights(field_ema, cap=args.field_cap, floor=args.field_floor)
                              if args.field_adaptive else None)
             chosen = [pool[int(j)] for j in rng.choice(len(pool), size=min(4, len(pool)), replace=False)] if pool else []
-            cfg = {"tables": args.tables, "p_self": args.p_self, "p_pool": args.p_pool,
-                   "p_heads_up": args.p_heads_up, "tilt": args.tilt, "range_model": range_bytes,
-                   "field_weights": field_weights, "privileged": args.privileged_critic,
-                   "deep_share": args.deep_stacks, "phh_share": args.phh_share, "phh_model": phh_bytes,
-                   "population": args.population, "pop_weights": pop_weights, "mix_pool": args.mix_pool,
-                   "p_six": args.p_six, "tilt_extreme": args.tilt_extreme,
-                   "tendency_dropout": args.tendency_dropout, "tendency_noise": args.tendency_noise,
-                   "tendency_noise_sd": args.tendency_noise_sd, "persist": args.persist_sessions,
-                   "freezeout": args.freezeout, "freezeout_level_hands": args.freezeout_level_hands,
-                   "agent_bots": agent_bots,
-                   "agent_share": args.agent_share}
+            pop_now = ({k: w * balance.get(f"pop_{k}", 1.0) for k, w in pop_weights.items()}
+                       if pop_weights else None)
+            agents_now = {k: w * balance.get(k, 1.0) for k, w in agent_bots.items()} if agent_bots else None
+            cfg = rollout_cfg(args, range_bytes, phh_bytes, field_weights, pop_now, agents_now)
             jobs = [(weights, chosen, int(rng.integers(2**31)), args.samples, cfg)
                     for _ in range(args.workers)]
             results = workers.map(rollout, jobs)
@@ -334,7 +400,10 @@ def main():
             frac = min(1.0, it / max(1, args.iters - 1))
             if args.time_limit_s:  # schedules follow whichever limit is closer
                 frac = max(frac, min(1.0, (time.time() - run_start) / args.time_limit_s))
-            entropy_coef = args.entropy_start + frac * (args.entropy_end - args.entropy_start)
+            if args.entropy_target is not None:
+                entropy_coef = entropy_state
+            else:
+                entropy_coef = args.entropy_start + frac * (args.entropy_end - args.entropy_start)
             lr = args.lr if args.lr_end is None else args.lr + frac * (args.lr_end - args.lr)
             for group in opt.param_groups:
                 group["lr"] = lr
@@ -358,13 +427,21 @@ def main():
                 "mix": action_mix(data),
                 "players": players_mix(data),
             }
+            if args.entropy_target is not None:
+                step = args.entropy_gain * (args.entropy_target - stats["ent"]) / args.entropy_target
+                entropy_state = float(np.clip(entropy_coef * np.exp(step), args.entropy_min, args.entropy_max))
+            if args.balance_hands:
+                balance, seat_ema = update_balance(balance, seat_ema, record["results"], balance_targets,
+                                                   gain=args.balance_gain)
+                record["balance"] = {k: round(v, 3) for k, v in balance.items()}
             if args.field_adaptive:
                 record["field_weights"] = {k: round(v, 3) for k, v in field_weights.items()}
                 field_ema = update_field_ema(field_ema, record["results"], args.field_decay)
                 record["field_ema"] = {k: round(v, 1) for k, v in field_ema.items()}
             with open(out / "log.jsonl", "a") as f:
                 f.write(json.dumps(record) + "\n")
-            field = {k: v["bb_per_100"] for k, v in record["results"].items() if k not in ("self",)}
+            field = {k: v["bb_per_100"] for k, v in record["results"].items()
+                     if k != "self" and not k.startswith(SEAT_HANDS)}
             print(f"it {it} n={record['samples']} roll {record['rollout_s']}s learn {record['learn_s']}s "
                   f"ent {stats['ent']:.3f} kl {stats['kl']:.4f} vl {stats['vl']:.3f} | {field}", flush=True)
             if (it + 1) % args.snapshot == 0:
@@ -376,7 +453,8 @@ def main():
                 if args.ema > 0:
                     export_policy(ema_model, out / f"policy_ema_{it + 1:04d}.npz")
                 torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "iter": it,
-                            "pool": pool, "cfg": model.cfg, "field_ema": field_ema}, out / "checkpoint.pt")
+                            "pool": pool, "cfg": model.cfg, "field_ema": field_ema, "balance": balance,
+                            "seat_ema": seat_ema, "entropy_coef": entropy_state}, out / "checkpoint.pt")
                 saved_it = it
             export_policy(model, out / "policy_latest.npz")
             if args.ema > 0:
@@ -387,7 +465,8 @@ def main():
                 break
     if last_it is not None and saved_it != last_it:  # keep the final state resumable
         torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "iter": last_it,
-                    "pool": pool, "cfg": model.cfg, "field_ema": field_ema}, out / "checkpoint.pt")
+                    "pool": pool, "cfg": model.cfg, "field_ema": field_ema, "balance": balance,
+                    "seat_ema": seat_ema, "entropy_coef": entropy_state}, out / "checkpoint.pt")
 
 
 if __name__ == "__main__":

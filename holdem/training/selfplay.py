@@ -124,7 +124,9 @@ DEFAULT_CFG = {
     "freezeout_level_hands": 20,
     "agent_bots": None,  # {module in field/: weight} (or a list) for some rule-bot seats
     "agent_share": 0.0,  # share of population seats taken by those bots
+    "end_at_heads_up": False,  # a 3-6 seat session ends when two players are left (6-max training)
 }
+SEAT_HANDS = "seats:"  # store.stats key prefix: hands dealt to each named rule-bot seat
 FREEZEOUT_DEPTH_BB, FREEZEOUT_SIGMA, FREEZEOUT_RANGE_BB = 100.0, 0.25, (50.0, 200.0)
 FREEZEOUT_MAX_HANDS = 1500  # a safety cap; Chipzen's levels end most matches far sooner
 _PERSISTED = {}  # per worker process: the tables kept across rollout calls
@@ -469,6 +471,7 @@ class Session:
                 self.agents.append(("B", make_field_bot(name, seed * 31 + s, self.bb)))
                 self.names.append(name)
         self.hands_left = FREEZEOUT_MAX_HANDS if self.freezeout else int(rng.integers(*cfg["session_hands"]))
+        self.end_at_heads_up = bool(cfg.get("end_at_heads_up")) and n > 2
         self.uid = seed
         self._bot_hook_all("on_match_start", lambda s: {
             "type": "match_start", "match_id": f"train_{seed}", "your_seat": s,
@@ -518,7 +521,8 @@ class Session:
                     pass
 
     def alive(self):
-        return self.hands_left > 0 and sum(1 for x in self.stacks if x > 0) >= 2
+        players = sum(1 for x in self.stacks if x > 0)
+        return self.hands_left > 0 and players >= (3 if self.end_at_heads_up else 2)
 
     def start_hand(self, rng):
         self.hand_number += 1
@@ -556,6 +560,9 @@ class Session:
                 store.record(self.key(s), rewards[s], adjusted)
         if self.kind == "self":
             store.record("self", 0.0, adjusted)
+        for s in hand.live:  # hands each kind of rule bot gets, for ppo --balance-hands
+            if self.agents[s][0] == "B":
+                store.record(SEAT_HANDS + self.names[s], 0.0, False)
         self.tracker.update(hand.history)
         self._bot_hook_all("on_round_result", lambda s: {
             "type": "round_result", "round_id": f"r_{hand.hand_number}", "round_number": hand.hand_number,
