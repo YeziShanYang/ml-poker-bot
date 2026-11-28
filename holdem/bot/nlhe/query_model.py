@@ -31,7 +31,7 @@ class QueryModel:
         B = board.shape[0]
         used = int(action_valid.sum(axis=1).max()) if B else 0
         x = np.concatenate([(pub @ w["pub_w"].T + w["pub_b"])[:, None], w["card_emb"][board],
-                            actions[:, :used] @ w["act_w"].T + w["act_b"]], axis=1)
+                            actions[:, :used, :w["act_w"].shape[1]] @ w["act_w"].T + w["act_b"]], axis=1)
         T = x.shape[1]
         kinds = np.array([0] + [1] * 5 + [2] * 32)[:T]
         x = x + w["kind_emb"][kinds][None] + w["pos_emb"][:T][None]

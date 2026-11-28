@@ -14,7 +14,10 @@ if str(HOLDEM / "bot") not in sys.path:
     sys.path.insert(0, str(HOLDEM / "bot"))
 
 from nlhe.actions import N_ACTIONS  # noqa: E402
-from nlhe.features import F_ACTION, F_STATE, MAX_TOKENS, N_KINDS, NO_CARD, TOKEN_KINDS  # noqa: E402
+from nlhe.features import (ACTION_SLOT_START, CAND_START, F_ACTION, F_CAND, F_SEAT, F_SEAT_RANGE,  # noqa: E402
+                           F_STATE, MAX_TOKENS, MAX_TOKENS_SEATS, N_KINDS, N_KINDS_SEATS, N_SEAT_IDS,
+                           NO_CARD, SEAT_RANGE_START, SEAT_SLOTS, SEATS_START, TOKEN_KINDS,
+                           TOKEN_KINDS_SEATS)
 
 
 class Block(nn.Module):
@@ -49,22 +52,41 @@ class PolicyTransformer(nn.Module):
     opponents' actual cards. Only the advantage baseline uses it; the policy head
     never sees `priv`. It is the ordinary value head plus a correction whose output
     layer starts at zero, so a freshly added head predicts exactly the ordinary value.
+
+    With `seat_tokens`, each opponent seat slot is also a token, built by one shared
+    projection from that seat's block and range summary in the state vector, after the
+    card tokens: [STATE] [7 cards] [5 seats] [actions]. A seat-identity embedding
+    (`slot_emb`: 0 us, 1-5 clockwise) is added to each seat token and to every action
+    token by its actor, so attention can tie a player to their actions. Empty slots are
+    padding.
+
+    With `cand_head`, each action's logit also gets a score from that action's candidate
+    row (`features.candidate_rows`: real chips added, price, resulting stack-to-pot
+    ratio, all in, clamped) together with the head features. Its output layer starts at
+    zero, so adding it leaves the policy unchanged.
     """
 
     def __init__(self, d=64, heads=4, layers=2, ff=128, head=128, priv_dim=0, priv_hidden=64,
-                 n_actions=N_ACTIONS):
+                 n_actions=N_ACTIONS, seat_tokens=False, cand_head=False, cand_hidden=32):
         super().__init__()
         self.cfg = {"d": d, "heads": heads, "layers": layers, "ff": ff, "head": head, "n_actions": n_actions}
         if priv_dim:
             self.cfg.update(priv_dim=priv_dim, priv_hidden=priv_hidden)
+        if seat_tokens:
+            self.cfg["seat_tokens"] = True
+        if cand_head:
+            self.cfg.update(cand_head=True, cand_hidden=cand_hidden)
         self.priv_dim = priv_dim
+        self.seat_tokens = seat_tokens
+        self.cand_head = cand_head
         self.n_numeric = F_STATE
         self.card_emb = nn.Embedding(53, d)
-        self.kind_emb = nn.Embedding(N_KINDS, d)
-        self.pos_emb = nn.Parameter(torch.zeros(MAX_TOKENS, d))
+        self.kind_emb = nn.Embedding(N_KINDS_SEATS if seat_tokens else N_KINDS, d)
+        self.pos_emb = nn.Parameter(torch.zeros(MAX_TOKENS_SEATS if seat_tokens else MAX_TOKENS, d))
         self.state_in = nn.Linear(F_STATE, d)
         self.act_in = nn.Linear(F_ACTION, d)
-        self.register_buffer("token_kinds", torch.as_tensor(TOKEN_KINDS), persistent=False)
+        kinds = TOKEN_KINDS_SEATS if seat_tokens else TOKEN_KINDS
+        self.register_buffer("token_kinds", torch.as_tensor(kinds), persistent=False)
         self.blocks = nn.ModuleList([Block(d, heads, ff) for _ in range(layers)])
         self.lnf = nn.LayerNorm(d)
         self.head = nn.Linear(d + F_STATE, head)
@@ -82,6 +104,18 @@ class PolicyTransformer(nn.Module):
         nn.init.normal_(self.kind_emb.weight, std=0.1)
         nn.init.zeros_(self.pol.bias)
         self.pol.weight.data.mul_(0.01)
+        if seat_tokens or cand_head:
+            # Built on a forked RNG, so the shared layers keep the initial weights of a
+            # model without these parts.
+            with torch.random.fork_rng(devices=[]):
+                if seat_tokens:
+                    self.seat_in = nn.Linear(F_SEAT + F_SEAT_RANGE, d)
+                    self.slot_emb = nn.Parameter(torch.randn(N_SEAT_IDS, d) * 0.1)
+                if cand_head:
+                    self.cand_in = nn.Linear(head + F_CAND, cand_hidden)
+                    self.cand_out = nn.Linear(cand_hidden, 1)
+                    nn.init.zeros_(self.cand_out.weight)
+                    nn.init.zeros_(self.cand_out.bias)
         if priv_dim:
             init_privileged_head(self)
 
@@ -92,23 +126,39 @@ class PolicyTransformer(nn.Module):
         used = int(action_valid.sum(dim=1).max()) if B else 0
         actions = actions[:, :used]
         action_valid = action_valid[:, :used]
-        x = torch.cat([self.state_in(numeric)[:, None], self.card_emb(cards),
-                       self.act_in(actions)], dim=1)
+        act = self.act_in(actions)
+        parts = [self.state_in(numeric)[:, None], self.card_emb(cards)]
+        valid = [torch.ones(B, 1, dtype=torch.bool, device=cards.device), cards != NO_CARD]
+        if self.seat_tokens:
+            seats = torch.cat([
+                numeric[:, SEATS_START:SEAT_RANGE_START].reshape(B, SEAT_SLOTS, F_SEAT),
+                numeric[:, SEAT_RANGE_START:CAND_START].reshape(B, SEAT_SLOTS, F_SEAT_RANGE)], dim=-1)
+            parts.append(self.seat_in(seats) + self.slot_emb[1:][None])
+            valid.append(seats[..., 0] > 0.5)
+            act = act + actions[..., ACTION_SLOT_START:ACTION_SLOT_START + N_SEAT_IDS] @ self.slot_emb
+        parts.append(act)
+        valid.append(action_valid)
+        x = torch.cat(parts, dim=1)
         T = x.shape[1]
         x = x + self.kind_emb(self.token_kinds[:T])[None] + self.pos_emb[None, :T]
-        valid = torch.cat([torch.ones(B, 1, dtype=torch.bool, device=cards.device),
-                           cards != NO_CARD, action_valid], dim=1)
-        neg = torch.where(valid, 0.0, -1e9)[:, None, None, :]
+        neg = torch.where(torch.cat(valid, dim=1), 0.0, -1e9)[:, None, None, :]
         for block in self.blocks:
             x = block(x, neg)
         s = self.lnf(x[:, 0])
         z = F.gelu(self.head(torch.cat([s, numeric], dim=-1)), approximate="tanh")
+        logits = self.pol(z)
+        if self.cand_head:
+            n = logits.shape[1]
+            cand = numeric[:, CAND_START:CAND_START + n * F_CAND].reshape(B, n, F_CAND)
+            hidden = F.gelu(self.cand_in(torch.cat([z[:, None].expand(B, n, z.shape[1]), cand], dim=-1)),
+                            approximate="tanh")
+            logits = logits + self.cand_out(hidden)[..., 0]
         if priv is None:
-            return self.pol(z), self.val(z)[:, 0]
+            return logits, self.val(z)[:, 0]
         zd = z.detach()
         hidden = F.gelu(self.pval_in(torch.cat([zd, priv], dim=-1)), approximate="tanh")
         pvalue = self.pval_base(zd)[:, 0] + self.pval_out(hidden)[:, 0]
-        return self.pol(z), self.val(z)[:, 0], pvalue
+        return logits, self.val(z)[:, 0], pvalue
 
 
 def init_privileged_head(model):
@@ -136,6 +186,11 @@ def export_npz(model, path):
         w.update({"pval_base_w": m.pval_base.weight, "pval_base_b": m.pval_base.bias,
                   "pval_in_w": m.pval_in.weight, "pval_in_b": m.pval_in.bias,
                   "pval_out_w": m.pval_out.weight, "pval_out_b": m.pval_out.bias})
+    if getattr(m, "seat_tokens", False):
+        w.update({"seat_w": m.seat_in.weight, "seat_b": m.seat_in.bias, "slot_emb": m.slot_emb})
+    if getattr(m, "cand_head", False):
+        w.update({"cand_in_w": m.cand_in.weight, "cand_in_b": m.cand_in.bias,
+                  "cand_out_w": m.cand_out.weight, "cand_out_b": m.cand_out.bias})
     for i, b in enumerate(m.blocks):
         p = f"l{i}_"
         w.update({
@@ -162,6 +217,7 @@ def numpy_weights(model):
 
 
 RANGE_STATE_FEATURES = 52  # the range model reads the state features that predate it
+RANGE_ACTION_FEATURES = ACTION_SLOT_START  # and the action columns before the seat slots
 
 
 class RangeTransformer(nn.Module):
@@ -181,7 +237,7 @@ class RangeTransformer(nn.Module):
         self.pos_emb = nn.Parameter(torch.zeros(MAX_TOKENS, d))
         self.mem_pos = nn.Parameter(torch.zeros(MAX_MEMORY, d))
         self.state_in = nn.Linear(n_numeric + F_TARGET, d)
-        self.act_in = nn.Linear(F_ACTION + 1, d)
+        self.act_in = nn.Linear(RANGE_ACTION_FEATURES + 1, d)
         self.mem_in = nn.Linear(F_MEMORY, d)
         self.register_buffer("token_kinds", torch.as_tensor(TOKEN_KINDS), persistent=False)
         self.blocks = nn.ModuleList([Block(d, heads, ff, dropout) for _ in range(layers)])
@@ -200,7 +256,8 @@ class RangeTransformer(nn.Module):
         B = cards.shape[0]
         numeric = torch.cat([numeric[:, :self.n_numeric], target], dim=1)
         used = int(action_valid.sum(dim=1).max()) if B else 0
-        actions = torch.cat([actions[:, :used], target_flags[:, :used, None].float()], dim=2)
+        actions = torch.cat([actions[:, :used, :RANGE_ACTION_FEATURES], target_flags[:, :used, None].float()],
+                            dim=2)
         action_valid = action_valid[:, :used]
         mem_used = int(memory_valid.sum(dim=1).max()) if B else 0
         memory, memory_valid = memory[:, :mem_used], memory_valid[:, :mem_used]
@@ -265,7 +322,9 @@ def npz_state_dict(path):
              "head_b": "head.bias", "pol_w": "pol.weight", "pol_b": "pol.bias", "val_w": "val.weight",
              "val_b": "val.bias", "pval_base_w": "pval_base.weight", "pval_base_b": "pval_base.bias",
              "pval_in_w": "pval_in.weight", "pval_in_b": "pval_in.bias", "pval_out_w": "pval_out.weight",
-             "pval_out_b": "pval_out.bias"}
+             "pval_out_b": "pval_out.bias", "seat_w": "seat_in.weight", "seat_b": "seat_in.bias",
+             "slot_emb": "slot_emb", "cand_in_w": "cand_in.weight", "cand_in_b": "cand_in.bias",
+             "cand_out_w": "cand_out.weight", "cand_out_b": "cand_out.bias"}
     block = {"ln1_w": "ln1.weight", "ln1_b": "ln1.bias", "qkv_w": "qkv.weight", "qkv_b": "qkv.bias",
              "out_w": "out.weight", "out_b": "out.bias", "ln2_w": "ln2.weight", "ln2_b": "ln2.bias",
              "ff1_w": "ff1.weight", "ff1_b": "ff1.bias", "ff2_w": "ff2.weight", "ff2_b": "ff2.bias"}
@@ -282,22 +341,37 @@ def npz_state_dict(path):
 
 
 def load_widened(model, state_dict):
-    """Load a policy checkpoint trained with fewer state features or actions into `model`.
+    """Load a policy checkpoint trained with fewer state features, action-token columns
+    or actions into `model`.
 
-    The new features' input weights (in the state-token projection and the head) start
-    at zero, so the widened model makes exactly the old decisions until training moves
-    them. A privileged value head missing from the checkpoint starts as a copy of the
-    ordinary one; one present in the checkpoint is dropped if `model` has none."""
+    The new features' input weights (in the state-token projection, the action-token
+    projection and the head) start at zero, so the widened model makes exactly the old
+    decisions until training moves them. A privileged value head missing from the
+    checkpoint starts as a copy of the ordinary one; one present in the checkpoint is
+    dropped if `model` has none. Parts the checkpoint lacks (a candidate head, seat
+    tokens) keep their initial weights. The candidate head starts at zero, so the policy
+    is unchanged. Seat tokens change what attention sees, so a model that gains them
+    starts close to the checkpoint, not equal to it: the old token and position
+    embeddings are kept, with the seat positions inserted between the cards and the
+    actions, and distillation (`training/distill.py`) closes the gap."""
     own = model.state_dict()
     for key, value in state_dict.items():
-        if key not in own and key.startswith("pval_"):
+        if key not in own and key.startswith(("pval_", "seat_in", "slot_emb", "cand_")):
             continue
         target = own[key]
         if value.shape == target.shape:
             own[key] = value
-        elif key == "state_in.weight":
+        elif key in ("state_in.weight", "act_in.weight"):
             own[key] = torch.zeros_like(target)
             own[key][:, :value.shape[1]] = value
+        elif key == "kind_emb.weight" and value.shape[0] < target.shape[0]:
+            own[key] = target.clone()
+            own[key][:value.shape[0]] = value
+        elif key == "pos_emb" and value.shape[0] == MAX_TOKENS and target.shape[0] == MAX_TOKENS_SEATS:
+            first = 1 + 7  # state and card positions keep their place; actions move past the seats
+            own[key] = target.clone()
+            own[key][:first] = value[:first]
+            own[key][first + SEAT_SLOTS:] = value[first:]
         elif key == "head.weight":
             d = model.cfg["d"]
             old_numeric = value.shape[1] - d

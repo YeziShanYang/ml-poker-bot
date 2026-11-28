@@ -52,7 +52,7 @@ def test_heads_up_uses_one_slot_and_tracked_stats():
     assert np.allclose(f[0, F.SEAT_DYNAMIC:], tracker.seat_row(1))
     assert tracker.seat_row(1)[0] < F.DEFAULT_SEAT_STATS[0]       # folded preflop: VPIP below the prior
     v = F.state_vector(o, 0.5, 0.5, None, None, tracker.seat_rows([1]))
-    assert len(v) == F.F_STATE and np.array_equal(v[F.SEATS_START:].reshape(F.SEAT_SLOTS, F.F_SEAT), f)
+    assert len(v) == F.F_STATE and np.array_equal(v[F.SEATS_START:F.SEAT_RANGE_START].reshape(F.SEAT_SLOTS, F.F_SEAT), f)
 
 
 @pytest.mark.skipif(not (MODELS / "policy.npz").exists(), reason="shipped weights not present")

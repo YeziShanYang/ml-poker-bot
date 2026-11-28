@@ -78,7 +78,9 @@ class RangeModel:
         B = cards.shape[0]
         numeric = np.concatenate([numeric[:, :self.n_numeric], target], axis=1)
         used = int(action_valid.sum(axis=1).max()) if B else 0
-        actions = np.concatenate([actions[:, :used], target_flags[:, :used, None]], axis=2)
+        # the action columns it was trained on (the seat-slot columns came later), plus the target flag
+        actions = np.concatenate([actions[:, :used, :w["act_w"].shape[1] - 1], target_flags[:, :used, None]],
+                                 axis=2)
         action_valid = action_valid[:, :used]
         mem_used = int(memory_valid.sum(axis=1).max()) if B else 0
         memory, memory_valid = memory[:, :mem_used], memory_valid[:, :mem_used]

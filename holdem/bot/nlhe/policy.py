@@ -33,8 +33,9 @@ class Policy:
         """(action probabilities, value in big blinds, model inputs, predicted range).
 
         `reader(o, enc)` may return (ranges, (pot share vs those ranges, concentration))
-        to fill the range-read features; the ranges are passed back. `seats` holds each
-        opponent's own tendency row (`features.seat_features`)."""
+        to fill the range-read features and the per-seat range summaries; the ranges are
+        passed back. `seats` holds each opponent's own tendency row
+        (`features.seat_features`)."""
         eq_multi, eq_hu = F.equity_pair(o, self.tables, self.feature_rng(o), self.equity_samples)
         enc = F.encode(o, eq_multi, eq_hu, opponent, seats=seats)
         predicted = None
@@ -43,6 +44,7 @@ class Policy:
             if result is not None:
                 predicted, read = result
                 F.set_read(enc[1], eq_hu, read)
+                F.set_seat_ranges(enc[1], o, predicted, self.tables.preflop[:, 0])
         cards, numeric, actions, action_valid, mask = enc
         logits, value = self.model.forward(cards[None], numeric[None], actions[None],
                                            action_valid[None])

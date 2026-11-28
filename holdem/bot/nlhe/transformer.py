@@ -12,6 +12,12 @@ Architecture (mirrored exactly by `holdem/training/model_torch.py`):
     z = GELU(W_h [h ; numeric] + b_h)
     policy logits = W_p z + b_p (illegal actions masked to -inf), value = W_v z + b_v
 
+Optional parts, present when the weights hold them (see `PolicyTransformer`):
+    seat tokens (`seat_w`): [STATE] + 7 card slots + 5 seat slots + 32 action slots;
+        seat:   W_seat @ (seat block ; seat range summary) + slot_emb[slot]
+        action tokens also get slot_emb by actor (one-hot columns in the action row)
+    candidate head (`cand_in_w`): logit_a += w_o @ GELU(W_c [z ; candidate row a] + b_c) + b_o
+
 Weights trained with a privileged critic also hold a training-only value head that
 reads z and hidden information `priv`; `forward(..., priv=...)` returns its output as
 well. The bot never passes `priv`.
@@ -22,7 +28,8 @@ reproduce the PyTorch outputs to float32 rounding.
 
 import numpy as np
 
-from .features import NO_CARD, TOKEN_KINDS
+from .features import (ACTION_SLOT_START, CAND_START, F_CAND, F_SEAT, F_SEAT_RANGE, N_SEAT_IDS, NO_CARD,
+                       SEAT_RANGE_START, SEAT_SLOTS, SEATS_START, TOKEN_KINDS, TOKEN_KINDS_SEATS)
 
 
 def _layer_norm(x, w, b, eps=1e-5):
@@ -113,21 +120,38 @@ class Transformer:
         # Action slots are left-aligned, so slots past the longest history are padding
         # in every row; dropping them leaves the outputs unchanged.
         used = int(action_valid.sum(axis=1).max()) if B else 0
-        actions = actions[:, :used]
+        actions = actions[:, :used, :w["act_w"].shape[1]]
         action_valid = action_valid[:, :used]
         state = (numeric @ w["state_w"].T + w["state_b"])[:, None, :]
         card = w["card_emb"][cards]
         act = actions @ w["act_w"].T + w["act_b"]
-        x = np.concatenate([state, card, act], axis=1)
+        parts = [state, card]
+        valid = [np.ones((B, 1), dtype=bool), cards != NO_CARD]
+        kinds = TOKEN_KINDS
+        if "seat_w" in w:
+            seats = np.concatenate([
+                numeric[:, SEATS_START:SEAT_RANGE_START].reshape(B, SEAT_SLOTS, F_SEAT),
+                numeric[:, SEAT_RANGE_START:CAND_START].reshape(B, SEAT_SLOTS, F_SEAT_RANGE)], axis=-1)
+            parts.append(seats @ w["seat_w"].T + w["seat_b"] + w["slot_emb"][1:][None])
+            valid.append(seats[..., 0] > 0.5)
+            act = act + actions[..., ACTION_SLOT_START:ACTION_SLOT_START + N_SEAT_IDS] @ w["slot_emb"]
+            kinds = TOKEN_KINDS_SEATS
+        parts.append(act)
+        valid.append(action_valid)
+        x = np.concatenate(parts, axis=1)
         T = x.shape[1]
-        x = x + w["kind_emb"][TOKEN_KINDS[:T]][None]
+        x = x + w["kind_emb"][kinds[:T]][None]
         x = x + w["pos_emb"][:T][None]
-        valid = np.concatenate(
-            [np.ones((B, 1), dtype=bool), cards != NO_CARD, action_valid], axis=1)
-        x = encoder(w, x, valid, self.layers, self.heads, self.d)
+        x = encoder(w, x, np.concatenate(valid, axis=1), self.layers, self.heads, self.d)
         s = _layer_norm(x[:, 0], w["lnf_w"], w["lnf_b"])
         z = _gelu(np.concatenate([s, numeric], axis=-1) @ w["head_w"].T + w["head_b"])
         logits = z @ w["pol_w"].T + w["pol_b"]
+        if "cand_in_w" in w:
+            n = logits.shape[1]
+            cand = numeric[:, CAND_START:CAND_START + n * F_CAND].reshape(B, n, F_CAND)
+            zc = np.concatenate([np.broadcast_to(z[:, None], (B, n, z.shape[1])), cand], axis=-1)
+            hidden = _gelu(zc @ w["cand_in_w"].T + w["cand_in_b"])
+            logits = logits + (hidden @ w["cand_out_w"].T + w["cand_out_b"])[..., 0]
         value = (z @ w["val_w"].T + w["val_b"])[:, 0]
         if priv is None:
             return logits, value

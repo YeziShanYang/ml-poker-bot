@@ -712,9 +712,10 @@ def rollout(job):
                     cal = sess.calibrators.setdefault(sess.hand.actor, ReadCalibrator())
                     items.append((obs[j], enc[j], sess.memory.tokens, cal))
                 results = read_batch(range_model, items, rng)
-                for j, (_, read) in zip(users, results):
+                for j, (ranges, read) in zip(users, results):
                     if read is not None:
                         F.set_read(enc[j][1], enc[j][1][27], read)
+                        F.set_seat_ranges(enc[j][1], obs[j], ranges, tables().preflop[:, 0])
         groups = {}
         for j, sess in enumerate(pending):
             kind, ref = sess.agents[sess.hand.actor]

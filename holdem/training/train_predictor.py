@@ -61,7 +61,7 @@ from nlhe import evaluator as E  # noqa: E402
 from nlhe.features import F_STATE, NO_CARD  # noqa: E402
 from nlhe.opponents import Tracker  # noqa: E402
 from nlhe.tournament import MAX_FOLD  # noqa: E402
-from training.model_torch import RangeTransformer  # noqa: E402
+from training.model_torch import RANGE_ACTION_FEATURES, RangeTransformer  # noqa: E402
 
 ACTION_NAMES = ("fold", "check/call", "raise 1/3", "raise 3/4", "raise 5/4", "all-in")
 ROW_KEYS = ("cards", "numeric", "actions", "action_valid", "legal", "target_flags", "target", "act",
@@ -89,7 +89,8 @@ class Predictor(RangeTransformer):
         B = cards.shape[0]
         numeric = torch.cat([numeric[:, :self.n_numeric], target], dim=1)
         used = max(1, int(action_valid.sum(dim=1).max())) if B else 1
-        actions = torch.cat([actions[:, :used], target_flags[:, :used, None].float()], dim=2)
+        actions = torch.cat([actions[:, :used, :RANGE_ACTION_FEATURES], target_flags[:, :used, None].float()],
+                            dim=2)
         action_valid = action_valid[:, :used]
         x = torch.cat([self.state_in(numeric)[:, None], self.card_emb(cards), self.act_in(actions)], dim=1)
         T = x.shape[1]

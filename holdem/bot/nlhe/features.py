@@ -17,8 +17,14 @@ A decision becomes a sequence of typed tokens:
   (hole cards, then board), so suit-isomorphic situations look identical.
 - Each ACTION token is one `action_history` entry (blinds included): who acted
   (us or not, and position), street, action type, size relative to the pot and in
-  big blinds, the actor's stack afterwards, all-in and timeout flags. At most the
-  last `MAX_ACTIONS` entries are kept.
+  big blinds, the actor's stack afterwards, all-in and timeout flags, and the actor's
+  seat slot (0 us, then 1-5 clockwise from us, the order of `seat_features`). At most
+  the last `MAX_ACTIONS` entries are kept.
+- After the per-seat blocks the state vector holds one range summary per opponent seat
+  (`seat_range_rows`, filled from the range model's reads) and one row per abstract
+  action describing what it would actually do (`candidate_rows`). Models with opponent
+  tokens build one token per seat from its block and range summary; models with a
+  candidate head score each action from its row.
 
 Equity is a Monte Carlo pot share against uniformly random hands (preflop: a
 precomputed table by starting-hand class and opponent count). It is computed
@@ -31,7 +37,7 @@ import numpy as np
 
 from . import cards as C
 from . import evaluator as E
-from .actions import legal_mask
+from .actions import ALLIN, CALL, FOLD, FRACTIONS, N_ACTIONS, SIZE_ACTIONS, legal_mask, raise_totals
 from .obs import effective_behind, opponents_in_hand, position_kind
 from .opponents import N_SEAT_STATS, Tracker
 
@@ -58,8 +64,24 @@ SEAT_SLOTS = 5
 SEAT_DYNAMIC = 8
 F_SEAT = SEAT_DYNAMIC + N_SEAT_STATS
 SEATS_START = TABLE_START + F_TABLE
-F_STATE = SEATS_START + SEAT_SLOTS * F_SEAT
-F_ACTION = 21
+# One range summary per opponent seat (`seat_range_rows`), then one row per abstract
+# action (`candidate_rows`).
+F_SEAT_RANGE = 12
+SEAT_RANGE_START = SEATS_START + SEAT_SLOTS * F_SEAT
+F_CAND = 8
+CAND_START = SEAT_RANGE_START + SEAT_SLOTS * F_SEAT_RANGE
+F_STATE = CAND_START + N_ACTIONS * F_CAND
+# Action-token columns: 21 describing the action, then the actor's seat slot one-hot
+# (0 us, 1-5 clockwise from us). Models trained before the slots read the first 21.
+N_SEAT_IDS = SEAT_SLOTS + 1
+ACTION_SLOT_START = 21
+F_ACTION = ACTION_SLOT_START + N_SEAT_IDS
+# Opponent-token layout: [STATE] [7 cards] [5 seats] [actions].
+KIND_SEAT = 6
+N_KINDS_SEATS = 7
+MAX_TOKENS_SEATS = MAX_TOKENS + SEAT_SLOTS
+TOKEN_KINDS_SEATS = np.array(list(TOKEN_KINDS[:1 + N_CARD_SLOTS]) + [KIND_SEAT] * SEAT_SLOTS
+                             + [KIND_ACTION] * MAX_ACTIONS, dtype=np.int64)
 EQUITY_SAMPLES = 64
 
 
@@ -192,6 +214,7 @@ def state_vector(o, eq_multi, eq_hu, opponent=None, read=None, seats=None):
     set_read(v, eq_hu, read)
     v[TABLE_START:TABLE_START + F_TABLE] = table_features(o)
     v[SEATS_START:SEATS_START + SEAT_SLOTS * F_SEAT] = seat_features(o, seats).ravel()
+    v[CAND_START:CAND_START + N_ACTIONS * F_CAND] = candidate_rows(o).ravel()
     return v
 
 
@@ -287,6 +310,8 @@ def action_rows(o):
     rows = []
     n_live = len(o.live)
     stacks = list(o.start_stacks)
+    slot = {s: k + 1 for k, s in enumerate(seat_order(o)[:SEAT_SLOTS])}
+    slot[o.seat] = 0
     for (s, code, kind, amount, added, street, pot_before, timeout) in o.history:
         stacks[s] -= added
         row = np.zeros(F_ACTION, dtype=np.float32)
@@ -300,8 +325,126 @@ def action_rows(o):
         row[18] = _log(max(0, stacks[s]) / o.bb)
         row[19] = float(stacks[s] <= 0 and code in (0, 4, 5))
         row[20] = float(timeout)
+        if s in slot:
+            row[ACTION_SLOT_START + slot[s]] = 1.0
         rows.append(row)
     return rows
+
+
+def candidate_rows(o):
+    """(N_ACTIONS, F_CAND): what each abstract action would actually do; zero rows for
+    illegal actions.
+
+    0 legal, 1 chips we add relative to the pot (capped at 6, halved), 2 chips we add
+    relative to our stack, 3 the price it offers an opponent (the raise increment over the
+    pot they would face), 4 the stack-to-pot ratio left behind if it is called (log
+    scale), 5 whether it puts us all in, 6 whether the nominal raise size was clamped
+    (to the minimum raise or our stack), 7 the share of opponents in the hand who would
+    be all in calling it."""
+    out = np.zeros((N_ACTIONS, F_CAND), dtype=np.float32)
+    mask = legal_mask(o)
+    me = o.seat
+    pot = max(1, o.pot)
+    behind = max(0, o.stacks[me])
+    opps = opponents_in_hand(o)
+    opp_chips = [o.stacks[s] + o.bets[s] for s in opps] or [0]
+    deepest = max(opp_chips)
+    totals = {}
+    nominal = {}
+    if "raise" in o.valid:
+        pot_after_call = o.pot + o.to_call
+        for a, total, f in zip(SIZE_ACTIONS, raise_totals(o), FRACTIONS):
+            totals[a] = total
+            nominal[a] = o.current_bet + f * pot_after_call
+        totals[ALLIN] = o.max_raise
+    for a in range(N_ACTIONS):
+        if not mask[a]:
+            continue
+        row = out[a]
+        row[0] = 1.0
+        if a == FOLD:
+            continue
+        if a == CALL:
+            added = min(o.to_call, behind)
+            total = o.bets[me] + added
+        else:
+            total = totals[a]
+            added = min(behind, max(0, total - o.bets[me]))
+            increment = max(0, total - o.current_bet)
+            row[3] = increment / (pot + added + increment)
+            if a in nominal:
+                row[6] = float(abs(total - nominal[a]) > 0.1 * max(1.0, nominal[a] - o.current_bet))
+            row[7] = sum(1 for c in opp_chips if c <= total) / max(1, len(opps))
+        row[1] = min(6.0, added / pot) / 2.0
+        row[2] = added / max(1, behind) if behind else 1.0
+        left = max(0, min(behind + o.bets[me], deepest) - total)
+        row[4] = _log(left / (pot + added), 3.0)
+        row[5] = float(added >= behind)
+    return out
+
+
+# Strength buckets for preflop range summaries: a combo's equity against one random
+# hand, cut into seven bands (the last is roughly 99+ / AK and better).
+PREFLOP_BANDS = np.array([0.40, 0.46, 0.52, 0.58, 0.64, 0.72])
+PREFLOP_NUTS = 0.77  # JJ and better
+POSTFLOP_BUCKETS = np.array([0, 1, 2, 3, 4, 5, 6, 6, 6])  # evaluator category -> 7 buckets
+NUT_SHARE = 0.05  # postflop near-nut combos: the top 5% of live combos on this board
+
+
+def seat_range_rows(o, ranges, preflop_vs1):
+    """(SEAT_SLOTS, F_SEAT_RANGE): a summary of each opponent's predicted range, in
+    `seat_order` slots; zero rows for seats without a read.
+
+    `ranges` maps seat -> probabilities over the 1,326 real combos (`reads.read_batch`),
+    `preflop_vs1` is each starting-hand class's equity against one random hand
+    (`Tables.preflop[:, 0]`).
+
+    0 has a read, 1 concentration (0 uniform, 1 a single combo), 2 share of the range
+    ahead of our hand (preflop: stronger starting hands), 3 share tied with it, 4-10 the
+    range by made-hand class on this board (high card, pair, two pair, trips, straight,
+    flush, full house or better; preflop: seven strength bands), 11 near-nut share."""
+    out = np.zeros((SEAT_SLOTS, F_SEAT_RANGE), dtype=np.float32)
+    if not ranges:
+        return out
+    if o.board:
+        values = E.combo_values(list(o.board))
+        mine = E.evaluate_one(list(o.hole) + list(o.board))
+        live = values >= 0
+        live &= ~C.blocked_mask(list(o.hole))
+        bucket = POSTFLOP_BUCKETS[np.maximum(values, 0) >> 20]
+        nut_line = np.quantile(values[live], 1.0 - NUT_SHARE) if live.any() else np.inf
+        ahead, tied, nuts = values > mine, values == mine, values >= nut_line
+    else:
+        strength = preflop_vs1[C.COMBO_CLASS]
+        mine = preflop_vs1[C.hand_class(*o.hole)]
+        bucket = np.searchsorted(PREFLOP_BANDS, strength, side="right")
+        ahead = strength > mine + 1e-6
+        tied = np.abs(strength - mine) <= 1e-6
+        nuts = strength >= PREFLOP_NUTS
+    for k, s in enumerate(seat_order(o)[:SEAT_SLOTS]):
+        p = ranges.get(s)
+        if p is None:
+            continue
+        p = np.asarray(p, dtype=np.float64)
+        total = p.sum()
+        if total <= 0:
+            continue
+        p = p / total
+        row = out[k]
+        row[0] = 1.0
+        q = p[p > 0]
+        row[1] = 1.0 - float(-(q * np.log(q)).sum() / np.log(len(q))) if len(q) > 1 else 1.0
+        row[2] = p[ahead].sum()
+        row[3] = p[tied].sum()
+        row[4:11] = np.bincount(bucket, weights=p, minlength=7)[:7]
+        row[11] = p[nuts].sum()
+    return out
+
+
+def set_seat_ranges(v, o, ranges, preflop_vs1):
+    """Fill the per-seat range summaries of state vector `v` in place."""
+    v[SEAT_RANGE_START:SEAT_RANGE_START + SEAT_SLOTS * F_SEAT_RANGE] = \
+        seat_range_rows(o, ranges, preflop_vs1).ravel()
 
 
 # ------------------------------------------------------------------ equity

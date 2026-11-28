@@ -88,7 +88,8 @@ class PhhModel:
         w = self.w
         num = np.concatenate([numeric[:, :self.n_numeric], target], axis=1).astype(np.float32)
         used = max(1, int(action_valid.sum(axis=1).max()))
-        acts = np.concatenate([actions[:, :used].astype(np.float32), flags[:, :used, None].astype(np.float32)], axis=2)
+        acts = np.concatenate([actions[:, :used, :w["act_w"].shape[1] - 1].astype(np.float32),
+                               flags[:, :used, None].astype(np.float32)], axis=2)
         state = (num @ w["state_w"].T + w["state_b"])[:, None, :]
         x = np.concatenate([state, w["card_emb"][cards], acts @ w["act_w"].T + w["act_b"]], axis=1)
         T = x.shape[1]
