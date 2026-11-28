@@ -43,7 +43,7 @@ def _hero_spec(args):
             "fixed_work": args.fixed_work, "pushfold": args.pushfold, "pushfold_spots": args.pushfold_spots,
             "tournament": args.tournament or None, "tournament_model": args.tournament_model,
             "tournament_table": args.tournament_table, "guards": args.guards,
-            "raise_prior": args.raise_prior, "equity_samples": args.equity_samples or None, "models": args.models}
+            "raise_prior": args.raise_prior, "equity_samples": args.equity_samples or None, "models": args.models, "hu_models": args.hu_models}
 
 
 def _opponent_spec(name, args):
@@ -151,6 +151,8 @@ def main():
     ap.add_argument("--no-solver", action="store_true")
     ap.add_argument("--fixed-work", action="store_true")
     ap.add_argument("--models", default=None, help="model directory for the bot under test (default: bot/models)")
+    ap.add_argument("--hu-models", default=None,
+                    help="model directory whose policy plays hands dealt heads-up (default: <models>/hu if present)")
     ap.add_argument("--opponent", default="rival", help="field bot name, or 'baseline' for --baseline")
     ap.add_argument("--baseline", default=None, help="policy .npz for the 'baseline' opponent")
     ap.add_argument("--baseline-query-ranges", default=None)

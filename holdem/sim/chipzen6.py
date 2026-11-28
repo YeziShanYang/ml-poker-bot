@@ -240,7 +240,7 @@ def hero_spec(args):
     return {"kind": "transformer", "policy": args.policy, "solver": False, "fixed_work": True,
             "tournament": args.tournament or None, "tournament_model": args.tournament_model,
             "tournament_table": args.tournament_table, "guards": args.guards,
-            "raise_prior": not args.no_raise_prior, "equity_samples": args.equity_samples, "models": args.models}
+            "raise_prior": not args.no_raise_prior, "equity_samples": args.equity_samples, "models": args.models, "hu_models": args.hu_models}
 
 
 def main():
@@ -255,6 +255,8 @@ def main():
     ap.add_argument("--matches", type=int, default=300)
     ap.add_argument("--max-hands", type=int, default=400)
     ap.add_argument("--models", default=None, help="model directory for the bot under test (default: bot/models)")
+    ap.add_argument("--hu-models", default=None,
+                    help="model directory whose policy plays hands dealt heads-up (default: <models>/hu if present)")
     ap.add_argument("--policy", default=None, help="policy .npz overriding the one in --models")
     ap.add_argument("--tournament", type=float, default=0.02, help="all-in veto margin (0: off); shipped 0.02")
     ap.add_argument("--tournament-model", default=str(MODELS / "tournament.npz"))

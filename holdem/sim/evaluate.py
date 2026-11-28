@@ -72,6 +72,7 @@ def _bot_factory(spec, seed):
                                equity_samples=int(spec.get("equity_samples") or EQUITY_SAMPLES_TRAINING),
                                seeded_features=bool(spec.get("equity_samples")),
                                tendency_inputs=spec.get("tendency_inputs", True),
+                               hu_models=spec.get("hu_models"),
                                **_tournament_args(spec))
             if spec.get("query"):
                 from nlhe.policy import QueryPolicy

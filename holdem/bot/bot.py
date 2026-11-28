@@ -115,7 +115,7 @@ class TransformerBot(Bot):
                  pushfold_bb=PUSHFOLD_MAX_BB, pushfold_spots=PUSHFOLD_SPOTS,
                  tournament=TOURNAMENT, tournament_margin=TOURNAMENT_MARGIN, tournament_table=TOURNAMENT_TABLE,
                  guards=GUARDS, raise_prior=RAISE_PRIOR, equity_samples=EQUITY_SAMPLES, seeded_features=True,
-                 tendency_inputs=True):
+                 tendency_inputs=True, hu_models=None):
         models = Path(models) if models else HERE / "models"
         # The transformer policy decides. The hand-query network (a distilled copy of it),
         # when present, computes our own range for the river solver in one batched pass
@@ -168,6 +168,21 @@ class TransformerBot(Bot):
         if range_model and (models / "range.npz").exists():
             from nlhe.range_model import RangeModel
             self.range_model = RangeModel(models / "range.npz")
+        # A separate heads-up policy: hands dealt to two players use the policy (and the
+        # range model, when it has one) in `hu_models`, or in models/hu/ when that exists.
+        # A hand dealt to more players keeps the main policy even once two remain.
+        if hu_models is None and (models / "hu" / "policy.npz").exists():
+            hu_models = models / "hu"
+        self.hu_policy, self.hu_range_model = None, None
+        if hu_models is not None and Path(hu_models).resolve() != models.resolve():
+            hu_models = Path(hu_models)
+            self.hu_policy = Policy(hu_models / "policy.npz", models / "tables.npz", seed=seed)
+            self.hu_policy.equity_samples = self.equity_samples
+            self.hu_policy.state_seeded = bool(seeded_features)
+            if range_model and (hu_models / "range.npz").exists():
+                from nlhe.range_model import RangeModel
+                self.hu_range_model = RangeModel(hu_models / "range.npz")
+        self._range_now = self.range_model
         self.memory = MatchMemory(self.policy.tables.preflop)
         self.calibrator = ReadCalibrator()
         self.my_seat = None
@@ -204,7 +219,7 @@ class TransformerBot(Bot):
         self.stats = {"decisions": 0, "errors": 0, "pushfold": 0, "solver_eligible": 0, "solver_used": 0,
                       "solver_skipped_unbalanced": 0,
                       "solver_changed": 0, "solver_failed": 0, "tournament_checked": 0, "tournament_vetoes": 0,
-                      "commit_allin": 0, "price_calls": 0, "raise_prior": 0,
+                      "commit_allin": 0, "price_calls": 0, "raise_prior": 0, "hu_policy": 0,
                       "max_ms": 0.0, "total_ms": 0.0}
 
     # ------------------------------------------------------------ match hooks
@@ -324,7 +339,7 @@ class TransformerBot(Bot):
         """The range model's read of every opponent in the hand.
 
         Returns ({seat: range}, (pot share against them, concentration)), or None."""
-        ranges, read = read_batch(self.range_model,
+        ranges, read = read_batch(self._range_now,
                                   [(o, enc, self.memory.tokens, self.calibrator)],
                                   self.policy.feature_rng(o, 1), adjust=self._prior if self.raise_prior else None,
                                   samples=self.equity_samples)[0]
@@ -379,9 +394,13 @@ class TransformerBot(Bot):
             seats = self.tracker.seat_rows([s for s in o.live if s != o.seat])
         else:
             opponent, seats = DEFAULT_OPPONENT.copy(), None
-        reader = self._reader if self.range_model is not None else None
-        probs, value, enc, ranges = self.policy.evaluate(o, opponent, reader, seats=seats)
-        choice = self.policy.choose(probs)
+        policy, self._range_now = self.policy, self.range_model
+        if self.hu_policy is not None and len(o.live) == 2:
+            policy, self._range_now = self.hu_policy, self.hu_range_model or self.range_model
+            self.stats["hu_policy"] += 1
+        reader = self._reader if self._range_now is not None else None
+        probs, value, enc, ranges = policy.evaluate(o, opponent, reader, seats=seats)
+        choice = policy.choose(probs)
         committed = commit_raise(o, choice) if self.guards else choice
         if committed != choice:
             self.stats["commit_allin"] += 1
