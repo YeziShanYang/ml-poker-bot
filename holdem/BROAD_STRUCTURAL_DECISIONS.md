@@ -48,7 +48,9 @@ again over the last stretch while entropy dropped from about 0.45 to 0.28. The t
 was in place by iteration 200. No checkpoint beats v3 heads-up, so the heads-up policy keeps
 v3 as its start. On the same first 300 seeds of each Chipzen-like table, checkpoint 200
 gained 52 ± 6 first-place points over v3 at table A and 14 ± 7 at table B, against 47 ± 7
-and 9 ± 7 for the final weights. The 6-max job's entropy target is 0.45, about where v5's
+and 9 ± 7 for the final weights. On the mixed 6-seat table, whose bots v3 trained against,
+it trailed v3 by 8 ± 5 points over 600 matches, close to the final weights' 9 ± 5 on the
+same seeds. The 6-max job's entropy target is 0.45, about where v5's
 entropy was around iteration 200. These checkpoints were chosen on v5's evaluation seeds,
 so the v6 evaluation uses fresh ones.
 
