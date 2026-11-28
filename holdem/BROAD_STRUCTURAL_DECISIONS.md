@@ -29,8 +29,8 @@ suffered from mixing formats.
 
 ### Starting points (2026-11-28)
 
-The heads-up policy starts from v3. The 6-max policy starts from a v5 checkpoint; which one
-is still being evaluated. A sweep of v5 checkpoints on v5's evaluation seeds (heads-up
+The heads-up policy starts from v3 and the 6-max policy from v5's checkpoint at iteration
+200. A sweep of v5 checkpoints on v5's evaluation seeds (heads-up
 freezeouts, 200 pairs against each opponent, luck-adjusted points of match wins; first
 place at Chipzen-like table A over 300 matches):
 
@@ -46,7 +46,11 @@ place at Chipzen-like table A over 300 matches):
 Heads-up strength dipped early, recovered to about even with v3 by iteration 200, and fell
 again over the last stretch while entropy dropped from about 0.45 to 0.28. The table A gain
 was in place by iteration 200. No checkpoint beats v3 heads-up, so the heads-up policy keeps
-v3 as its start.
+v3 as its start. On the same first 300 seeds of each Chipzen-like table, checkpoint 200
+gained 52 ± 6 first-place points over v3 at table A and 14 ± 7 at table B, against 47 ± 7
+and 9 ± 7 for the final weights. The 6-max job's entropy target is 0.45, about where v5's
+entropy was around iteration 200. These checkpoints were chosen on v5's evaluation seeds,
+so the v6 evaluation uses fresh ones.
 
 ### Keep PPO
 
@@ -145,7 +149,7 @@ a time.
 - [x] Hand shares that follow the configured weights (`--balance-hands`). In v5, persistent
   freezeout sessions against nits lasted longest, so nits got about 40% of heads-up
   population hands from a 26% seat weight.
-- [x] Entropy target (`--entropy-target`: 0.5 heads-up, 0.28 at 6-max). In v5, entropy fell
+- [x] Entropy target (`--entropy-target`: 0.5 heads-up, 0.45 at 6-max). In v5, entropy fell
   from 0.64 to 0.28 while results against the training opponents stopped improving after
   about 150 of 621 iterations.
 
