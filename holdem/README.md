@@ -356,8 +356,10 @@ The first shared run (621 iterations, 79.9 M learner decisions) won 49.8 ± 3.6 
 places per 100 matches than v3 at Chipzen-like table A and 14.9 ± 3.8 more at table B,
 and moved all in 3.2 times per 100 heads-up hands against 5.9. Heads-up it lost
 6.9 ± 1.4 points of match wins pooled over eleven opponents, and 49.9 ± 29.8 bb/100 in
-duplicate cash against the rival. Checkpoints from iterations 50 and 100 already trailed
-v3 heads-up by similar margins, while the table A gain grew through the run.
+duplicate cash against the rival. Its checkpoints trailed v3 heads-up early, were about
+even with it at iterations 200 and 300 (when the table A gain was already 48 to 52
+points), and fell behind again over the last stretch as entropy dropped from about 0.45
+to 0.28.
 
 ### v6 runs (`training/v6.sh`)
 

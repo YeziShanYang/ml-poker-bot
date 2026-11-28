@@ -642,6 +642,11 @@ def main():
         lines, strong = report(data, splits["test"], ev)
         result["models"][name] = {"breakdown": lines, "strong_action": strong}
         if use_memory:
+            # Select the range model on validation sessions; reserve test sessions
+            # for reporting rather than choosing which model PPO will receive.
+            val_ev = evaluate(model, data, splits["val"], device, use_memory, cic, detail=True)
+            val_base = baseline_eval(data, splits["val"], args.baseline) if args.baseline else None
+            result["models"][name]["selection"] = compare_baseline(data, splits["val"], val_ev, val_base)
             result["models"][name]["comparison"] = compare_baseline(data, splits["test"], ev, base)
             hidden = evaluate(model, data, splits["test"], device, False, cic, detail=True)["arrays"]
             variants = {"new": ev["arrays"], "new, no memory": hidden}

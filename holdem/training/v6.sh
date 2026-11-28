@@ -4,12 +4,11 @@
 # heads-up to the heads-up policy (bot.TransformerBot hu_models, or models/hu/).
 #
 # Changes from v5 (see holdem/BROAD_STRUCTURAL_DECISIONS.md):
-#   - One format per job. hu: every session heads-up, starting from v3 (v5 lost heads-up
-#     strength within its first 50 iterations). 6max: 3-6 seat sessions that end when two
-#     players are left, starting from v5 (+50 and +15 first-place points at the Chipzen-like
-#     tables).
+#   - One format per job. hu: every session heads-up, starting from v3 (no v5 checkpoint
+#     beat it heads-up). 6max: 3-6 seat sessions that end when two players are left,
+#     starting from v5 (+50 and +15 first-place points at the Chipzen-like tables).
 #   - The range model is retrained on this format's training tables and replaces the
-#     shipped one if its test loss is lower on the same rows (train_range.py slice report).
+#     shipped one if its validation loss is lower (test slices are reporting only).
 #   - Opponent tokens with per-opponent range summaries, and a candidate-action head. The
 #     starting policy is distilled into that architecture before PPO (training/distill.py).
 #   - cfr_bot joins the agent-built training bots; exploit_bot's weight drops (v5 beat it
@@ -56,8 +55,8 @@ NOISE=${NOISE:-0.2}
 EXTREME=${EXTREME:-0.25}
 FREEZEOUT=${FREEZEOUT:-0.6}
 CHUNKS=${CHUNKS:-32}
-EVAL_SEED=${EVAL_SEED:-4200}
-Z6_SEED=${Z6_SEED:-6000}
+EVAL_SEED=${EVAL_SEED:-16420}  # fresh decks, not the v5 checkpoint-selection seeds
+Z6_SEED=${Z6_SEED:-16600}
 RIVAL_HANDS=${RIVAL_HANDS:-6000}
 case $MODE in
     hu)
@@ -71,8 +70,8 @@ case $MODE in
         ENTROPY_TARGET=${ENTROPY_TARGET:-0.5}  # v3 starts near 0.58; v5 fell from there to 0.28
         HU_SCALE=${HU_SCALE:-1}; T6_MATCHES=0; Z6_MATCHES=0; RIVAL_CASH=1 ;;
     6max)
-        START=${START:-$RUNS/v5_s515/cand_models/policy.npz}  # v5
-        BASE_MODELS=${BASE_MODELS:-$RUNS/v5_s515/cand_models}
+        START=${START:-$RUNS/v5_s515/cand_models/policy.npz}  # v5 (a checkpoint can be passed as START)
+        BASE_MODELS=${BASE_MODELS:-}  # empty: the shipped directory with START as its policy
         HU_EVAL_MODELS=${HU_EVAL_MODELS:-$MODELS}  # both sides play heads-up endgames with v3
         TABLE=(--p-heads-up 0.0 --p-six "${P_SIX:-0.7}" --end-at-heads-up); RANGE_FORMAT=(--format 6max --p-six "${P_SIX:-0.7}")
         MIX_POOL=${MIX_POOL:-0.3}
@@ -90,10 +89,28 @@ log() { echo "[$(date '+%m-%d %H:%M:%S')] $*" | tee -a "$OUT/summary.txt"; }
 done_() { [ -f "$OUT/$1.done" ]; }
 mark() { touch "$OUT/$1.done"; }
 if [[ ",$AGENT_BOTS," == *",cfr_bot"* ]] && [ ! -f holdem/field/cfr_data/blueprint.npz ]; then
-    log "no CFR blueprint at holdem/field/cfr_data/blueprint.npz: cfr_bot left out of training"
-    AGENT_BOTS=$(echo "$AGENT_BOTS" | tr ',' '\n' | grep -v '^cfr_bot' | paste -sd, -)
+    log "missing holdem/field/cfr_data/blueprint.npz: sync the blueprint or explicitly remove cfr_bot from AGENT_BOTS"
+    exit 1
 fi
 [ -f "$START" ] || { log "starting policy $START is missing"; exit 1; }
+if [ -z "$BASE_MODELS" ]; then  # the evaluation baseline is the starting policy itself
+    BASE_MODELS=$OUT/base_models
+    if [ ! -f "$BASE_MODELS/policy.npz" ]; then
+        rm -rf "$BASE_MODELS"
+        cp -r $MODELS "$BASE_MODELS"
+        rm -rf "$BASE_MODELS/hu"
+        cp "$START" "$BASE_MODELS/policy.npz"
+    fi
+fi
+for required in "$SHIPPED_RANGE" "$BASE_MODELS/policy.npz" "$BASE_MODELS/range.npz" \
+                "$MODELS/tables.npz" "$MODELS/tournament.npz" "$MODELS/tournament_table.npz"; do
+    [ -f "$required" ] || { log "required model $required is missing"; exit 1; }
+done
+if [ -n "$HU_EVAL_MODELS" ]; then
+    for model in policy range tables; do
+        [ -f "$HU_EVAL_MODELS/$model.npz" ] || { log "missing heads-up evaluation model $HU_EVAL_MODELS/$model.npz"; exit 1; }
+    done
+fi
 log "start: mode $MODE, seed $SEED, start $START, agent bots $AGENT_BOTS, cpus $CPUS, workers $WORKERS, torch threads $TORCH_THREADS, out $OUT"
 pool=$(for f in $POOL_FILES; do [ -f "$f" ] && echo "$f"; done | paste -sd, -)
 weights=(); [ -n "$POP_WEIGHTS" ] && weights=(--pop-weights "$POP_WEIGHTS")
@@ -111,11 +128,11 @@ if ! done_ range; then
         "${RANGE_FORMAT[@]}" --population --mix-pool "$MIX_POOL" ${weights[@]+"${weights[@]}"} \
         --agent-bots "$AGENT_BOTS" --agent-share "$AGENT_SHARE" --style-share "$STYLE_SHARE" \
         --tilt-extreme "$EXTREME" --freezeout "$FREEZEOUT" --deep-share "$DEEP" --p-self "$P_SELF" --p-pool "$P_POOL" \
-        --baseline "$SHIPPED_RANGE" --no-ablation --out "$OUT/range" > "$OUT/range.out" 2>&1
+        --baseline "$SHIPPED_RANGE" --seed "$SEED" --no-ablation --out "$OUT/range" > "$OUT/range.out" 2>&1
     choice=$($PY - "$OUT/range/metrics.json" <<'EOF'
 import json, sys
 m = json.load(open(sys.argv[1]))
-ce = m["models"]["memory"]["comparison"].get("self_play_combo_ce") or {}
+ce = m["models"]["memory"]["selection"].get("self_play_combo_ce") or {}
 new, base = ce.get("new"), ce.get("baseline")
 print("new" if new is not None and base is not None and new < base else "shipped", new, base)
 EOF
@@ -125,7 +142,7 @@ EOF
     else
         cp "$SHIPPED_RANGE" "$OUT/range.npz"
     fi
-    log "range: kept the ${choice%% *} model (test combo loss new / shipped: ${choice#* })"
+    log "range: kept the ${choice%% *} model (validation combo loss new / shipped: ${choice#* })"
     mark range
 fi
 RANGE=$OUT/range.npz
@@ -230,6 +247,7 @@ done
 # 6. report
 extra=("$OUT/policy_summary.txt")
 [ -f "$OUT/range/slice_report.txt" ] && extra+=("$OUT/range/slice_report.txt")
-$PY holdem/sim/v4_report.py "$E" --out "$OUT/report.md" --extra "${extra[@]}" > /dev/null
+$PY holdem/sim/v4_report.py "$E" --selection "$MODE" --baseline-label "starting policy ($MODE)" \
+    --out "$OUT/report.md" --extra "${extra[@]}" > /dev/null
 log "report: $(grep -A 2 '## Recommendation' "$OUT/report.md" | tail -n 1)"
 log "done"

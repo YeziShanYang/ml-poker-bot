@@ -29,11 +29,24 @@ suffered from mixing formats.
 
 ### Starting points (2026-11-28)
 
-The heads-up policy starts from v3 and the 6-max policy from v5's final weights. A sweep of
-v5 checkpoints on v5's evaluation seeds found no earlier checkpoint that keeps both. By
-iteration 50, v5 was already behind v3 heads-up (rival −10, tag −7, push/fold −10 points of
-luck-adjusted match wins). Its first-place gain at Chipzen-like table A grew with training:
-+25 points at iteration 50, +37 at 100 and +50 at the end (621).
+The heads-up policy starts from v3. The 6-max policy starts from a v5 checkpoint; which one
+is still being evaluated. A sweep of v5 checkpoints on v5's evaluation seeds (heads-up
+freezeouts, 200 pairs against each opponent, luck-adjusted points of match wins; first
+place at Chipzen-like table A over 300 matches):
+
+| Iteration | Heads-up vs v3: rival, tag, nit, push/fold, lag | Table A vs v3 |
+|---|---|---|
+| 50 | −10, −7, −5, −10, −5 | +25 |
+| 100 | −7, −10, −8, −10, −6 | +37 |
+| 200 | −4, −1, +5, −1, −6 | +52 |
+| 300 | −2, −1, +3, −5, −6 | +48 |
+| 450 | +2, −4, −3, −7, −3 | +40 |
+| 621 (final) | −10, −13, −16, −14, −10 | +50 (1,000 matches) |
+
+Heads-up strength dipped early, recovered to about even with v3 by iteration 200, and fell
+again over the last stretch while entropy dropped from about 0.45 to 0.28. The table A gain
+was in place by iteration 200. No checkpoint beats v3 heads-up, so the heads-up policy keeps
+v3 as its start.
 
 ### Keep PPO
 
@@ -46,7 +59,10 @@ opponent (`field/cfr_bot.py`) and in the river solver, not as the learning metho
 
 ### Training and held-out opponents
 
-Shipping decisions use only opponents a policy never trained with.
+Candidate recommendations use designated opponents excluded from gradient training.
+The rival and Chipzen-like tables have nevertheless influenced development and checkpoint
+selection, so they are development benchmarks, not untouched opponent-family tests.
+Fresh seeds reduce reuse of particular deals; they do not remove that broader selection bias.
 
 | Trains | Held out |
 |---|---|
@@ -86,7 +102,10 @@ unchanged architecture keep the zero-initialized widening in
   training decision and per wall-clock hour. Try four layers only if width 128 helps.
 - [ ] Heads-up river search as a separate branch. Correct its public/private range
   handling and own-range reconstruction, then show that it improves complete-hand
-  results. The first check compares solved river values with the policy's value head.
+  results. Compare solved and blueprint continuations on identical public states and
+  ranges, with a common payoff convention. The policy's scalar value head is not a
+  substitute for per-hand blueprint counterfactual values: it uses different conditioning
+  and a hand-level reward baseline. Do not use a direct scalar comparison as a safety test.
 - [ ] Turn search with learned continuation values, after river search works.
 - [ ] Six-max search, after the 6-max policy and population work settle.
 - [ ] Exploit bot leak: v5 beat it by about 1,100 bb/100, so it teaches little. v6 lowers
@@ -118,8 +137,9 @@ a time.
 - [x] Distillation into the new architecture before PPO (`training/distill.py`).
 - [x] Range model retrained on each format's training tables
   (`train_range.py --format`), with a slice report for large bets, 3-bet pots, multiway
-  pots, late-session hands and each opponent type. The job keeps it only if its test loss
-  beats the shipped model's, and the policy then trains with it.
+  pots, late-session hands and each opponent type. The job keeps it only if its combo loss
+  beats the shipped model's on validation sessions, and the policy then trains with it.
+  Test-session losses and slices are reporting only, not the model-selection gate.
 - [x] `cfr_bot` in training. Its blueprint must be synced to FarmShare
   (`holdem/field/cfr_data/`, kept out of git).
 - [x] Hand shares that follow the configured weights (`--balance-hands`). In v5, persistent
@@ -128,6 +148,38 @@ a time.
 - [x] Entropy target (`--entropy-target`: 0.5 heads-up, 0.28 at 6-max). In v5, entropy fell
   from 0.64 to 0.28 while results against the training opponents stopped improving after
   about 150 of 621 iterations.
+
+### Pre-submission review (2026-11-28)
+
+- Keep these as combined exploratory candidates; the runs cannot isolate the effects of
+  specialization, architecture, range refresh, population changes, or entropy control.
+  The fixed entropy targets are hypotheses, not evidence of optimal strategic mixing.
+- V6 now uses fresh default evaluation seeds (16420 and 16600), rather than the seeds
+  used to select v5 checkpoints. Record any overrides before looking at results.
+- The heads-up recommendation uses rival freezeout wins and rival cash. The six-max
+  recommendation uses Chipzen-like tables A and B. Style/SDK results and the mixed
+  six-seat table remain diagnostics, not evidence from an unseen population.
+- A recommendation requires usable results for every designated metric, no clearly
+  negative result, at least one clearly positive result, and lower 95% bounds of at
+  least -2 percentage points in match wins or -20 bb/100 in cash. These are explicit
+  engineering tolerances, not theoretical constants; they are per-metric intervals,
+  not a simultaneous confidence guarantee. Freeze margins before evaluating. Wide
+  intervals produce an inconclusive recommendation rather than an automatic pass.
+- Missing required models or the requested CFR blueprint stop the run before training.
+  To exclude CFR deliberately, change `AGENT_BOTS`; the job no longer drops it silently.
+- Both six-max candidates use the same existing heads-up policy in evaluation. After
+  selecting a new heads-up specialist, evaluate the assembled pair end to end: separate
+  specialist gains do not prove the combined freezeout bot improves.
+- Before interpreting PPO gains, inspect distillation quality by street. Its current
+  random-decision validation split is a reconstruction diagnostic, not an independent
+  session/generalization test. A full teacher-versus-student strength check is still useful.
+- The sbatch drafts are also kept in `training/jobs/` so the reviewed launch files survive
+  scratchpad cleanup. This review edits local files only; nothing is uploaded or submitted.
+- Job preflight uses `pytest --skip-latency-checks`: it retains legality, error-count,
+  and numerical checks while skipping hardware-dependent timing thresholds. Normal
+  local pytest runs still enforce those thresholds. The review observed an existing
+  exploit-bot latency failure (about 17 ms mean versus a 15 ms limit), not a legality
+  failure; deployment latency still needs measurement on representative hardware.
 
 ## Completed
 

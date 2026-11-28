@@ -118,13 +118,45 @@ def recommend(pooled, t6, per_opp, held_out=None):
     return verdict, lines
 
 
+def recommend_specialist(mode, measurements, match_margin=0.02, cash_margin=20.0):
+    """Only designated non-training opponents select v6 specialists.
+
+    Match differences are fractions; cash differences are bb/100. Training-bot
+    results remain diagnostics. Missing or imprecise results cannot pass.
+    """
+    required = ("rival freezeout", "rival cash") if mode == "hu" else ("table A", "table B")
+    missing = [k for k in required if k not in measurements or
+               not np.isfinite(measurements[k][:2]).all() or measurements[k][2] < 2]
+    if missing:
+        return "Inconclusive", ["Missing usable paired results: " + ", ".join(missing) + "."]
+    worse = [k for k in required if sum(measurements[k][:2]) < 0]
+    if worse:
+        return "Keep the baseline: the candidate is worse", ["Clearly worse on: " + ", ".join(worse) + "."]
+    uncertain = [k for k in required if measurements[k][0] - measurements[k][1] <
+                 -(cash_margin if k == "rival cash" else match_margin)]
+    improved = any(measurements[k][0] - measurements[k][1] > 0 for k in required)
+    rule = (f"Selection uses only {', '.join(required)}; each 95% lower bound must be at least "
+            f"-{100 * match_margin:g} points for match wins or -{cash_margin:g} bb/100 for cash, "
+            "no selected result may be clearly worse, and at least one must be clearly better. "
+            "Other results are diagnostics; these are per-metric intervals, not a joint confidence guarantee.")
+    if uncertain or not improved:
+        return "Inconclusive", [rule]
+    return "Candidate for live testing", [rule]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("eval_dir")
     ap.add_argument("--out", required=True)
     ap.add_argument("--extra", nargs="*", default=[], help="text files appended verbatim (training, range, PHH bot)")
     ap.add_argument("--guards", action="store_true", help="the evaluation ran with the decision-layer guards on")
+    ap.add_argument("--selection", choices=("legacy", "hu", "6max"), default="legacy")
+    ap.add_argument("--baseline-label", default="shipped policy")
+    ap.add_argument("--match-margin", type=float, default=0.02, help="specialist non-inferiority margin, match-win fraction")
+    ap.add_argument("--cash-margin", type=float, default=20.0, help="specialist non-inferiority margin, bb/100")
     args = ap.parse_args()
+    if args.match_margin < 0 or args.cash_margin < 0:
+        ap.error("non-inferiority margins must be nonnegative")
     e = Path(args.eval_dir)
     md = ["# Candidate against the shipped policy", "",
           "All differences are candidate minus shipped on identical seeds, with 95% intervals. Both play the "
@@ -132,10 +164,13 @@ def main():
           f"guards {'on' if args.guards else 'off'}, 4-bet prior, 8,000 equity deals); each uses its own policy "
           "and range model. Nothing here ships.", ""]
     held_out = {}
+    selection_results = {}
     hu_a, hu_b = load(e / "hu_cand.json"), load(e / "hu_base.json")
     per_opp, pooled, sizing, t6 = {}, (0.0, 0.0, 0), None, None
     if hu_a and hu_b:
         per_opp, pooled, sizing = heads_up(hu_a, hu_b)
+        if "rival" in per_opp:
+            selection_results["rival freezeout"] = per_opp["rival"]
         md += ["## Heads-up freezeouts (luck-adjusted match wins)", "", "| Opponent | Pairs | Difference |",
                "|---|---|---|"]
         for name, (m, h, n) in per_opp.items():
@@ -166,6 +201,8 @@ def main():
                 md.append(f"| {name} | {ca:+.1f} | {cb:+.1f} | {m:+.1f} ± {h:.1f} | {n} |")
                 if tag == "rival":
                     held_out[f"rival cash ({m:+.1f} ± {h:.1f} bb/100)"] = (m, h)
+                    if name == "rival":
+                        selection_results["rival cash"] = (m, h, n)
             md.append("")
     rows = []
     for lineup in ("A", "B"):
@@ -174,11 +211,24 @@ def main():
             ca, cb, (m, h), n = chipzen6(a, b)
             rows.append(f"| {lineup} | {100 * ca:.1f}% | {100 * cb:.1f}% | {100 * m:+.1f} ± {100 * h:.1f} points | {n} |")
             held_out[f"Chipzen-like table {lineup} ({100 * m:+.1f} ± {100 * h:.1f} points)"] = (m, h)
+            selection_results[f"table {lineup}"] = (m, h, n)
     if rows:
         md += ["## Chipzen-like 6-max freezeouts (held out; first place)", "",
                "| Lineup | Candidate | Shipped | Difference | Matches |", "|---|---|---|---|---|"] + rows + [""]
-    verdict, why = recommend(pooled, t6, per_opp, held_out)
+    if args.selection == "legacy":
+        verdict, why = recommend(pooled, t6, per_opp, held_out)
+    else:
+        verdict, why = recommend_specialist(args.selection, selection_results, args.match_margin, args.cash_margin)
+        md += ["Selection opponents are excluded from gradient training but have been used during development; "
+               "fresh seeds do not make them untouched opponent families. Retention against training bots is "
+               "reported separately and cannot establish generalization.", ""]
     md += ["## Recommendation", "", f"**{verdict}**: " + " ".join(why), ""]
+    # In v6 the six-max baseline is v5, not the shipped policy. Leave attached
+    # diagnostic files verbatim, and retain legacy report wording by default.
+    if args.selection != "legacy" or args.baseline_label != "shipped policy":
+        md = [line.replace("shipped policy", args.baseline_label).replace("minus shipped", "minus baseline")
+              .replace("shipped configuration", "deployment configuration").replace("Shipped", "Baseline")
+              .replace("shipped", "baseline") for line in md]
     for path in args.extra:
         p = Path(path)
         if p.exists():

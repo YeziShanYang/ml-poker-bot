@@ -18,23 +18,25 @@ def _times(out, seat=0):
     return np.array(out["decide_ms"][seat])
 
 
-def test_heads_up_legal_and_fast():
+def test_heads_up_legal_and_fast(latency_checks):
     for opp in ("tag", "maniac"):
         out = play_cash([make("x:sim_bot", 1), make(opp, 2)], seed=3, hands=120)
         assert out["errors"] == [0, 0], (opp, out["errors"])
         assert out["results"].sum() == 0
         ms = _times(out)
-        assert ms.mean() < 100 and ms.max() < 1000
+        if latency_checks:
+            assert ms.mean() < 100 and ms.max() < 1000
 
 
-def test_six_max_legal_and_fast():
+def test_six_max_legal_and_fast(latency_checks):
     names = ("x:sim_bot", "tag", "lag", "station", "nit", "maniac")
     bots = [make(n, i) for i, n in enumerate(names)]
     out = play_cash(bots, seed=4, hands=120)
     assert sum(out["errors"]) == 0, out["errors"]
     assert out["results"].sum() == 0
     ms = _times(out)
-    assert ms.mean() < 100 and ms.max() < 1000
+    if latency_checks:
+        assert ms.mean() < 100 and ms.max() < 1000
 
 
 def test_short_stacks_and_make():
