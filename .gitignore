@@ -17,6 +17,7 @@ holdem/bot/models/query.npz
 holdem/bot/models/pushfold.npz
 holdem/bot/models/tournament.npz
 holdem/bot/models/tournament_table.npz
+holdem/field/cfr_data/
 
 # Local-only material from the No Limit 2026 event: raw round downloads, the organizers'
 # starter kit and working notes.
