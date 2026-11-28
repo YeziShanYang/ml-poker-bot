@@ -592,7 +592,8 @@ def combo_buckets(cards):
 
 def range_records(sess, o, enc, seat):
     """One training row per opponent in the hand: actual cards (canonical combo index),
-    target inputs, the opponent's match memory and the made-hand bucket of every combo."""
+    target inputs, the opponent's match memory, the made-hand bucket of every combo, the
+    hand's number in its session and the opponent's name (train_range.py's slice report)."""
     rows = []
     canon = canonical_combo_index(o.hole, o.board)
     buckets = combo_buckets(enc[0])
@@ -608,6 +609,9 @@ def range_records(sess, o, enc, seat):
             "memory": memory.astype(np.float16), "memory_valid": valid,
             "session": sess.uid, "opp_kind": opp_kind, "n_opponents": len(opponents_in_hand(o)),
             "buckets": buckets,
+            # 1-based number of the hand within the session, and the opponent's name in
+            # `sess.names` ("L", "pool", "pop_<archetype>", an agent-bot module, ...).
+            "hand_number": sess.hand_number, "opp_name": sess.names[opp],
         })
     return rows
 
