@@ -352,6 +352,43 @@ recommended.
 
 `ppo.py` logs the share of learner decisions by players dealt in.
 
+The first shared run (621 iterations, 79.9 M learner decisions) won 49.8 ± 3.6 more first
+places per 100 matches than v3 at Chipzen-like table A and 14.9 ± 3.8 more at table B,
+and moved all in 3.2 times per 100 heads-up hands against 5.9. Heads-up it lost
+6.9 ± 1.4 points of match wins pooled over eleven opponents, and 49.9 ± 29.8 bb/100 in
+duplicate cash against the rival. Checkpoints from iterations 50 and 100 already trailed
+v3 heads-up by similar margins, while the table A gain grew through the run.
+
+### v6 runs (`training/v6.sh`)
+
+Two jobs, one per format: `MODE=hu` starts from v3 and plays only heads-up sessions,
+`MODE=6max` starts from v5 and plays 3-6 seat sessions that end when two players are
+left (`--end-at-heads-up`). The bot plays hands dealt heads-up with the heads-up policy
+(`TransformerBot(hu_models=...)`, or a `models/hu/` directory) and every other hand with
+the main policy, even after it becomes heads-up. Each job:
+
+1. Generates range-model data on its format's training tables with the starting policy,
+   trains a range model and compares it with the shipped one on the same test rows,
+   overall and by slice: large bets, 3-bet pots, multiway pots, early and late session,
+   each opponent type, and with match memory hidden (`train_range.py --format`,
+   `slice_report.txt`). The new model replaces the shipped one only if its test loss is
+   lower.
+2. Distills the starting policy into the new architecture (`training/distill.py`): one
+   token per opponent seat, carrying that seat's statistics and a summary of its
+   predicted range (`features.seat_range_rows`), with a seat identity shared with that
+   player's action tokens; and a candidate head that adds a score to each action's logit
+   from what the action would actually do (`features.candidate_rows`). The student
+   matches the teacher's action distribution and value on the training tables.
+3. Runs PPO for 11 hours from the student. Rule-bot seats include `cfr_bot` and, on some
+   seats, the style and SDK bots that v3 trained against (`--style-share`). Each
+   archetype's and agent bot's share of hands is steered toward its weight
+   (`--balance-hands`), because sessions against nits outlast the others. The entropy
+   bonus adjusts each iteration to hold the policy's entropy near a target
+   (`--entropy-target`) instead of decaying on a schedule.
+4. Evaluates the candidate against its starting policy on identical seeds. Heads-up:
+   freezeouts against the field and the PHH bot, and rival cash. 6-max: the 6-seat table
+   and both Chipzen-like lineups, with v3 playing the heads-up endgames for both sides.
+
 ## Range model
 
 `bot/nlhe/range_model.py` predicts one opponent's hole cards. Its input is the
