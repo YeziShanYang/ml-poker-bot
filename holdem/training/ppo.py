@@ -195,6 +195,8 @@ def add_rollout_args(ap):
                     help="range-model .npz: heads-up decisions get range-read features")
     ap.add_argument("--tilt", action="store_true",
                     help="give past-checkpoint opponents a personality fixed per session")
+    ap.add_argument("--style-share", type=float, default=0.0,
+                    help="with --population: share of rule-bot seats that are the style/SDK bots")
     ap.add_argument("--end-at-heads-up", action="store_true",
                     help="3-6 seat sessions end when two players are left (6-max training: the heads-up "
                          "policy plays from there)")
@@ -219,7 +221,7 @@ def rollout_cfg(args, range_bytes=None, phh_bytes=None, field_weights=None, pop_
             "tendency_noise_sd": args.tendency_noise_sd, "persist": args.persist_sessions,
             "freezeout": args.freezeout, "freezeout_level_hands": args.freezeout_level_hands,
             "agent_bots": agent_bots, "agent_share": args.agent_share,
-            "end_at_heads_up": args.end_at_heads_up}
+            "style_share": args.style_share, "end_at_heads_up": args.end_at_heads_up}
 
 
 def update_balance(factors, ema, results, targets, gain=0.05, decay=0.9, lo=0.1, hi=10.0):
@@ -269,9 +271,9 @@ def main():
     ap.add_argument("--entropy-target", type=float, default=None,
                     help="instead of the start-to-end schedule, adjust the entropy bonus each iteration "
                          "toward this policy entropy (starting from --entropy-start)")
-    ap.add_argument("--entropy-gain", type=float, default=0.5)
+    ap.add_argument("--entropy-gain", type=float, default=0.2)
     ap.add_argument("--entropy-min", type=float, default=0.001)
-    ap.add_argument("--entropy-max", type=float, default=0.05)
+    ap.add_argument("--entropy-max", type=float, default=0.02)
     ap.add_argument("--balance-hands", action="store_true",
                     help="steer each population archetype's and agent bot's share of hands toward its weight")
     ap.add_argument("--balance-gain", type=float, default=0.05)

@@ -124,6 +124,7 @@ DEFAULT_CFG = {
     "freezeout_level_hands": 20,
     "agent_bots": None,  # {module in field/: weight} (or a list) for some rule-bot seats
     "agent_share": 0.0,  # share of population seats taken by those bots
+    "style_share": 0.0,  # with population: share of rule-bot seats that are the style/SDK bots
     "end_at_heads_up": False,  # a 3-6 seat session ends when two players are left (6-max training)
 }
 SEAT_HANDS = "seats:"  # store.stats key prefix: hands dealt to each named rule-bot seat
@@ -453,6 +454,11 @@ class Session:
                 w = np.array([x for _, x in names_w], dtype=float)
                 name = names_w[int(rng.choice(len(names_w), p=w / w.sum()))][0]
                 self.agents.append(("B", make(f"x:{name}", seed * 31 + s)))
+                self.names.append(name)
+            elif cfg.get("population") and rng.random() < cfg.get("style_share", 0.0):
+                name = FIELD_NAMES[int(rng.choice(len(FIELD_NAMES), p=p_field)) if weights
+                                   else int(rng.integers(len(FIELD_NAMES)))]
+                self.agents.append(("B", make_field_bot(name, seed * 31 + s, self.bb)))
                 self.names.append(name)
             elif cfg.get("population"):
                 from field.population import PopBot

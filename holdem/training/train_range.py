@@ -128,6 +128,7 @@ def build_cfg(args):
     elif fmt == "6max":
         cfg["p_heads_up"] = 0.0
         cfg["p_six"] = g("p_six") if g("p_six") is not None else 0.7
+        cfg["end_at_heads_up"] = True  # as in 6-max training: the heads-up policy plays from two players
     elif g("p_six") is not None:
         cfg["p_six"] = g("p_six")
     agent_bots = parse_agent_bots(g("agent_bots"))
@@ -136,7 +137,8 @@ def build_cfg(args):
         raise SystemExit("--pop-weights, --agent-bots and --mix-pool need --population")
     if g("population"):
         cfg.update(population=True, pop_weights=pop_weights, mix_pool=g("mix_pool") or 0.0,
-                   agent_bots=agent_bots, agent_share=(g("agent_share") or 0.0) if agent_bots else 0.0)
+                   agent_bots=agent_bots, agent_share=(g("agent_share") or 0.0) if agent_bots else 0.0,
+                   style_share=g("style_share") or 0.0)
     for key in ("tables", "p_self", "p_pool", "tilt_extreme", "freezeout", "freezeout_level_hands", "deep_share"):
         if g(key) is not None:
             cfg[key] = g(key)
@@ -586,6 +588,8 @@ def main():
     ap.add_argument("--pop-weights", default=None, help="archetype weights, e.g. nit=0.4,reg=0.2")
     ap.add_argument("--agent-bots", default=None, help="field/ bot modules, e.g. ehs_bot,exploit_bot,sim_bot=0.2")
     ap.add_argument("--agent-share", type=float, default=0.0, help="share of population seats the agent bots take")
+    ap.add_argument("--style-share", type=float, default=0.0,
+                    help="with --population: share of rule-bot seats that are the style/SDK bots")
     ap.add_argument("--mix-pool", type=float, default=None, help="chance a population seat is a past checkpoint")
     ap.add_argument("--tilt-extreme", type=float, default=None, help="share of extreme tilted checkpoints")
     ap.add_argument("--freezeout", type=float, default=None, help="share of freezeout sessions")
