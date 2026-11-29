@@ -1,0 +1,114 @@
+"""Per-seat tendencies over a match, from completed hands' public action histories.
+
+The bot calls `Tracker.update(action_history)` from `on_round_result`; the trainer
+calls it after every simulated hand, so both produce the same numbers. Only
+finished hands count: the current hand's actions reach the model as action tokens.
+
+Each rate is a Beta-prior posterior mean (`PRIORS`, `PRIOR_WEIGHT` pseudo-counts),
+so a seat seen for a few hands reads near the population and a seat seen for
+hundreds reads from its own record.
+"""
+
+import numpy as np
+
+# counts per seat
+HANDS, VPIP, PFR, RERAISE_CHANCES, RERAISES, AGGRESSIVE, PASSIVE, FACED_BET, FOLDED_TO_BET = range(9)
+N_COUNTS = 9
+# (numerator, denominator, prior mean)
+RATES = (
+    (VPIP, HANDS, 0.60),
+    (PFR, HANDS, 0.35),
+    (RERAISES, RERAISE_CHANCES, 0.15),
+    (AGGRESSIVE, None, 0.35),       # denominator: aggressive + passive postflop actions
+    (FOLDED_TO_BET, FACED_BET, 0.40),
+)
+PRIOR_WEIGHT = 8.0
+CONFIDENCE_HANDS = 30.0
+N_FEATURES = len(RATES) + 1
+
+
+class Tracker:
+    def __init__(self):
+        self.counts = {}
+
+    def _row(self, seat):
+        row = self.counts.get(seat)
+        if row is None:
+            row = np.zeros(N_COUNTS, dtype=np.float64)
+            self.counts[seat] = row
+        return row
+
+    def update(self, history):
+        """Fold one completed hand's `action_history` (list of protocol dicts) in."""
+        street = "preflop"
+        bets = {}
+        current = 0
+        raised_preflop = False
+        seen, vpip, pfr = set(), set(), set()
+        for h in history:
+            seat = h.get("seat")
+            kind = h.get("action")
+            amount = int(h.get("amount", 0))
+            phase = h.get("phase", "preflop")
+            if seat is None:
+                continue
+            if phase != street:
+                street = phase
+                bets = {}
+                current = 0
+            row = self._row(seat)
+            if seat not in seen:
+                seen.add(seat)
+                row[HANDS] += 1
+            if kind in ("post_small_blind", "post_big_blind"):
+                bets[seat] = bets.get(seat, 0) + amount
+                current = max(current, bets[seat])
+                continue
+            if kind == "post_ante":
+                continue
+            facing = current > bets.get(seat, 0)
+            if street == "preflop":
+                if kind in ("call", "raise"):
+                    vpip.add(seat)
+                if raised_preflop and kind in ("fold", "call", "raise"):
+                    row[RERAISE_CHANCES] += 1
+                    if kind == "raise":
+                        row[RERAISES] += 1
+                if kind == "raise":
+                    pfr.add(seat)
+                    raised_preflop = True
+            else:
+                if kind == "raise":
+                    row[AGGRESSIVE] += 1
+                elif kind in ("check", "call"):
+                    row[PASSIVE] += 1
+                if facing:
+                    row[FACED_BET] += 1
+                    if kind == "fold":
+                        row[FOLDED_TO_BET] += 1
+            if kind == "raise":
+                bets[seat] = amount
+                current = max(current, amount)
+            elif kind == "call":
+                bets[seat] = bets.get(seat, 0) + amount
+        for seat in vpip:
+            self.counts[seat][VPIP] += 1
+        for seat in pfr:
+            self.counts[seat][PFR] += 1
+
+    def rates(self, seat):
+        row = self.counts.get(seat)
+        if row is None:
+            row = np.zeros(N_COUNTS)
+        out = []
+        for num, den, prior in RATES:
+            d = row[AGGRESSIVE] + row[PASSIVE] if den is None else row[den]
+            out.append((row[num] + prior * PRIOR_WEIGHT) / (d + PRIOR_WEIGHT))
+        out.append(row[HANDS] / (row[HANDS] + CONFIDENCE_HANDS))
+        return np.array(out, dtype=np.float32)
+
+    def features(self, seats):
+        """Mean of `rates` over `seats` (the opponents still in the hand)."""
+        if not seats:
+            return self.rates(-1)
+        return np.mean([self.rates(s) for s in seats], axis=0).astype(np.float32)

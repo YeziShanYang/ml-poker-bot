@@ -1,0 +1,200 @@
+"""Self-play PPO for the policy/value transformer.
+
+Each iteration: rollout workers play with the current weights (NumPy inference,
+the production code path) and return finished learner decisions; the learner runs
+clipped-PPO epochs on the GPU/MPS device; every `--snapshot` iterations the
+weights join the opponent pool. Logs go to <out>/log.jsonl; checkpoints and NumPy
+exports to <out>/.
+
+    python holdem/training/ppo.py --out holdem/training/runs/v1 --iters 200
+"""
+
+import argparse
+import json
+import multiprocessing as mp
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn.functional as Fn
+
+HOLDEM = Path(__file__).resolve().parents[1]
+for _p in (HOLDEM / "bot", HOLDEM):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+from training.model_torch import PolicyTransformer, export_npz, numpy_weights  # noqa: E402
+from training.selfplay import REWARD_SCALE, rollout  # noqa: E402
+
+
+def to_device(data, device):
+    return {
+        "cards": torch.as_tensor(data["cards"].astype(np.int64), device=device),
+        "numeric": torch.as_tensor(data["numeric"], device=device),
+        "actions": torch.as_tensor(data["actions"].astype(np.float32), device=device),
+        "action_valid": torch.as_tensor(data["action_valid"], device=device),
+        "mask": torch.as_tensor(data["mask"], device=device),
+        "act": torch.as_tensor(data["act"].astype(np.int64), device=device),
+        "logp": torch.as_tensor(data["logp"].astype(np.float32), device=device),
+        "adv": torch.as_tensor(data["adv"], device=device),
+        "ret": torch.as_tensor(data["ret"], device=device),
+    }
+
+
+def ppo_update(model, opt, data, args, entropy_coef):
+    n = len(data["act"])
+    adv = data["adv"]
+    adv = (adv - adv.mean()) / (adv.std() + 1e-8)
+    stats = {"pl": 0.0, "vl": 0.0, "ent": 0.0, "kl": 0.0, "clip": 0.0, "steps": 0}
+    for epoch in range(args.epochs):
+        perm = torch.randperm(n, device=adv.device)
+        epoch_kl = 0.0
+        batches = 0
+        for start in range(0, n, args.minibatch):
+            i = perm[start:start + args.minibatch]
+            logits, value = model(data["cards"][i], data["numeric"][i], data["actions"][i],
+                                  data["action_valid"][i])
+            logits = logits.masked_fill(~data["mask"][i], -1e9)
+            logp_all = Fn.log_softmax(logits, dim=-1)
+            logp = logp_all.gather(1, data["act"][i][:, None])[:, 0]
+            ratio = torch.exp(logp - data["logp"][i])
+            a = adv[i]
+            pl = -torch.min(ratio * a, ratio.clamp(1 - args.clip, 1 + args.clip) * a).mean()
+            vl = Fn.smooth_l1_loss(value, data["ret"][i])
+            p = logp_all.exp()
+            ent = -(p * logp_all).masked_fill(~data["mask"][i], 0.0).sum(-1).mean()
+            loss = pl + args.vf * vl - entropy_coef * ent
+            opt.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
+            opt.step()
+            with torch.no_grad():
+                kl = (data["logp"][i] - logp).mean().item()
+                stats["pl"] += pl.item()
+                stats["vl"] += vl.item()
+                stats["ent"] += ent.item()
+                stats["kl"] += kl
+                stats["clip"] += ((ratio - 1).abs() > args.clip).float().mean().item()
+                stats["steps"] += 1
+                epoch_kl += kl
+                batches += 1
+        if epoch_kl / max(1, batches) > args.target_kl:
+            break
+    k = max(1, stats.pop("steps"))
+    return {key: v / k for key, v in stats.items()}
+
+
+def summarize_stats(all_stats):
+    merged = {}
+    for stats in all_stats:
+        for key, (n, total, sq, adjusted) in stats.items():
+            m = merged.setdefault(key, [0, 0.0, 0.0, 0])
+            m[0] += n
+            m[1] += total
+            m[2] += sq
+            m[3] += adjusted
+    out = {}
+    for key, (n, total, sq, adjusted) in sorted(merged.items()):
+        mean = total / max(1, n)
+        se = (max(0.0, sq / max(1, n) - mean * mean) / max(1, n)) ** 0.5
+        out[key] = {"hands": n, "bb_per_100": round(100 * mean, 1), "se": round(100 * se, 1)}
+    return out
+
+
+def action_mix(data):
+    out = {}
+    for street, name in enumerate(("pre", "flop", "turn", "river")):
+        sel = data["street"] == street
+        if sel.sum():
+            counts = np.bincount(data["act"][sel], minlength=6) / sel.sum()
+            out[name] = [round(float(x), 3) for x in counts]
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--iters", type=int, default=200)
+    ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--samples", type=int, default=12000, help="learner decisions per worker per iteration")
+    ap.add_argument("--tables", type=int, default=160)
+    ap.add_argument("--epochs", type=int, default=3)
+    ap.add_argument("--minibatch", type=int, default=4096)
+    ap.add_argument("--lr", type=float, default=3e-4)
+    ap.add_argument("--clip", type=float, default=0.2)
+    ap.add_argument("--vf", type=float, default=0.5)
+    ap.add_argument("--grad-clip", type=float, default=0.5)
+    ap.add_argument("--target-kl", type=float, default=0.03)
+    ap.add_argument("--entropy-start", type=float, default=0.02)
+    ap.add_argument("--entropy-end", type=float, default=0.003)
+    ap.add_argument("--snapshot", type=int, default=5)
+    ap.add_argument("--pool-size", type=int, default=12)
+    ap.add_argument("--resume", default=None)
+    ap.add_argument("--seed", type=int, default=2026)
+    ap.add_argument("--d", type=int, default=64)
+    ap.add_argument("--layers", type=int, default=2)
+    ap.add_argument("--heads", type=int, default=4)
+    ap.add_argument("--ff", type=int, default=128)
+    args = ap.parse_args()
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    device = "mps" if torch.backends.mps.is_available() else "cpu"
+    torch.manual_seed(args.seed)
+    model = PolicyTransformer(d=args.d, heads=args.heads, layers=args.layers, ff=args.ff)
+    start_iter = 0
+    pool = []
+    if args.resume:
+        ck = torch.load(args.resume, map_location="cpu")
+        model.load_state_dict(ck["model"])
+        start_iter = ck["iter"] + 1
+        pool = ck.get("pool", [])
+    model.to(device)
+    opt = torch.optim.Adam(model.parameters(), lr=args.lr)
+    if args.resume and "opt" in ck:
+        opt.load_state_dict(ck["opt"])
+    (out / "config.json").write_text(json.dumps(vars(args), indent=2))
+    rng = np.random.default_rng(args.seed)
+    ctx = mp.get_context("spawn")
+    with ctx.Pool(args.workers) as workers:
+        for it in range(start_iter, args.iters):
+            t0 = time.time()
+            weights = numpy_weights(model)
+            chosen = [pool[int(j)] for j in rng.choice(len(pool), size=min(4, len(pool)), replace=False)] if pool else []
+            jobs = [(weights, chosen, int(rng.integers(2**31)), args.samples, {"tables": args.tables})
+                    for _ in range(args.workers)]
+            results = workers.map(rollout, jobs)
+            t1 = time.time()
+            data = {k: np.concatenate([r[0][k] for r in results]) for k in results[0][0]}
+            frac = min(1.0, it / max(1, args.iters - 1))
+            entropy_coef = args.entropy_start + frac * (args.entropy_end - args.entropy_start)
+            model.train()
+            stats = ppo_update(model, opt, to_device(data, device), args, entropy_coef)
+            t2 = time.time()
+            record = {
+                "iter": it, "samples": int(len(data["act"])),
+                "rollout_s": round(t1 - t0, 1), "learn_s": round(t2 - t1, 1),
+                "entropy_coef": round(entropy_coef, 4),
+                **{k: round(v, 4) for k, v in stats.items()},
+                "value_mean_bb": round(float(data["ret"].mean()) * REWARD_SCALE, 3),
+                "results": summarize_stats([r[1] for r in results]),
+                "mix": action_mix(data),
+            }
+            with open(out / "log.jsonl", "a") as f:
+                f.write(json.dumps(record) + "\n")
+            field = {k: v["bb_per_100"] for k, v in record["results"].items() if k not in ("self",)}
+            print(f"it {it} n={record['samples']} roll {record['rollout_s']}s learn {record['learn_s']}s "
+                  f"ent {stats['ent']:.3f} kl {stats['kl']:.4f} vl {stats['vl']:.3f} | {field}", flush=True)
+            if (it + 1) % args.snapshot == 0:
+                pool.append(weights)
+                pool = pool[-args.pool_size:]
+                export_npz(model, out / f"policy_{it + 1:04d}.npz")
+                torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "iter": it,
+                            "pool": pool, "cfg": model.cfg}, out / "checkpoint.pt")
+            export_npz(model, out / "policy_latest.npz")
+
+
+if __name__ == "__main__":
+    main()

@@ -8,3 +8,10 @@ runs/
 hand-history/
 *.jsonl
 *.jsonl.gz
+
+# Trained hold'em weights are kept out of the repository.
+holdem/bot/models/policy.npz
+
+# Local-only material from the No Limit 2026 event: raw round downloads, the organizers'
+# starter kit and working notes.
+no-limit-2026/archive/
