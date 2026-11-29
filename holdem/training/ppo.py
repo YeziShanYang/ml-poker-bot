@@ -202,6 +202,22 @@ def add_rollout_args(ap):
                          "policy plays from there)")
 
 
+def draw_pool(rng, pool, anchors, anchor_picks, n=4):
+    """The pool opponents for one iteration and the indices of the anchors among them.
+
+    Without anchors, `n` distinct entries of `pool` (the draw used before anchors existed).
+    With anchors, `anchor_picks` distinct anchors plus distinct snapshots for the rest, with
+    anchors filling in while there are too few snapshots."""
+    if not anchors:
+        return ([pool[int(j)] for j in rng.choice(len(pool), size=min(n, len(pool)), replace=False)]
+                if pool else []), []
+    k_snap = min(len(pool), n - min(anchor_picks, len(anchors)))
+    k_anchor = min(len(anchors), n - k_snap)
+    ai = [int(i) for i in rng.choice(len(anchors), size=k_anchor, replace=False)]
+    si = [int(i) for i in rng.choice(len(pool), size=k_snap, replace=False)] if k_snap else []
+    return [anchors[i] for i in ai] + [pool[i] for i in si], ai
+
+
 def parse_weights(text, default=1.0):
     """{name: weight} from "a=0.5,b,c=2" (a bare name gets `default`); None for empty text."""
     if not text:
@@ -289,6 +305,11 @@ def main():
                     help="comma-separated policy .npz files: a fixed opponent pool (no snapshots join)")
     ap.add_argument("--pool-init", default=None,
                     help="comma-separated policy .npz files that start the opponent pool")
+    ap.add_argument("--pool-anchors", default=None,
+                    help="comma-separated policy .npz files that stay available for the whole run; "
+                         "snapshots never evict them (see --anchor-picks)")
+    ap.add_argument("--anchor-picks", type=int, default=2,
+                    help="with --pool-anchors: how many of the 4 pool opponents drawn each iteration are anchors")
     ap.add_argument("--field-adaptive", action="store_true",
                     help="draw field bots less often the more the policy beats them (none drops out)")
     ap.add_argument("--field-cap", type=float, default=1000.0,
@@ -352,6 +373,8 @@ def main():
         load_widened(model, state)
     if args.pool_init:
         pool = [Path(f).read_bytes() for f in args.pool_init.split(",")] + pool
+    anchors = [Path(f).read_bytes() for f in args.pool_anchors.split(",")] if args.pool_anchors else []
+    anchor_names = args.pool_anchors.split(",") if args.pool_anchors else []
     frozen = None
     if args.frozen_opponents:
         frozen = [Path(f).read_bytes() for f in args.frozen_opponents.split(",")]
@@ -389,7 +412,7 @@ def main():
             weights = policy_bytes(model)
             field_weights = (adaptive_field_weights(field_ema, cap=args.field_cap, floor=args.field_floor)
                              if args.field_adaptive else None)
-            chosen = [pool[int(j)] for j in rng.choice(len(pool), size=min(4, len(pool)), replace=False)] if pool else []
+            chosen, picked = draw_pool(rng, pool, anchors, args.anchor_picks)
             pop_now = ({k: w * balance.get(f"pop_{k}", 1.0) for k, w in pop_weights.items()}
                        if pop_weights else None)
             agents_now = {k: w * balance.get(k, 1.0) for k, w in agent_bots.items()} if agent_bots else None
@@ -429,6 +452,9 @@ def main():
                 "mix": action_mix(data),
                 "players": players_mix(data),
             }
+            if anchors:
+                record["anchor_picks"] = [anchor_names[i] for i in picked]
+                record["snapshots_in_pool"] = len(pool)
             if args.entropy_target is not None:
                 step = args.entropy_gain * (args.entropy_target - stats["ent"]) / args.entropy_target
                 entropy_state = float(np.clip(entropy_coef * np.exp(step), args.entropy_min, args.entropy_max))

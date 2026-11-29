@@ -1,4 +1,4 @@
-"""PPO training controls: hand-share balancing and 6-max sessions that stop at two players."""
+"""PPO training controls: hand-share balancing, pool anchors and 6-max sessions that stop at two players."""
 
 import sys
 from pathlib import Path
@@ -13,13 +13,43 @@ for _p in (HOLDEM / "bot", HOLDEM):
 
 pytest.importorskip("torch")
 
-from training.ppo import parse_weights, update_balance  # noqa: E402
+from training.ppo import draw_pool, parse_weights, update_balance  # noqa: E402
 from training.selfplay import DEFAULT_CFG, Session  # noqa: E402
 
 
 def test_parse_weights():
     assert parse_weights("a=0.5,b,c=2") == {"a": 0.5, "b": 1.0, "c": 2.0}
     assert parse_weights("") is None and parse_weights(None) is None
+
+
+def test_draw_pool_without_anchors_matches_the_old_draw():
+    pool = [bytes([i]) for i in range(9)]
+    a, b = np.random.default_rng(3), np.random.default_rng(3)
+    for _ in range(5):
+        old = [pool[int(j)] for j in a.choice(len(pool), size=min(4, len(pool)), replace=False)]
+        chosen, picked = draw_pool(b, pool, [], 2)
+        assert chosen == old and picked == []
+    assert draw_pool(np.random.default_rng(0), [], [], 2) == ([], [])
+
+
+def test_draw_pool_keeps_anchors_and_their_share():
+    anchors = [b"v3", b"v6", b"v5", b"old"]
+    rng = np.random.default_rng(1)
+    # no snapshots yet: anchors fill all four places
+    chosen, picked = draw_pool(rng, [], anchors, 2)
+    assert sorted(chosen) == sorted(anchors) and sorted(picked) == [0, 1, 2, 3]
+    # one snapshot: three anchors and the snapshot
+    chosen, picked = draw_pool(rng, [b"s1"], anchors, 2)
+    assert len(picked) == 3 and b"s1" in chosen and len(set(chosen)) == 4
+    # a full window: always two anchors and two distinct snapshots, every anchor reachable
+    snaps = [bytes([100 + i]) for i in range(40)]
+    seen = set()
+    for _ in range(200):
+        chosen, picked = draw_pool(rng, snaps, anchors, 2)
+        assert len(picked) == 2 and all(chosen[k] == anchors[i] for k, i in enumerate(picked))
+        assert len(set(chosen[2:])) == 2 and all(c in snaps for c in chosen[2:])
+        seen.update(picked)
+    assert seen == {0, 1, 2, 3}
 
 
 def test_balance_moves_shares_toward_weights():
