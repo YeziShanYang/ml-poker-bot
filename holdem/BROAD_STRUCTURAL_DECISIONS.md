@@ -120,6 +120,22 @@ unchanged architecture keep the zero-initialized widening in
   uses 8,000 equity deals. Training uses neither.
 - [ ] Play the leading Chipzen bot (MCCFR with real-time search) and study the replays.
 
+## Open questions
+
+### Warm start or training from scratch
+
+v1 trained from scratch with the same PPO code. Every policy since has started from an
+earlier policy's weights, and v6 continues that by distilling v3 (heads-up) and v5's
+checkpoint 200 (6-max) into the new architecture. A warm start keeps what earlier runs
+learned and spends the 11-hour budget on improvement instead of relearning basic play.
+
+The cost is that PPO keeps each update close to the current policy. Inherited habits, such
+as v3's limp-then-shove at tight 6-max tables, may be hard to train out, and the starting
+weights may limit where a run can end up. This is untested. A direct test is one heads-up
+run from scratch with the v6 architecture, opponents and budget, played against the v6
+heads-up policy. Only the initialization differs, and the fresh run is a candidate policy
+in its own right.
+
 ## Trial (v6)
 
 Built and smoke-tested for the v6 heads-up and 6-max jobs (`training/v6.sh`), results
