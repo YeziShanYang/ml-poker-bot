@@ -135,10 +135,15 @@ learned and spends the 11-hour budget on improvement instead of relearning basic
 
 The cost is that PPO keeps each update close to the current policy. Inherited habits, such
 as v3's limp-then-shove at tight 6-max tables, may be hard to train out, and the starting
-weights may limit where a run can end up. This is untested. A direct test is one heads-up
-run from scratch with the v6 architecture, opponents and budget, played against the v6
-heads-up policy. Only the initialization differs, and the fresh run is a candidate policy
-in its own right.
+weights may limit where a run can end up. A screening test is running (2026-11-29,
+`training/hu_fresh.sh`): two heads-up arms, one from the v6 distilled student and one from
+random weights, with the same architecture, frozen v6 range model, opponents, seeds and
+budget (300 iterations or 6 hours). The opponent mix is stronger than v6's: half the
+rule-bot seats are `cfr_bot` and the population leans to regulars and loose-aggressive
+players, with no exploit, SDK or style bots. Anchor policies (v3, v6 heads-up, v5, v2 and
+two league policies) stay in the pool for the whole run (`ppo.py --pool-anchors`). Each
+arm's planned final checkpoint is confirmed against v3 and v6 heads-up on fresh seeds. One
+seed per arm, so the result screens the idea and does not settle it.
 
 ## Trial (v6)
 
@@ -156,6 +161,25 @@ Results (2026-11-29, fresh evaluation seeds, candidate minus starting policy):
   went all in less often than v3 (4.2 against 5.9 per 100 hands).
 - At 6-max the river share of all-ins and 2x-pot raises rose from about 1% to 6% of
   decisions during training. The Chipzen-like tables did not punish it.
+
+Follow-up evaluation (2026-11-29, `training/v6_followup.sh`, seeds no earlier run used):
+
+- Heads-up, each step against v3 on identical decks (rival freezeouts in points, PHH
+  freezeouts in points, rival cash in bb/100): the v6 range model on v3 +2.7 ± 2.4,
+  −3.8 ± 2.9, −18 ± 20; the distilled student +2.9 ± 2.6, −2.8 ± 3.1, −21 ± 20; the v6
+  final +3.6 ± 4.1, −2.7 ± 4.7, −14 ± 27. The range-model swap accounts for most of the
+  change, the architecture move preserved play, and 11 hours of PPO changed nothing
+  measurable.
+- v6 heads-up checkpoints at iterations 150, 300, 450, 600 and 750 were within noise of v3
+  on the selection seeds (+0.3 to −5.1 points). The final one scored highest and, on
+  separate seeds, beat v3 by 5.6 ± 3.9 points in rival freezeouts, with PHH −0.9 ± 4.7 and
+  rival cash −10.7 ± 26.8. Promising in freezeouts, not established in cash.
+- v1 with the river solver (an approximation of an earlier deployed configuration) lost
+  15.2 ± 4.1 points of rival freezeouts and about 96 bb/100 of rival cash to v3.
+- 6-max candidate (v3 for hands dealt heads-up) against the full v3 bot, first place:
+  +50.4 ± 3.7 points at Chipzen-like table A, +17.9 ± 3.8 at table B, +4.5 ± 3.5 at a table
+  of held-out regulars (rival, zreg) and −4.3 ± 3.9 at an aggressive table (lag, maniac,
+  tag, rival). v3 went all in 21 times per 100 hands at table A, against 4.3 for v6.
 
 - [x] Separate heads-up and 6-max jobs. Heads-up sessions only, or 3-6 seat sessions that
   end at two players (`--end-at-heads-up`). The bot routes hands dealt heads-up to the
