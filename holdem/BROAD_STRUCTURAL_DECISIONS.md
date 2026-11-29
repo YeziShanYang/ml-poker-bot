@@ -114,8 +114,12 @@ unchanged architecture keep the zero-initialized widening in
   and a hand-level reward baseline. Do not use a direct scalar comparison as a safety test.
 - [ ] Turn search with learned continuation values, after river search works.
 - [ ] Six-max search, after the 6-max policy and population work settle.
-- [ ] Exploit bot leak: v5 beat it by about 1,100 bb/100, so it teaches little. v6 lowers
-  its weight to 0.3; the leak itself is not fixed.
+- [ ] Take `exploit_bot` out of training in the next run. v5 beat it by about 1,100 bb/100,
+  and v6's heads-up run by about 1,500 at iteration 600, so it teaches little. Whatever
+  beats it is rewarded, and if its leak is not visible in the opponent inputs, the policy
+  can carry that play over to opponents who punish it. v6 lowered its weight to 0.3, and
+  hand balancing then had to schedule its sessions about 7 times as often because they
+  end quickly. Bring it back only after its leak is found and fixed.
 - [ ] Training and live reads differ. The live bot blends the 4-bet prior into reads and
   uses 8,000 equity deals. Training uses neither.
 - [ ] Play the leading Chipzen bot (MCCFR with real-time search) and study the replays.
