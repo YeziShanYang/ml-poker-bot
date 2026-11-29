@@ -125,7 +125,9 @@ def run_pair(job):
         out.append(match_summary(m, hero_seat))
         stats = getattr(hero_bot, "stats", {})
         out[-1]["bot_stats"] = {k: stats.get(k, 0) for k in ("decisions", "tournament_checked", "tournament_vetoes",
-                                                              "commit_allin", "price_calls", "raise_prior")}
+                                                              "commit_allin", "price_calls", "raise_prior",
+                                                              "solver_eligible", "solver_used",
+                                                              "solver_skipped_unbalanced", "solver_changed")}
         out[-1]["max_ms"] = float(max(m["decide_ms"][hero_seat] or [0.0]))
     return opponent["name"], out
 
@@ -234,6 +236,8 @@ def main():
     ap.add_argument("--pairs-scale", type=float, default=1.0, help="multiplies the default pairs per opponent")
     ap.add_argument("--policy", default=None)
     ap.add_argument("--no-solver", action="store_true", help="the bot under test plays the river with its policy")
+    ap.add_argument("--query-ranges", default=str(HOLDEM / "bot" / "models" / "query.npz"),
+                    help="hand-query model for the solver's own range; 'none' replays the policy instead")
     ap.add_argument("--tournament", type=float, default=0.0,
                     help="veto all-ins that lower the match-win chance by more than this (0: off)")
     ap.add_argument("--tournament-model", default=None, help="heads-up tournament model (default: the shipped one)")
@@ -256,7 +260,8 @@ def main():
         results = [tuple(r) for r in json.loads(Path(args.load).read_text())["results"]]
     else:
         hero = {"kind": "transformer", "policy": args.policy, "solver": not args.no_solver, "fixed_work": True,
-                "query_ranges": str(HOLDEM / "bot" / "models" / "query.npz"), "tournament": args.tournament or None,
+                "query_ranges": None if args.query_ranges == "none" else args.query_ranges,
+                "tournament": args.tournament or None,
                 "tournament_model": args.tournament_model, "tournament_table": args.tournament_table,
                 "guards": args.guards, "raise_prior": args.raise_prior,
                 "equity_samples": args.equity_samples or None, "models": args.models,
