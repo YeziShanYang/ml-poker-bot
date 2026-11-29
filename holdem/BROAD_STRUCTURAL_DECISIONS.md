@@ -142,9 +142,20 @@ in its own right.
 
 ## Trial (v6)
 
-Built and smoke-tested for the v6 heads-up and 6-max jobs (`training/v6.sh`), results
-pending. Several changes go in together. If v6 loses, the next step is to test them one at
-a time.
+Built for the v6 heads-up and 6-max jobs (`training/v6.sh`). Several changes went in
+together, so the results below do not show which of them helped.
+
+Results (2026-11-29, fresh evaluation seeds, candidate minus starting policy):
+
+- 6-max, from v5's checkpoint 200: first place +3.7 ± 3.4 points at Chipzen-like table A,
+  +9.2 ± 3.9 at table B and +7.6 ± 2.8 at the 6-seat table. Rated a candidate for live
+  testing. It is packaged with v3 playing hands dealt heads-up, the pairing the
+  evaluation used.
+- Heads-up, from v3: −1.3 ± 3.7 points against the rival in freezeouts and
+  −16.9 ± 27.0 bb/100 in rival cash. Inconclusive, so v3 stays the heads-up policy. It
+  went all in less often than v3 (4.2 against 5.9 per 100 hands).
+- At 6-max the river share of all-ins and 2x-pot raises rose from about 1% to 6% of
+  decisions during training. The Chipzen-like tables did not punish it.
 
 - [x] Separate heads-up and 6-max jobs. Heads-up sessions only, or 3-6 seat sessions that
   end at two players (`--end-at-heads-up`). The bot routes hands dealt heads-up to the

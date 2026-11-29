@@ -364,7 +364,8 @@ to 0.28.
 ### v6 runs (`training/v6.sh`)
 
 Two jobs, one per format: `MODE=hu` starts from v3 and plays only heads-up sessions,
-`MODE=6max` starts from v5 and plays 3-6 seat sessions that end when two players are
+`MODE=6max` starts from v5 (the first runs used v5's checkpoint at iteration 200) and
+plays 3-6 seat sessions that end when two players are
 left (`--end-at-heads-up`). The bot plays hands dealt heads-up with the heads-up policy
 (`TransformerBot(hu_models=...)`, or a `models/hu/` directory) and every other hand with
 the main policy, even after it becomes heads-up. Each job:
@@ -373,8 +374,8 @@ the main policy, even after it becomes heads-up. Each job:
    trains a range model and compares it with the shipped one on the same test rows,
    overall and by slice: large bets, 3-bet pots, multiway pots, early and late session,
    each opponent type, and with match memory hidden (`train_range.py --format`,
-   `slice_report.txt`). The new model replaces the shipped one only if its test loss is
-   lower.
+   `slice_report.txt`). The new model replaces the shipped one only if its combo loss is
+   lower on validation sessions.
 2. Distills the starting policy into the new architecture (`training/distill.py`): one
    token per opponent seat, carrying that seat's statistics and a summary of its
    predicted range (`features.seat_range_rows`), with a seat identity shared with that
@@ -390,6 +391,24 @@ the main policy, even after it becomes heads-up. Each job:
 4. Evaluates the candidate against its starting policy on identical seeds. Heads-up:
    freezeouts against the field and the PHH bot, and rival cash. 6-max: the 6-seat table
    and both Chipzen-like lineups, with v3 playing the heads-up endgames for both sides.
+
+Results of the first runs (seed 616, fresh evaluation seeds; candidate minus starting
+policy on identical seeds, 95% intervals):
+
+- 6-max, 387 PPO iterations from v5's checkpoint 200: first place at Chipzen-like table A
+  rose from 73.2% to 76.9% (+3.7 ± 3.4 points, 1,000 matches), at table B from 39.9% to
+  49.1% (+9.2 ± 3.9, 1,000 matches) and at the 6-seat table from 44.9% to 52.4%
+  (+7.6 ± 2.8, 2,000 matches). The selection rule rates it a candidate for live testing.
+- Heads-up, 942 iterations from v3: match wins changed by −0.6 ± 1.3 points pooled over
+  the field, −1.3 ± 3.7 against the rival and −5.5 ± 4.7 against the PHH bot, and rival
+  cash by −16.9 ± 27.0 bb/100. That is inconclusive, so v3 stays the heads-up policy.
+  The candidate went all in 4.2 times per 100 hands against v3's 5.9, and made overbet
+  all-ins 2.4 times against 4.4.
+
+Both retrained range models beat the shipped one on validation sessions (combo loss
+6.82 against 6.92 at 6-max, 6.85 against 6.92 heads-up). Distillation matched the
+teacher's top action on 99.3-99.7% of held-out decisions on every street. The changes
+went in together, so these results do not show which of them helped.
 
 ## Range model
 
@@ -733,9 +752,11 @@ docker run --rm --entrypoint id holdem-transformer:v1     # must not print uid=0
 docker save holdem-transformer:v1 | gzip > holdem-transformer.tar.gz
 ```
 
-The validator passes, including the mock-server protocol checks, and the compiled
-modules play legally in local matches. The Docker image itself has not been built
-here.
+Chipzen runs linux/amd64, so on Apple silicon build with
+`docker buildx build --platform linux/amd64 --provenance=false --sbom=false --load`.
+The image copies the whole `models/` folder, so a heads-up policy in `models/hu/` ships
+with it. The validator passes, including the mock-server protocol checks, and the
+image plays legally under 0.5 CPU and 256 MB with no network.
 
 ## Playing on Open Poker
 
