@@ -16,7 +16,8 @@ different width) starts from an existing policy instead of from scratch:
    the most likely action matches, by street.
 
 The student is written as <out>/student.npz for `ppo.py --init-from` with the same
-architecture flags.
+architecture flags. A teacher trained with the all-in rule (`ppo.py --allin-rule`) plays
+the rollouts with it, its targets use the same masks, and the student keeps the rule.
 
     python holdem/training/distill.py --teacher holdem/bot/models/policy.npz \
         --range-model holdem/bot/models/range.npz --seat-tokens --cand-head \
@@ -169,6 +170,8 @@ def main():
     model = PolicyTransformer(d=args.d, heads=args.heads, layers=args.layers, ff=args.ff,
                               n_actions=args.n_actions, seat_tokens=args.seat_tokens,
                               cand_head=args.cand_head).to(device)
+    if teacher.allin_rule:  # the rollout masks and targets used the teacher's all-in rule; the student keeps it
+        model.cfg["allin_rule"] = teacher.allin_rule
     teacher_state = npz_state_dict(io.BytesIO(teacher_bytes))
     teacher_state = {k: v for k, v in teacher_state.items() if not k.startswith("pval_")}
     same_arch = (teacher_state["card_emb.weight"].shape[1] == args.d
