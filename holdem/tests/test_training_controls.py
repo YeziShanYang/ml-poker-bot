@@ -1,5 +1,5 @@
 """PPO training controls: hand-share balancing, pool anchors, 6-max sessions that stop at two players
-and the training reward unit."""
+the training reward unit and returns that run across hands."""
 
 import sys
 from pathlib import Path
@@ -15,7 +15,8 @@ for _p in (HOLDEM / "bot", HOLDEM):
 pytest.importorskip("torch")
 
 from training.ppo import draw_pool, parse_weights, update_balance  # noqa: E402
-from training.selfplay import DEFAULT_CFG, Session, reward_factor  # noqa: E402
+from training import selfplay as SP  # noqa: E402
+from training.selfplay import DEFAULT_CFG, GAE_LAMBDA, Session, Store, reward_factor  # noqa: E402
 
 
 def test_parse_weights():
@@ -95,3 +96,35 @@ def test_session_rejects_an_unknown_reward_unit():
     assert Session(np.random.default_rng(0), dict(cfg, reward_unit="base_bb"), 0, 1).reward_unit == "base_bb"
     with pytest.raises(ValueError):
         Session(np.random.default_rng(0), dict(cfg, reward_unit="chips"), 0, 1)
+
+
+def test_finish_run_continues_returns_across_hands():
+    store = Store()
+    values = [0.5, -0.2, 0.1]
+    idxs = [store.add({}, np.ones(7, bool), 0, 0.0, v, 0) for v in values]
+    after = [0.0, 1.0, -0.5]  # hand one ends after decision 1, hand two after decision 2
+    store.finish_run(idxs, after, 0.3)
+    deltas = [after[0] + values[1] - values[0], after[1] + values[2] - values[1], after[2] + 0.3 - values[2]]
+    adv = [deltas[0] + GAE_LAMBDA * deltas[1] + GAE_LAMBDA ** 2 * deltas[2],
+           deltas[1] + GAE_LAMBDA * deltas[2], deltas[2]]
+    assert np.allclose([store.adv[i] for i in idxs], adv)
+    assert np.allclose([store.ret[i] for i in idxs], np.array(adv) + values)
+    assert store.done == 0  # counted at each hand's end, not here
+
+
+def test_cross_hand_rollout_keeps_the_games_and_changes_the_returns():
+    weights = (HOLDEM / "bot" / "models" / "policy.npz").read_bytes()
+    cfg = {"tables": 4, "p_self": 0.5, "p_pool": 0.0, "p_heads_up": 1.0, "population": True,
+           "persist": True, "freezeout": 1.0, "freezeout_level_hands": 3, "reward_unit": "base_bb"}
+    out = {}
+    for cross in (False, True):
+        SP._PERSISTED.clear()
+        data, _ = SP.rollout((weights, [], 5, 200, dict(cfg, cross_hand=cross)))
+        sessions = SP._PERSISTED["sessions"]
+        out[cross] = data
+        assert len(data["adv"]) >= 200 and np.all(np.isfinite(data["adv"])) and np.all(np.isfinite(data["ret"]))
+        assert all(not s.traj or not any(t[0] for t in s.traj.values()) for s in sessions)
+    SP._PERSISTED.clear()
+    n = min(len(out[False]["act"]), len(out[True]["act"])) // 2
+    assert np.array_equal(out[False]["act"][:n], out[True]["act"][:n])  # same games: only credit differs
+    assert not np.allclose(out[False]["adv"][:n], out[True]["adv"][:n])

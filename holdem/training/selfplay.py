@@ -54,7 +54,14 @@ Rewards are chips won in the hand, in big blinds / REWARD_SCALE. In heads-up han
 that end in an all-in before the river, the realized runout is replaced by its
 expectation over the remaining cards (exact on the flop and turn, 2,000 samples
 preflop), which removes that card luck from the learning signal without bias.
-Advantages use GAE within each seat's sequence of decisions in a hand.
+Advantages use GAE within each seat's sequence of decisions in a hand. With
+`cross_hand`, a freezeout seat's decisions instead form one sequence to the end of the
+match: a hand's reward lands after the seat's last decision before it, and the value
+of the seat's next decision (in a later hand) continues the return. A rollout call
+then plays on until every such seat has acted again, so its last finished hand has a
+value to continue from; that next hand is dropped as usual. With `reward_unit`
+"base_bb" the rewards of a match add up to a fixed multiple of (won) minus the starting
+chip share, so these returns follow the match result rather than the chips of one hand.
 
 With `privileged`, the GAE baseline is a privileged value head that also reads the
 learner's pot share against the actual hole cards of the opponents still in the hand
@@ -128,7 +135,9 @@ DEFAULT_CFG = {
     "end_at_heads_up": False,  # a 3-6 seat session ends when two players are left (6-max training)
     "reward_unit": "bb",  # "bb": rewards per current big blind; "base_bb": per the session's starting
                           # big blind, so a freezeout's late, high-blind hands count as much as early ones
+    "cross_hand": False,  # freezeout returns run across hands to the end of the match (see above)
 }
+DRAIN_PASSES = 200  # cross_hand: most passes spent at a call's end waiting for seats to act again
 REWARD_UNITS = ("bb", "base_bb")
 SEAT_HANDS = "seats:"  # store.stats key prefix: hands dealt to each named rule-bot seat
 FREEZEOUT_DEPTH_BB, FREEZEOUT_SIGMA, FREEZEOUT_RANGE_BB = 100.0, 0.25, (50.0, 200.0)
@@ -367,6 +376,18 @@ class Store:
         self.ret.append(0.0)
         return len(self.adv) - 1
 
+    def finish_run(self, idxs, after, next_value):
+        """GAE over one seat's decisions across hands (their `done` count was added at each
+        hand's end): `after[t]` is the reward between decision t and the next, and
+        `next_value` the value after the last one (0 at the end of a match)."""
+        values = [self.cols["value"][i] for i in idxs]
+        gae = 0.0
+        for t in range(len(idxs) - 1, -1, -1):
+            nxt = values[t + 1] if t + 1 < len(idxs) else next_value
+            gae = after[t] + nxt - values[t] + GAE_LAMBDA * gae
+            self.adv[idxs[t]] = gae
+            self.ret[idxs[t]] = gae + values[t]
+
     def finish(self, idxs, reward):
         """GAE over one seat's decisions in a hand; `reward` arrives after the last one."""
         values = [self.cols["value"][i] for i in idxs]
@@ -435,7 +456,9 @@ class Session:
         self.reward_unit = cfg.get("reward_unit", "bb")
         if self.reward_unit not in REWARD_UNITS:
             raise ValueError(f"reward_unit must be one of {REWARD_UNITS}, not {self.reward_unit!r}")
+        self.traj = {}  # cross_hand: learner seat -> (decision indices, reward after each) this call
         self.freezeout = rng.random() < cfg.get("freezeout", 0.0)
+        self.cross_hand = bool(cfg.get("cross_hand")) and self.freezeout
         self.level_hands = int(cfg.get("freezeout_level_hands", 20))
         if self.freezeout:
             depth = float(np.clip(np.exp(rng.normal(np.log(FREEZEOUT_DEPTH_BB), FREEZEOUT_SIGMA)),
@@ -573,8 +596,20 @@ class Session:
         hand = self.hand
         rewards, adjusted = hand_rewards(hand, rng)  # current big blinds, also what the logs report
         factor = reward_factor(self.reward_unit, hand.bb, self.base_blinds[1])
-        for seat, idxs in self.buffers.items():
-            store.finish(idxs, rewards[seat] * factor / REWARD_SCALE)
+        if not self.cross_hand:
+            for seat, idxs in self.buffers.items():
+                store.finish(idxs, rewards[seat] * factor / REWARD_SCALE)
+        else:
+            for seat in hand.live:
+                if self.agents[seat][0] != "L":
+                    continue
+                idxs = self.buffers.get(seat, [])
+                done_idxs, after = self.traj.setdefault(seat, ([], []))
+                done_idxs.extend(idxs)
+                after.extend([0.0] * len(idxs))
+                if after:  # before the seat's first decision this call, a reward has nothing to credit
+                    after[-1] += rewards.get(seat, 0.0) * factor / REWARD_SCALE
+                store.done += len(idxs)
         for s in hand.live:
             if self.agents[s][0] == "L" and self.kind != "self":
                 store.record(self.key(s), rewards[s], adjusted)
@@ -597,6 +632,20 @@ class Session:
                     cal.showdown(entry["seat"], int(C.COMBO_INDEX[a, b]))
         self.stacks = list(hand.stacks)
         self.dealer = next_dealer(self.stacks, self.dealer)
+        if self.cross_hand and not self.alive():  # the match is over: nothing to continue from
+            self.close_returns(store)
+
+    def needs_next_value(self):
+        """cross_hand: a learner seat has finished hands this call but has not acted since."""
+        return self.cross_hand and any(t[0] and s not in self.buffers for s, t in self.traj.items())
+
+    def close_returns(self, store, next_values=None):
+        """cross_hand: GAE over each learner seat's decisions this call, continued from
+        `next_values[seat]` (the value of its next decision; 0 when the match is over)."""
+        for seat, (idxs, after) in self.traj.items():
+            if idxs:
+                store.finish_run(idxs, after, (next_values or {}).get(seat, 0.0))
+        self.traj = {}
 
 
 BUCKETS = np.array([0, 1, 2, 3, 4, 5, 6, 6, 6], dtype=np.uint8)  # full house or better merged
@@ -695,9 +744,18 @@ def rollout(job):
     else:
         sessions = [fresh(i) for i in range(cfg["tables"])]
         counter = cfg["tables"]
-    while store.done < target:
+    drain = 0
+    while True:
+        if store.done < target:
+            active = range(len(sessions))
+        else:  # cross_hand: play on until each seat with finished hands has acted again
+            active = [i for i, sess in enumerate(sessions) if sess.needs_next_value()]
+            drain += 1
+            if not active or drain > DRAIN_PASSES:
+                break
         pending = []
-        for i, sess in enumerate(sessions):
+        for i in active:
+            sess = sessions[i]
             while True:
                 hand = sess.hand
                 if hand.done:
@@ -806,6 +864,10 @@ def rollout(job):
                     sess.buffers.setdefault(seat, []).append(k)
                 name, amount = A.to_chipzen(o, a)
                 sess.hand.act(seat, name, amount)
+    for sess in sessions:  # cross_hand: continue each seat's returns from its next decision
+        if sess.cross_hand:
+            sess.close_returns(store, {seat: store.cols["value"][idxs[0]]
+                                       for seat, idxs in sess.buffers.items() if idxs})
     # Drop decisions from hands still in progress (their returns are unknown).
     data = store.arrays()
     finished = np.ones(len(store.adv), dtype=bool)

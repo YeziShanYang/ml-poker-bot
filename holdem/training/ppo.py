@@ -200,6 +200,9 @@ def add_rollout_args(ap):
     ap.add_argument("--reward-unit", choices=("bb", "base_bb"), default="bb",
                     help="training reward per current big blind (bb) or per the session's starting big blind "
                          "(base_bb: late freezeout hands, at high blinds, weigh as much as early ones)")
+    ap.add_argument("--cross-hand", action="store_true",
+                    help="freezeout returns run across hands to the end of the match instead of stopping "
+                         "at each hand's end (use with --reward-unit base_bb)")
     ap.add_argument("--end-at-heads-up", action="store_true",
                     help="3-6 seat sessions end when two players are left (6-max training: the heads-up "
                          "policy plays from there)")
@@ -241,7 +244,7 @@ def rollout_cfg(args, range_bytes=None, phh_bytes=None, field_weights=None, pop_
             "freezeout": args.freezeout, "freezeout_level_hands": args.freezeout_level_hands,
             "agent_bots": agent_bots, "agent_share": args.agent_share,
             "style_share": args.style_share, "end_at_heads_up": args.end_at_heads_up,
-            "reward_unit": getattr(args, "reward_unit", "bb")}
+            "reward_unit": getattr(args, "reward_unit", "bb"), "cross_hand": getattr(args, "cross_hand", False)}
 
 
 def update_balance(factors, ema, results, targets, gain=0.05, decay=0.9, lo=0.1, hi=10.0):
