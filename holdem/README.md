@@ -410,6 +410,52 @@ Both retrained range models beat the shipped one on validation sessions (combo l
 teacher's top action on 99.3-99.7% of held-out decisions on every street. The changes
 went in together, so these results do not show which of them helped.
 
+### All-in rule (`ppo.py --allin-rule`)
+
+An optional restriction of the action set that a policy trains with. In heads-up
+freezeouts against itself, 77% of v3's all-ins added at least 4 times the pot before
+them, and 71% came in hands that started above 40 big blinds effective. At those depths
+human players usually get all in by raising in steps. With `--allin-rule K,B` (`on` is
+2.5,20) the all-in as a bet or raise is offered only when one of these holds
+(`nlhe.actions.allin_allowed`):
+
+- it raises the current bet by at most K pots after calling, the measure the regular
+  sizes use (the 2x size raises by 2.0);
+- the effective stack at the start of the hand, ours against the deepest opponent still
+  in it, is at most B big blinds;
+- a regular size, clamped into the legal range, already reaches it. `legal_mask` drops
+  such a size in favor of the all-in, so the all-in stays available there.
+
+Only chips that an opponent still in the hand can match count toward the all-in, so
+covering a short stack is not an overbet. Facing a bet, an all-in of K = 2.5 pots after
+calling can add more than 4 times the pot before it (facing a pot-sized bet, 4.25
+times; the 2x size adds 3.5). Calling an all-in is never restricted. Where the all-in
+is not offered, its logit is masked and the policy samples from the other legal
+actions. The rollout stores that mask with each learner decision, and PPO computes the
+old and new log-probabilities and the entropy over the same actions.
+
+The setting goes into every exported weight file (`cfg_allin_rule`). The learner, its
+pool snapshots and a bot built from its weights play with it. Policies without the
+entry (v3, v6, the pool anchors) play the full action set, and the shipped weights have
+none, so the deployed bot is unchanged. A run resumed or started from weights with the
+rule keeps it unless the flag is `off`, and a student distilled from such a policy
+(`training/distill.py`) keeps it too. `TransformerBot(allin_rule=...)` and
+`--allin-rule` in `sim/evaluate.py`, `sim/matches.py`, `sim/match_risk.py` and
+`sim/chipzen6.py` override the setting with `K,B`, `on` or `off`. The river solver and
+the jam/fold table, both off by default, choose their own actions and do not apply it.
+
+v3 was not trained with the rule, so playing it with the rule (K = 2.5, B = 20) tests
+the mechanics only. The restricted copy played v3 without the rule over 200 duplicate
+freezeout pairs in the deployed configuration (1,000 chips at 5/10, 81 hands per
+match). v3 is a six-action policy, so its largest regular raise is 1.25 pots. The
+restricted copy won 50.2% ± 3.6% of the matches (49.6% ± 3.4% luck-adjusted). It moved
+all in 1.8 times per 100 hands against 5.0, and 36% of its all-ins added at least 4
+times the pot against 77%. Most of its 4x all-ins (178 of 208) came in hands that
+started at 40 big blinds or less. Above 40 big blinds it moved in 1.0 times per 100
+hands against 4.0, and 30 of those all-ins added at least 4 times the pot: raises facing
+a bet, or all-ins against a shorter stack, which the rule measures by the chips the
+opponent can match.
+
 ## Range model
 
 `bot/nlhe/range_model.py` predicts one opponent's hole cards. Its input is the
