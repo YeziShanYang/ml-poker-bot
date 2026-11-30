@@ -4,6 +4,7 @@ import hashlib
 
 import numpy as np
 
+from . import actions as A
 from . import features as F
 from .transformer import Transformer, masked_softmax
 
@@ -28,6 +29,13 @@ class Policy:
         self.model = Transformer(model_path)
         self.tables = F.Tables(tables_path)
         self.rng = np.random.default_rng(seed)
+        # The all-in rule (nlhe.actions.allin_allowed) the weights were trained with, or None.
+        # TransformerBot.set_allin_rule can override it.
+        self.allin_rule = self.model.allin_rule
+
+    def action_mask(self, o, mask, n_actions):
+        """The legal mask the policy samples from: `mask` with its all-in rule applied."""
+        return A.apply_allin_rule(mask, o, self.allin_rule, n_actions)
 
     def evaluate(self, o, opponent=None, reader=None, seats=None):
         """(action probabilities, value in big blinds, model inputs, predicted range).
@@ -48,6 +56,8 @@ class Policy:
         cards, numeric, actions, action_valid, mask = enc
         logits, value = self.model.forward(cards[None], numeric[None], actions[None],
                                            action_valid[None])
+        mask = self.action_mask(o, mask, logits.shape[1])
+        enc = (cards, numeric, actions, action_valid, mask)
         probs = masked_softmax(logits, mask[None])[0]
         return probs, float(value[0]) * VALUE_SCALE, enc, predicted
 
@@ -76,6 +86,7 @@ class QueryPolicy(Policy):
         self.model = QueryModel(model_path)
         self.tables = F.Tables(tables_path)
         self.rng = np.random.default_rng(seed)
+        self.allin_rule = self.model.allin_rule
 
     def evaluate(self, o, opponent=None, reader=None, seats=None):
         from .query_features import canonical_hands, hand_features, public_inputs
@@ -90,5 +101,6 @@ class QueryPolicy(Policy):
         feats = hand_features([o.hole], o.board, eq_multi, eq_hu, read)
         logits, value = self.model.forward(board[None], pub[None], actions[None], valid[None],
                                            cards, feats)
+        mask = self.action_mask(o, mask, logits.shape[1])
         probs = masked_softmax(logits, mask[None])[0]
         return probs, float(value[0]) * VALUE_SCALE, (board, pub, actions, valid, mask), predicted

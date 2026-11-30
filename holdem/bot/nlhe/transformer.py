@@ -28,6 +28,7 @@ reproduce the PyTorch outputs to float32 rounding.
 
 import numpy as np
 
+from .actions import allin_rule_from_npz
 from .features import (ACTION_SLOT_START, CAND_START, F_CAND, F_SEAT, F_SEAT_RANGE, N_SEAT_IDS, NO_CARD,
                        SEAT_RANGE_START, SEAT_SLOTS, SEATS_START, TOKEN_KINDS, TOKEN_KINDS_SEATS)
 
@@ -106,6 +107,7 @@ class Transformer:
         self.d = int(data["cfg_d"])
         self.heads = int(data["cfg_heads"])
         self.layers = int(data["cfg_layers"])
+        self.allin_rule = allin_rule_from_npz(data)  # (K, B) if trained with the all-in rule (nlhe.actions)
 
     def forward(self, cards, numeric, actions, action_valid, priv=None):
         """Batched inputs from `features.encode`: (B,7) ints, (B,F_STATE), (B,32,F_ACTION),

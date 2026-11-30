@@ -63,6 +63,12 @@ value to continue from; that next hand is dropped as usual. With `reward_unit`
 "base_bb" the rewards of a match add up to a fixed multiple of (won) minus the starting
 chip share, so these returns follow the match result rather than the chips of one hand.
 
+Each policy samples from its own action set: a policy whose weights carry the all-in rule
+(`nlhe.actions.allin_allowed`, written by `ppo.py --allin-rule`) has the all-in removed
+where the rule does not offer it, and policies without it play the full set. The learner's
+stored mask is the one it sampled from, so PPO's log-probabilities and entropy use the same
+restricted distribution.
+
 With `privileged`, the GAE baseline is a privileged value head that also reads the
 learner's pot share against the actual hole cards of the opponents still in the hand
 (`privileged_features`). The baseline then knows who is ahead, so a decision is
@@ -702,6 +708,16 @@ TRANSFORMER_INPUTS = ("cards", "numeric", "actions", "action_valid")
 QUERY_INPUTS = ("board", "pub", "actions", "action_valid", "hand_cards", "hand_feats")
 
 
+def allin_rule_masks(model, obs_rows, masks):
+    """`masks` (legal masks, one row per decision in `obs_rows`) with `model`'s all-in rule
+    applied, as `nlhe.policy.Policy.action_mask` does at deployment; unchanged for a model
+    trained without the rule."""
+    rule = getattr(model, "allin_rule", None)
+    if rule is None:
+        return masks
+    return np.stack([A.apply_allin_rule(m, o, rule, model.n_actions) for m, o in zip(masks, obs_rows)])
+
+
 def query_inputs(o, enc_j, eq_j, opponent):
     """Hand-query inputs for the acting hand, with the range read from `enc_j` if any."""
     board, pub, actions, valid, mask = public_inputs(o, opponent)
@@ -822,6 +838,7 @@ def rollout(job):
                 inputs = [np.stack([enc[j][k] for j in idx]) for k in range(4)]
                 masks = np.stack([enc[j][4] for j in idx])
                 eq_hu = inputs[1][:, 27]
+            masks = allin_rule_masks(model, [obs[j] for j in idx], masks)
             priv = None
             if kind == "L" and privileged:
                 priv = privileged_features([(pending[j].hand, pending[j].hand.actor) for j in idx], priv_rng)

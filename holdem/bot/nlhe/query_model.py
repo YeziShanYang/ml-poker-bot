@@ -6,6 +6,7 @@ encoding. `forward` is the batched one-hand-per-decision form used in training r
 
 import numpy as np
 
+from .actions import allin_rule_from_npz
 from .transformer import _gelu, _layer_norm, encoder_full
 
 NO_CARD = 52
@@ -20,6 +21,7 @@ class QueryModel:
         self.pub_layers = int(data["cfg_pub_layers"])
         self.hand_layers = int(data["cfg_hand_layers"])
         self.n_hand = self.w["hand_w"].shape[1]  # older models read fewer hand features
+        self.allin_rule = allin_rule_from_npz(data)  # (K, B) if trained with the all-in rule (nlhe.actions)
 
     @property
     def n_actions(self):

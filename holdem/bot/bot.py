@@ -4,9 +4,11 @@
 Decision flow (`TransformerBot.decide`):
 
 1. `nlhe.obs.observe` rebuilds the state from the SDK's `GameState`.
-2. The transformer scores the six abstract actions from the hand's token sequence,
+2. The transformer scores the abstract actions from the hand's token sequence,
    the current numeric facts and the opponents' match tendencies; an action is
-   sampled from its mixed strategy (actions under 3% dropped).
+   sampled from its mixed strategy (actions under 3% dropped). A policy trained with
+   the all-in rule (`nlhe.actions.allin_allowed`) carries it in its weight file and
+   samples from the same restricted action set here; `allin_rule` overrides that.
 3. Heads-up on the river, `nlhe.river` estimates both players' ranges from the
    betting and re-solves the remaining betting with CFR, biased toward the
    opponent's observed tendencies as far as the evidence supports. The solver's
@@ -40,7 +42,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from nlhe.actions import ALLIN, CALL, FOLD, to_chipzen  # noqa: E402
+from nlhe.actions import ALLIN, CALL, FOLD, allin_allowed, parse_allin_rule, to_chipzen  # noqa: E402
 from nlhe import cards as C  # noqa: E402
 from nlhe.calibration import ReadCalibrator  # noqa: E402
 from nlhe.features import DEFAULT_OPPONENT  # noqa: E402
@@ -115,7 +117,7 @@ class TransformerBot(Bot):
                  pushfold_bb=PUSHFOLD_MAX_BB, pushfold_spots=PUSHFOLD_SPOTS,
                  tournament=TOURNAMENT, tournament_margin=TOURNAMENT_MARGIN, tournament_table=TOURNAMENT_TABLE,
                  guards=GUARDS, raise_prior=RAISE_PRIOR, equity_samples=EQUITY_SAMPLES, seeded_features=True,
-                 tendency_inputs=True, hu_models=None):
+                 tendency_inputs=True, hu_models=None, allin_rule=None):
         models = Path(models) if models else HERE / "models"
         # The transformer policy decides. The hand-query network (a distilled copy of it),
         # when present, computes our own range for the river solver in one batched pass
@@ -182,6 +184,8 @@ class TransformerBot(Bot):
             if range_model and (hu_models / "range.npz").exists():
                 from nlhe.range_model import RangeModel
                 self.hu_range_model = RangeModel(hu_models / "range.npz")
+        # Each policy follows the all-in rule in its own weights unless `allin_rule` overrides it.
+        self.set_allin_rule(allin_rule)
         self._range_now = self.range_model
         self.memory = MatchMemory(self.policy.tables.preflop)
         self.calibrator = ReadCalibrator()
@@ -221,6 +225,17 @@ class TransformerBot(Bot):
                       "solver_changed": 0, "solver_failed": 0, "tournament_checked": 0, "tournament_vetoes": 0,
                       "commit_allin": 0, "price_calls": 0, "raise_prior": 0, "hu_policy": 0,
                       "max_ms": 0.0, "total_ms": 0.0}
+
+    def set_allin_rule(self, rule=None):
+        """The all-in rule of the main and heads-up policies (nlhe.actions.allin_allowed).
+
+        None: each policy plays the rule its weights were trained with (none for weights
+        without one). False or "off": no rule. (K, B), "K,B" or "on" (the defaults): that
+        rule for both policies."""
+        forced = None if rule is None else parse_allin_rule(rule)
+        for policy in (self.policy, self.hu_policy):
+            if policy is not None:
+                policy.allin_rule = getattr(policy.model, "allin_rule", None) if rule is None else forced
 
     # ------------------------------------------------------------ match hooks
     def on_match_start(self, match_info):
@@ -402,6 +417,8 @@ class TransformerBot(Bot):
         probs, value, enc, ranges = policy.evaluate(o, opponent, reader, seats=seats)
         choice = policy.choose(probs)
         committed = commit_raise(o, choice) if self.guards else choice
+        if committed == ALLIN and not allin_allowed(o, policy.allin_rule, len(probs)):
+            committed = choice  # the guards do not add an all-in the policy's action set leaves out
         if committed != choice:
             self.stats["commit_allin"] += 1
         name, amount = to_chipzen(o, committed)

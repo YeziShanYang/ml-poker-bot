@@ -27,7 +27,8 @@ from chipzen import GameState
 from . import cards as C
 from . import evaluator as E
 from . import features as F
-from .actions import ALLIN, CALL, FOLD, LARGE, MEDIUM, N_ACTIONS, SIZE_ACTIONS, SMALL, aggressive, raise_totals
+from .actions import (ALLIN, CALL, FOLD, LARGE, MEDIUM, N_ACTIONS, SIZE_ACTIONS, SMALL, aggressive, apply_allin_rule,
+                      raise_totals)
 from .engine import Hand
 from .obs import observe, opponents_in_hand
 from .transformer import masked_softmax
@@ -234,8 +235,9 @@ class RangeEstimator:
             numeric[:, 40] = [F.flush_draw(h, board) for h in holes]
         actions = np.repeat(actions0[None], n, axis=0)
         valid = np.repeat(valid0[None], n, axis=0)
-        mask = np.repeat(mask0[None], n, axis=0)
         logits, _ = self.policy.model.forward(cards, numeric, actions, valid)
+        mask0 = apply_allin_rule(mask0, view, getattr(self.policy, "allin_rule", None), logits.shape[1])
+        mask = np.repeat(mask0[None], n, axis=0)
         fold_bias, aggressive_bias = bias
         logits[:, FOLD] += fold_bias
         logits[:, aggressive(logits.shape[1])] += aggressive_bias
@@ -269,6 +271,7 @@ class QueryRangeEstimator(RangeEstimator):
         mem, neg = self.query.encode(board[None], pub[None], actions[None], valid[None])
         logits, _ = self.query.decode(mem, neg, pub[None], hcards[None], hfeats[None])
         logits = logits[0]
+        mask = apply_allin_rule(mask, view, getattr(self.policy, "allin_rule", None), logits.shape[1])
         fold_bias, aggressive_bias = bias
         logits[:, FOLD] += fold_bias
         logits[:, aggressive(logits.shape[1])] += aggressive_bias

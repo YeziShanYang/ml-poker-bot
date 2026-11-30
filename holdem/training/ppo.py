@@ -6,6 +6,13 @@ clipped-PPO epochs on the GPU/MPS device; every `--snapshot` iterations the
 weights join the opponent pool. Logs go to <out>/log.jsonl; checkpoints and NumPy
 exports to <out>/.
 
+With `--allin-rule K,B` the learner trains with the all-in rule (`nlhe.actions.allin_allowed`):
+its all-in as a bet or raise is offered only up to K pots after calling, or when the
+effective stack is at most B big blinds. The setting goes into every exported weight file,
+so the learner, its pool snapshots and the deployed bot all sample from that action set,
+while anchors and other policies trained without it play the full set. A run resumed or
+started from weights with the rule keeps it unless the flag says otherwise ("off").
+
     python holdem/training/ppo.py --out holdem/training/runs/v1 --iters 200
 """
 
@@ -28,7 +35,7 @@ for _p in (HOLDEM / "bot", HOLDEM):
 from training.model_torch import (HandQueryPolicy, PolicyTransformer, export_policy,  # noqa: E402
                                   init_privileged_head, load_query_npz, load_widened, npz_state_dict,
                                   policy_bytes)
-from nlhe.actions import N_ACTIONS  # noqa: E402
+from nlhe.actions import N_ACTIONS, allin_rule_from_npz, parse_allin_rule  # noqa: E402
 from training.selfplay import (PRIV_DIM, REWARD_SCALE, SEAT_HANDS, adaptive_field_weights,  # noqa: E402
                                rollout, update_field_ema)
 
@@ -247,6 +254,20 @@ def rollout_cfg(args, range_bytes=None, phh_bytes=None, field_weights=None, pop_
             "reward_unit": getattr(args, "reward_unit", "bb"), "cross_hand": getattr(args, "cross_hand", False)}
 
 
+def saved_allin_rule(path):
+    """The all-in rule stored with a checkpoint (.pt) or exported policy (.npz), or None."""
+    if str(path).endswith(".npz"):
+        return allin_rule_from_npz(np.load(path, allow_pickle=False))
+    rule = (torch.load(path, map_location="cpu").get("cfg") or {}).get("allin_rule")
+    return parse_allin_rule(rule) if rule else None
+
+
+def resolve_allin_rule(flag, inherited=None):
+    """The learner's all-in rule: `--allin-rule` when given ("off" turns it off), else the rule
+    of the weights the run resumes or starts from (None if they have none)."""
+    return inherited if flag is None else parse_allin_rule(flag)
+
+
 def update_balance(factors, ema, results, targets, gain=0.05, decay=0.9, lo=0.1, hi=10.0):
     """Sampling factors that steer each rule bot's share of hands toward its weight.
 
@@ -343,6 +364,10 @@ def main():
     ap.add_argument("--init-npz", default=None, help="start a hand-query policy from exported weights")
     ap.add_argument("--ema", type=float, default=0.0,
                     help="per-iteration weight moving average; snapshots and exports use it")
+    ap.add_argument("--allin-rule", default=None,
+                    help="K,B: the learner's all-in bet or raise is offered only up to K pots after calling, "
+                         "or at effective stacks of at most B big blinds (nlhe.actions.allin_allowed); "
+                         "'on' is 2.5,20, 'off' none. Default: the rule of --resume/--init-from weights, else none")
     args = ap.parse_args()
 
     out = Path(args.out)
@@ -386,6 +411,14 @@ def main():
     if args.frozen_opponents:
         frozen = [Path(f).read_bytes() for f in args.frozen_opponents.split(",")]
         pool = frozen
+    source = args.resume or args.init_from or (args.init_npz if args.arch == "query" else None)
+    inherited = saved_allin_rule(source) if source else None
+    allin_rule = resolve_allin_rule(args.allin_rule, inherited)
+    if args.allin_rule is None and inherited:
+        print(f"all-in rule {inherited[0]:g},{inherited[1]:g} kept from {source}", flush=True)
+    if allin_rule:
+        model.cfg["allin_rule"] = allin_rule  # exports carry it (model_torch.allin_rule_arrays)
+    args.allin_rule = f"{allin_rule[0]:g},{allin_rule[1]:g}" if allin_rule else "off"
     model.to(device)
     import copy
     ema_model = copy.deepcopy(model).cpu()

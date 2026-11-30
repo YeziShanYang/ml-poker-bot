@@ -13,7 +13,7 @@ HOLDEM = Path(__file__).resolve().parents[1]
 if str(HOLDEM / "bot") not in sys.path:
     sys.path.insert(0, str(HOLDEM / "bot"))
 
-from nlhe.actions import N_ACTIONS  # noqa: E402
+from nlhe.actions import ALLIN_RULE_KEY, N_ACTIONS  # noqa: E402
 from nlhe.features import (ACTION_SLOT_START, CAND_START, F_ACTION, F_CAND, F_SEAT, F_SEAT_RANGE,  # noqa: E402
                            F_STATE, MAX_TOKENS, MAX_TOKENS_SEATS, N_KINDS, N_KINDS_SEATS, N_SEAT_IDS,
                            NO_CARD, SEAT_RANGE_START, SEAT_SLOTS, SEATS_START, TOKEN_KINDS,
@@ -205,7 +205,15 @@ def export_npz(model, path):
     arrays["cfg_d"] = np.int64(m.cfg["d"])
     arrays["cfg_heads"] = np.int64(m.cfg["heads"])
     arrays["cfg_layers"] = np.int64(m.cfg["layers"])
+    arrays.update(allin_rule_arrays(m))
     np.savez(path, **arrays)
+
+
+def allin_rule_arrays(model):
+    """The weight-file entry for the all-in rule in `model.cfg["allin_rule"]` (nlhe.actions), if any.
+    The NumPy policy reads it back as `allin_rule` and samples from the restricted action set."""
+    rule = model.cfg.get("allin_rule")
+    return {ALLIN_RULE_KEY: np.array(rule, dtype=np.float64)} if rule else {}
 
 
 def numpy_weights(model):
@@ -507,6 +515,7 @@ def export_query_npz(model, path):
     arrays.update(cfg_d=np.int64(m.cfg["d"]), cfg_heads=np.int64(m.cfg["heads"]),
                   cfg_pub_layers=np.int64(m.cfg["pub_layers"]),
                   cfg_hand_layers=np.int64(len(m.cross)))
+    arrays.update(allin_rule_arrays(m))
     np.savez(path, **arrays)
 
 
