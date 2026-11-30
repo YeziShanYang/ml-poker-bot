@@ -240,7 +240,8 @@ def hero_spec(args):
     return {"kind": "transformer", "policy": args.policy, "solver": False, "fixed_work": True,
             "tournament": args.tournament or None, "tournament_model": args.tournament_model,
             "tournament_table": args.tournament_table, "guards": args.guards,
-            "raise_prior": not args.no_raise_prior, "equity_samples": args.equity_samples, "models": args.models, "hu_models": args.hu_models}
+            "raise_prior": not args.no_raise_prior, "equity_samples": args.equity_samples, "models": args.models, "hu_models": args.hu_models,
+            "allin_rule": args.allin_rule}
 
 
 def main():
@@ -266,6 +267,9 @@ def main():
     ap.add_argument("--equity-samples", type=int, default=8000)
     ap.add_argument("--default-tendencies", action="store_true",
                     help="diagnostic: the bot's opponent-tendency inputs fixed at their no-history values")
+    ap.add_argument("--allin-rule", default=None,
+                    help="all-in rule for both of the bot's policies (nlhe.actions.allin_allowed): K,B, 'on' or "
+                         "'off' (default: whatever each policy file was trained with)")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=6000)
     ap.add_argument("--out", default=None)

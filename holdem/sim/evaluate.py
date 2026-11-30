@@ -73,6 +73,7 @@ def _bot_factory(spec, seed):
                                seeded_features=bool(spec.get("equity_samples")),
                                tendency_inputs=spec.get("tendency_inputs", True),
                                hu_models=spec.get("hu_models"),
+                               allin_rule=spec.get("allin_rule"),
                                **_tournament_args(spec))
             if spec.get("query"):
                 from nlhe.policy import QueryPolicy
@@ -95,6 +96,8 @@ def _bot_factory(spec, seed):
                     b.river.ranges.policy = b.policy  # RiverPlayer and its RangeEstimator
             b.policy.equity_samples = b.equity_samples  # a replaced policy keeps the bot's settings
             b.policy.state_seeded = bool(spec.get("equity_samples"))
+            # "allin_rule": None plays each policy's own rule (from its weights), "off" none, "K,B" that rule
+            b.set_allin_rule(spec.get("allin_rule"))
             return b
         return build
     return lambda: make(spec["name"], seed)
@@ -162,6 +165,10 @@ def main():
     ap.add_argument("--guards", action="store_true", help="hero uses the decision-layer guards (nlhe.guards)")
     ap.add_argument("--raise-prior", action="store_true", help="hero blends the 4-bet prior into reads")
     ap.add_argument("--models", default=None, help="hero's model directory (default: bot/models)")
+    ap.add_argument("--allin-rule", default=None,
+                    help="hero's all-in rule (nlhe.actions.allin_allowed): K,B, 'on' or 'off' "
+                         "(default: whatever each policy file was trained with)")
+    ap.add_argument("--baseline-allin-rule", default=None, help="the same for --baseline")
     ap.add_argument("--opponents", default=",".join(OPPONENTS))
     ap.add_argument("--hands", type=int, default=400)
     ap.add_argument("--chunks", type=int, default=2, help="seed chunks per opponent (parallelism)")
@@ -175,11 +182,13 @@ def main():
             "query": args.query_policy, "query_ranges": args.query_ranges,
             "fixed_work": args.fixed_work, "pushfold": args.pushfold, "pushfold_spots": args.pushfold_spots,
             "tournament": args.tournament or None, "equity_samples": args.equity_samples or None,
-            "guards": args.guards, "raise_prior": args.raise_prior, "models": args.models}
+            "guards": args.guards, "raise_prior": args.raise_prior, "models": args.models,
+            "allin_rule": args.allin_rule}
     if args.baseline:
         opponents = [{"kind": "transformer", "policy": args.baseline, "solver": not args.no_solver,
                       "name": Path(args.baseline).name, "fixed_work": args.fixed_work,
-                      "query_ranges": args.baseline_query_ranges, "pushfold": args.baseline_pushfold}]
+                      "query_ranges": args.baseline_query_ranges, "pushfold": args.baseline_pushfold,
+                      "allin_rule": args.baseline_allin_rule}]
     else:
         opponents = [{"kind": "field", "name": n} for n in args.opponents.split(",")]
     per = args.hands // args.chunks
@@ -210,7 +219,8 @@ def main():
               f"({len(m['a'])} pairs, errors {m['errors']}, max {m['max_ms']:.0f} ms)", flush=True)
     if args.out:
         Path(args.out).write_text(json.dumps({"policy": args.policy, "solver": not args.no_solver,
-                                              "hands": args.hands, "results": report}, indent=2))
+                                              "hands": args.hands, "allin_rule": args.allin_rule,
+                                              "results": report}, indent=2))
 
 
 if __name__ == "__main__":

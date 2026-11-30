@@ -351,3 +351,23 @@ def test_ppo_log_probabilities_use_the_sampled_mask(tmp_path, monkeypatch):
     model.train()
     stats = ppo_update(model, torch.optim.Adam(model.parameters(), lr=1e-4), batch, args, 0.01)
     assert all(np.isfinite(v) for v in stats.values()) and abs(stats["kl"]) < 0.05
+
+
+def test_evaluation_specs_pass_the_rule(tmp_path):
+    from types import SimpleNamespace
+    from sim.evaluate import _bot_factory
+    from sim.chipzen6 import hero_spec
+    from sim.matches import _hero_spec, _opponent_spec
+    ruled = with_rule(MODELS / "policy.npz", tmp_path / "ruled.npz", (2.0, 15.0))
+    base = {"kind": "transformer", "solver": False, "range_model": False, "tournament": None}
+    assert _bot_factory(dict(base, policy=str(ruled)), 1)().policy.allin_rule == (2.0, 15.0)
+    assert _bot_factory(dict(base, policy=str(ruled), allin_rule="off"), 1)().policy.allin_rule is None
+    assert _bot_factory(dict(base, policy=None, allin_rule="2.5,20"), 1)().policy.allin_rule == (2.5, 20.0)
+    assert _bot_factory(dict(base, policy=None), 1)().policy.allin_rule is None  # the shipped weights
+    args = SimpleNamespace(policy=None, tournament=0.02, tournament_model=None, tournament_table=None, guards=False,
+                           no_raise_prior=False, raise_prior=True, equity_samples=0, models=None, hu_models=None,
+                           allin_rule="on", baseline="b.npz", baseline_allin_rule="off", no_solver=True,
+                           baseline_query_ranges=None, fixed_work=True, baseline_pushfold=0, query_policy=None,
+                           query_ranges=None, pushfold=0, pushfold_spots="jam,call")
+    assert hero_spec(args)["allin_rule"] == "on" and _hero_spec(args)["allin_rule"] == "on"
+    assert _opponent_spec("baseline", args)["allin_rule"] == "off"

@@ -43,14 +43,15 @@ def _hero_spec(args):
             "fixed_work": args.fixed_work, "pushfold": args.pushfold, "pushfold_spots": args.pushfold_spots,
             "tournament": args.tournament or None, "tournament_model": args.tournament_model,
             "tournament_table": args.tournament_table, "guards": args.guards,
-            "raise_prior": args.raise_prior, "equity_samples": args.equity_samples or None, "models": args.models, "hu_models": args.hu_models}
+            "raise_prior": args.raise_prior, "equity_samples": args.equity_samples or None, "models": args.models, "hu_models": args.hu_models,
+            "allin_rule": args.allin_rule}
 
 
 def _opponent_spec(name, args):
     if name == "baseline":
         return {"kind": "transformer", "policy": args.baseline, "solver": not args.no_solver,
                 "query_ranges": args.baseline_query_ranges, "fixed_work": args.fixed_work,
-                "pushfold": args.baseline_pushfold, "name": "baseline"}
+                "pushfold": args.baseline_pushfold, "name": "baseline", "allin_rule": args.baseline_allin_rule}
     return {"kind": "field", "name": name}
 
 
@@ -164,6 +165,10 @@ def main():
     ap.add_argument("--seed", type=int, default=100)
     ap.add_argument("--escalate-every", type=int, default=None,
                     help="double the blinds every N hands, as Chipzen tournaments escalate them")
+    ap.add_argument("--allin-rule", default=None,
+                    help="hero's all-in rule (nlhe.actions.allin_allowed): K,B, 'on' or 'off' "
+                         "(default: whatever each policy file was trained with)")
+    ap.add_argument("--baseline-allin-rule", default=None, help="the same for --baseline")
     ap.add_argument("--out", default=None)
     args = ap.parse_args()
     hero = _hero_spec(args)
