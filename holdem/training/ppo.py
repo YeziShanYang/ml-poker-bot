@@ -197,6 +197,9 @@ def add_rollout_args(ap):
                     help="give past-checkpoint opponents a personality fixed per session")
     ap.add_argument("--style-share", type=float, default=0.0,
                     help="with --population: share of rule-bot seats that are the style/SDK bots")
+    ap.add_argument("--reward-unit", choices=("bb", "base_bb"), default="bb",
+                    help="training reward per current big blind (bb) or per the session's starting big blind "
+                         "(base_bb: late freezeout hands, at high blinds, weigh as much as early ones)")
     ap.add_argument("--end-at-heads-up", action="store_true",
                     help="3-6 seat sessions end when two players are left (6-max training: the heads-up "
                          "policy plays from there)")
@@ -237,7 +240,8 @@ def rollout_cfg(args, range_bytes=None, phh_bytes=None, field_weights=None, pop_
             "tendency_noise_sd": args.tendency_noise_sd, "persist": args.persist_sessions,
             "freezeout": args.freezeout, "freezeout_level_hands": args.freezeout_level_hands,
             "agent_bots": agent_bots, "agent_share": args.agent_share,
-            "style_share": args.style_share, "end_at_heads_up": args.end_at_heads_up}
+            "style_share": args.style_share, "end_at_heads_up": args.end_at_heads_up,
+            "reward_unit": getattr(args, "reward_unit", "bb")}
 
 
 def update_balance(factors, ema, results, targets, gain=0.05, decay=0.9, lo=0.1, hi=10.0):

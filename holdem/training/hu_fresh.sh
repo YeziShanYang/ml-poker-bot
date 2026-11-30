@@ -26,9 +26,21 @@
 #
 #   ARM=warm bash holdem/training/hu_fresh.sh
 #   ARM=fresh bash holdem/training/hu_fresh.sh
+#
+# Reward arms reuse ARM=warm as their control (same start, opponents, seeds and evaluation
+# decks) and change only the training reward:
+#   ARM=basebb     rewards per the session's starting big blind (ppo.py --reward-unit base_bb),
+#                  so a freezeout's late, high-blind hands weigh as much as early ones.
+#   ARM=crosshand  the same, with freezeout returns carried across hands to the end of the match
+#                  (ppo.py --cross-hand).
 set -euo pipefail
-ARM=${ARM:?ARM must be warm or fresh}
-case $ARM in warm|fresh) ;; *) echo "ARM must be warm or fresh" >&2; exit 2 ;; esac
+ARM=${ARM:?ARM must be warm, fresh, basebb or crosshand}
+case $ARM in
+    warm|fresh) REWARD=() ;;
+    basebb) REWARD=(--reward-unit base_bb) ;;
+    crosshand) REWARD=(--reward-unit base_bb --cross-hand) ;;
+    *) echo "ARM must be warm, fresh, basebb or crosshand" >&2; exit 2 ;;
+esac
 SEED=${SEED:-727}
 OUT=${OUT:-holdem/training/runs/hu_${ARM}_s$SEED}
 PY=${PY:-.venv/bin/python}
@@ -67,18 +79,20 @@ mark() { touch "$OUT/$1.done"; }
 # 0. preflight: every intended input must exist
 need=("$RANGE" "$PHH_MODEL" holdem/field/cfr_data/blueprint.npz $MODELS/policy.npz $MODELS/range.npz
       $V6/cand_models/policy.npz)
-[ "$ARM" = warm ] && need+=("$STUDENT")
+[ "$ARM" != fresh ] && need+=("$STUDENT")
 IFS=, read -r -a anchor_files <<< "$ANCHORS"
 need+=("${anchor_files[@]}")
 for f in "${need[@]}"; do [ -f "$f" ] || { log "missing input $f"; exit 1; }; done
 if [ ! -f "$OUT/manifest.json" ]; then
     $PY - "$OUT/manifest.json" "$ARM" "$SEED" "$ITERS" "$PPO_SECONDS" "$DEV_SEED" "$CONF_SEED" "$CURVE" \
-        "$POP_WEIGHTS" "${need[@]}" <<'EOF'
+        "$POP_WEIGHTS" "${REWARD[*]+${REWARD[*]}}" "${need[@]}" <<'EOF'
 import hashlib, json, sys
-out, arm, seed, iters, secs, dev, conf, curve, pop, *files = sys.argv[1:]
+out, arm, seed, iters, secs, dev, conf, curve, pop, reward, *files = sys.argv[1:]
 h = lambda f: hashlib.sha256(open(f, "rb").read()).hexdigest()  # noqa: E731
-json.dump({"experiment": "heads-up warm vs fresh start", "arm": arm, "training_seed": int(seed),
-           "initialization": "v6 heads-up distilled student" if arm == "warm" else "random",
+json.dump({"experiment": "heads-up warm vs fresh start" if arm in ("warm", "fresh") else "heads-up reward unit",
+           "arm": arm, "training_seed": int(seed),
+           "initialization": "random" if arm == "fresh" else "v6 heads-up distilled student",
+           "reward_flags": reward or "default (per current big blind, credit within each hand)",
            "planned_iterations": int(iters), "training_cap_s": int(secs),
            "primary_checkpoint": "iteration 300; else the largest planned checkpoint reached (budget-limited)",
            "primary_metric": "heads-up rival freezeout wins (luck-adjusted); cash is a separate robustness check",
@@ -99,7 +113,7 @@ if ! done_ policy; then
             --persist-sessions --balance-hands --pool-anchors "$ANCHORS" --anchor-picks 2
             --pool-size 40 --snapshot 5 --workers "$WORKERS" --samples "$PPO_SAMPLES"
             --lr 0.0002 --lr-end 0.00005 --entropy-start 0.008 --entropy-target 0.5 --iters "$ITERS"
-            --torch-threads "$TORCH_THREADS" --seed "$SEED")
+            --torch-threads "$TORCH_THREADS" --seed "$SEED" ${REWARD[@]+"${REWARD[@]}"})
     [ -f "$OUT/policy_start_ts" ] || date +%s > "$OUT/policy_start_ts"
     left=$(( PPO_SECONDS - ($(date +%s) - $(cat "$OUT/policy_start_ts")) ))
     if [ -n "$JOB_END" ]; then
@@ -112,7 +126,7 @@ if ! done_ policy; then
         $PY holdem/training/ppo.py "${common[@]}" --resume "$OUT/policy/checkpoint.pt" --time-limit-s "$left" \
             >> "$OUT/policy.out" 2>&1
     else
-        init=(); [ "$ARM" = warm ] && init=(--init-from "$STUDENT")
+        init=(); [ "$ARM" != fresh ] && init=(--init-from "$STUDENT")
         log "policy: PPO ($ARM start) for up to $ITERS iterations or ${left}s"
         $PY holdem/training/ppo.py "${common[@]}" ${init[@]+"${init[@]}"} --time-limit-s "$left" \
             > "$OUT/policy.out" 2>&1

@@ -1,4 +1,5 @@
-"""PPO training controls: hand-share balancing, pool anchors and 6-max sessions that stop at two players."""
+"""PPO training controls: hand-share balancing, pool anchors, 6-max sessions that stop at two players
+and the training reward unit."""
 
 import sys
 from pathlib import Path
@@ -14,7 +15,7 @@ for _p in (HOLDEM / "bot", HOLDEM):
 pytest.importorskip("torch")
 
 from training.ppo import draw_pool, parse_weights, update_balance  # noqa: E402
-from training.selfplay import DEFAULT_CFG, Session  # noqa: E402
+from training.selfplay import DEFAULT_CFG, Session, reward_factor  # noqa: E402
 
 
 def test_parse_weights():
@@ -79,3 +80,18 @@ def test_six_max_session_ends_at_two_players():
     assert not sess.alive()
     hu = Session(np.random.default_rng(0), dict(cfg, p_heads_up=1.0), 0, 2)
     assert hu.n == 2 and hu.alive()  # heads-up sessions are unaffected
+
+
+def test_reward_factor_values_every_chip_alike_in_base_units():
+    assert reward_factor("bb", 400, 10) == 1.0
+    assert reward_factor("base_bb", 10, 10) == 1.0  # cash sessions and a freezeout's first level
+    assert reward_factor("base_bb", 400, 10) == 40.0  # last Chipzen level: 40x the starting blinds
+    # 1000 chips at the last level earn as much as 1000 chips at the first
+    assert 1000 / 400 * reward_factor("base_bb", 400, 10) == 1000 / 10
+
+
+def test_session_rejects_an_unknown_reward_unit():
+    cfg = dict(DEFAULT_CFG, p_heads_up=1.0, p_self=1.0)
+    assert Session(np.random.default_rng(0), dict(cfg, reward_unit="base_bb"), 0, 1).reward_unit == "base_bb"
+    with pytest.raises(ValueError):
+        Session(np.random.default_rng(0), dict(cfg, reward_unit="chips"), 0, 1)

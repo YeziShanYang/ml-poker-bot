@@ -126,7 +126,10 @@ DEFAULT_CFG = {
     "agent_share": 0.0,  # share of population seats taken by those bots
     "style_share": 0.0,  # with population: share of rule-bot seats that are the style/SDK bots
     "end_at_heads_up": False,  # a 3-6 seat session ends when two players are left (6-max training)
+    "reward_unit": "bb",  # "bb": rewards per current big blind; "base_bb": per the session's starting
+                          # big blind, so a freezeout's late, high-blind hands count as much as early ones
 }
+REWARD_UNITS = ("bb", "base_bb")
 SEAT_HANDS = "seats:"  # store.stats key prefix: hands dealt to each named rule-bot seat
 FREEZEOUT_DEPTH_BB, FREEZEOUT_SIGMA, FREEZEOUT_RANGE_BB = 100.0, 0.25, (50.0, 200.0)
 FREEZEOUT_MAX_HANDS = 1500  # a safety cap; Chipzen's levels end most matches far sooner
@@ -309,6 +312,13 @@ def hand_rewards(hand, rng):
     return {a: pay, b: -pay}, True
 
 
+def reward_factor(unit, bb, base_bb):
+    """Multiplier from a reward in current big blinds to the training reward unit. With
+    "base_bb" every chip is worth the same within a session, so the per-hand rewards of a
+    freezeout add up to a fixed multiple of (won the match) minus the starting chip share."""
+    return bb / base_bb if unit == "base_bb" else 1.0
+
+
 class Store:
     """Training samples from learner decisions, with GAE filled in at hand end."""
 
@@ -422,6 +432,9 @@ class Session:
         self.n, self.kind = n, kind
         self.base_blinds = (cfg["small_blind"], cfg["big_blind"])
         self.sb, self.bb = self.base_blinds
+        self.reward_unit = cfg.get("reward_unit", "bb")
+        if self.reward_unit not in REWARD_UNITS:
+            raise ValueError(f"reward_unit must be one of {REWARD_UNITS}, not {self.reward_unit!r}")
         self.freezeout = rng.random() < cfg.get("freezeout", 0.0)
         self.level_hands = int(cfg.get("freezeout_level_hands", 20))
         if self.freezeout:
@@ -558,9 +571,10 @@ class Session:
 
     def finish_hand(self, rng, store):
         hand = self.hand
-        rewards, adjusted = hand_rewards(hand, rng)
+        rewards, adjusted = hand_rewards(hand, rng)  # current big blinds, also what the logs report
+        factor = reward_factor(self.reward_unit, hand.bb, self.base_blinds[1])
         for seat, idxs in self.buffers.items():
-            store.finish(idxs, rewards[seat] / REWARD_SCALE)
+            store.finish(idxs, rewards[seat] * factor / REWARD_SCALE)
         for s in hand.live:
             if self.agents[s][0] == "L" and self.kind != "self":
                 store.record(self.key(s), rewards[s], adjusted)
