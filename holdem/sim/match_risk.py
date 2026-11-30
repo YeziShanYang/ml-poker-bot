@@ -12,7 +12,12 @@ per-hand records, and reports:
   at stake) per match, by equity;
 - the win rate in matches where the bot chose at least one flip against matches
   where it chose none (descriptive only: flips happen in some matches more than
-  others).
+  others);
+- per effective-stack bucket (the smaller stack at the start of the hand, in big
+  blinds: below 10, 10-20, 20-40, 40 and up), the hands played, the bot's net chips,
+  the shoves and all-in calls it made (as the all-in veto classifies them,
+  `nlhe.tournament.commit_kind`), and the veto's checks and vetoes. Saved per match
+  under "depth"; descriptive only, since different bots reach different depths.
 
 Equity is against the opponent's actual cards, not the range the bot faced.
 
@@ -81,6 +86,99 @@ def raise_sizes(history, hero, start):
     return out
 
 
+DEPTH_BUCKETS = ((10, "<10"), (20, "10-20"), (40, "20-40"), (float("inf"), ">40"))  # (upper bound, label)
+
+
+def depth_bucket(bb):
+    """The bucket label for an effective stack of `bb` big blinds (lower bounds inclusive)."""
+    return next(label for top, label in DEPTH_BUCKETS if bb < top)
+
+
+def commits(history, hero, start):
+    """(shoves, all-in calls) the hero made in one heads-up hand, as `nlhe.tournament.commit_kind`
+    classifies them: a raise to at least the effective stack left on this street, or a call that
+    puts the hero all in or matches an opponent who is already all in."""
+    opp = 1 - hero
+    paid, bets, phase, shoves, calls = [0, 0], {}, None, 0, 0
+    for e in history:
+        if e.get("phase") != phase:
+            phase, bets = e.get("phase"), {}
+        seat, kind, amount = e["seat"], e["action"], int(e.get("amount") or 0)
+        if seat == hero and kind == "raise":
+            total_me = bets.get(hero, 0) + start[hero] - paid[hero]
+            total_opp = bets.get(opp, 0) + start[opp] - paid[opp]
+            shoves += amount >= min(total_me, total_opp)
+        if kind == "raise":
+            added = amount - bets.get(seat, 0)
+            bets[seat] = amount
+        elif kind == "call" or kind in BLINDS:
+            added = amount
+            bets[seat] = bets.get(seat, 0) + amount
+        else:
+            added = 0
+        paid[seat] += added
+        if seat == hero and kind == "call":
+            calls += paid[hero] >= start[hero] or paid[opp] >= start[opp]
+    return shoves, calls
+
+
+def track_veto_counts(bot):
+    """Records the bot's all-in-veto counters (checks, vetoes) at the start of each hand.
+
+    Wraps the bot's `on_round_start` on this instance only and reads its `stats`; it changes
+    nothing the bot does. Returns the list the snapshots are appended to (it stays empty for a
+    bot without those counters)."""
+    marks = []
+    hook = getattr(bot, "on_round_start", None)
+    if not isinstance(getattr(bot, "stats", None), dict) or hook is None:
+        return marks
+
+    def on_round_start(message):
+        marks.append(veto_counts(bot))
+        return hook(message)
+
+    bot.on_round_start = on_round_start
+    return marks
+
+
+def veto_counts(bot):
+    stats = getattr(bot, "stats", None) or {}
+    return stats.get("tournament_checked", 0), stats.get("tournament_vetoes", 0)
+
+
+def depth_summary(m, hero, marks=None, final=None):
+    """Per effective-stack bucket for the hero: hands, net chips, shoves and all-in calls it made,
+    and all-in-veto checks and vetoes; plus the bucket of the hand that busted it.
+
+    `marks` holds the veto counters at the start of each hand and `final` those after the match
+    (`track_veto_counts`); without them, or if they do not line up with the hands, checks and
+    vetoes are None."""
+    opp = 1 - hero
+    records = m["hand_records"]
+    counts = list(marks) + [tuple(final)] if marks is not None and final is not None else None
+    if counts is not None and len(counts) != len(records) + 1:
+        counts = None
+    buckets = {label: {"hands": 0, "net": 0, "shoves": 0, "allin_calls": 0,
+                       "checked": None if counts is None else 0, "vetoes": None if counts is None else 0}
+               for _, label in DEPTH_BUCKETS}
+    for i, r in enumerate(records):
+        b = buckets[depth_bucket(min(r["start"][hero], r["start"][opp]) / r["bb"])]
+        b["hands"] += 1
+        b["net"] += r["end"][hero] - r["start"][hero]
+        shoves, calls = commits(r["history"], hero, r["start"])
+        b["shoves"] += shoves
+        b["allin_calls"] += calls
+        if counts is not None:
+            b["checked"] += counts[i + 1][0] - counts[i][0]
+            b["vetoes"] += counts[i + 1][1] - counts[i][1]
+    stacks = m["stacks"]
+    bust = None
+    if records and stacks[hero] < stacks[opp]:  # lost, as `match_summary` classifies the bust
+        last = records[-1]
+        bust = depth_bucket(min(last["start"][hero], last["start"][opp]) / last["bb"])
+    return {"buckets": buckets, "bust": bust}
+
+
 def match_summary(m, hero):
     """Won/lost, luck, and the bot's stack-risking all-ins from one recorded match."""
     opp = 1 - hero
@@ -120,9 +218,11 @@ def run_pair(job):
     out = []
     for hero_seat in (0, 1):
         hero_bot = make_hero()
+        marks = track_veto_counts(hero_bot)
         bots = [hero_bot, make_opp()] if hero_seat == 0 else [make_opp(), hero_bot]
         m = play_match(bots, seed=seed, starting_stack=STARTING_STACK, max_hands=1000, first_dealer=0, record=True)
         out.append(match_summary(m, hero_seat))
+        out[-1]["depth"] = depth_summary(m, hero_seat, marks, veto_counts(hero_bot))
         stats = getattr(hero_bot, "stats", {})
         out[-1]["bot_stats"] = {k: stats.get(k, 0) for k in ("decisions", "tournament_checked", "tournament_vetoes",
                                                               "commit_allin", "price_calls", "raise_prior",
@@ -193,6 +293,39 @@ def report(results):
               f"ahead {bins['ahead'] * per100:5.1f}; mean equity {mean_eq:.2f})"
               f"{'':>3}{(100 * np.mean(with_flip)) if with_flip else float('nan'):5.1f}% ({len(with_flip)})"
               f" / {(100 * np.mean(without)) if without else float('nan'):5.1f}% ({len(without)})")
+    depth_report(rows)
+
+
+def depth_totals(games):
+    """Per-bucket sums over matches with a "depth" record, and lost matches by the bucket of the bust."""
+    totals = {label: defaultdict(int) for _, label in DEPTH_BUCKETS}
+    busts = defaultdict(int)
+    for g in games:
+        d = g.get("depth")
+        if not d:
+            continue
+        for label, b in d["buckets"].items():
+            for k, v in b.items():
+                totals[label][k] += v or 0
+        if d["bust"]:
+            busts[d["bust"]] += 1
+    return totals, busts
+
+
+def depth_report(rows):
+    if not any(g.get("depth") for _, games in rows for g in games):
+        return
+    print(f"\n{'opponent':<11}{'depth':<7}{'hands':>8}{'chips/100':>11}{'per 100 hands: shoves':>23}"
+          f"{'all-in calls':>14}{'checks':>8}{'vetoes':>8}{'busts':>7}")
+    for name, games in rows:
+        totals, busts = depth_totals(games)
+        all_hands = sum(t["hands"] for t in totals.values())
+        for _, label in DEPTH_BUCKETS:
+            t = totals[label]
+            per = 100 / max(1, t["hands"])
+            print(f"{name:<11}{label:<7}{100 * t['hands'] / max(1, all_hands):>7.1f}%{t['net'] * per:>11.1f}"
+                  f"{t['shoves'] * per:>23.1f}{t['allin_calls'] * per:>14.1f}{t['checked'] * per:>8.1f}"
+                  f"{t['vetoes'] * per:>8.1f}{busts[label]:>7}")
 
 
 def _pair_values(pair):
