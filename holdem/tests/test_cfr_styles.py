@@ -149,10 +149,12 @@ def test_punisher_answers_big_bets_by_equity():
         return _adjust("punisher", FACING_P, FACING, facing=True, r=1.0, pot_odds=0.33, e_big=e,
                        opp_allin=opp_allin)
     assert answer(0.30)[0] == 1.0                            # short of the price plus margin: fold
-    assert answer(0.45)[1] == 1.0                            # enough to call, not to raise
-    raise_ = answer(0.80)
-    assert raise_[3] > 0.5 and raise_[0] == 0.0
-    assert answer(0.80, opp_allin=True)[1] == 1.0            # nothing to raise against an all-in
+    assert answer(0.40)[0] == 1.0                            # the flop margin covers the betting to come
+    assert answer(0.40, opp_allin=True)[1] == 1.0            # against an all-in the price is final
+    assert answer(0.50)[1] == 1.0                            # enough to call, not to raise
+    raise_ = answer(0.90)
+    assert raise_[3] >= 0.5 and raise_[0] == 0.0
+    assert answer(0.90, opp_allin=True)[1] == 1.0            # nothing to raise against an all-in
 
 
 def test_punisher_slow_plays_strong_hands_before_the_river():
@@ -179,8 +181,7 @@ def test_bluff_bettor_is_polarized():
     assert medium[0] > FIRST_P[0] + 0.1 and big(medium) < 0.05
 
 
-def test_size_tracker_counts_big_bets_and_deep_jams():
-    t = S.SizeTracker()
+def test_shown_big_bets_measure_how_light_an_opponent_bets():
     history = [{"seat": 0, "action": "post_small_blind", "amount": 5, "phase": "preflop"},
                {"seat": 1, "action": "post_big_blind", "amount": 10, "phase": "preflop"},
                {"seat": 0, "action": "call", "amount": 5, "phase": "preflop"},
@@ -188,12 +189,19 @@ def test_size_tracker_counts_big_bets_and_deep_jams():
                {"seat": 1, "action": "raise", "amount": 20, "phase": "flop"},      # a pot-sized bet
                {"seat": 0, "action": "call", "amount": 20, "phase": "flop"},
                {"seat": 1, "action": "raise", "amount": 10, "phase": "turn"},      # a sixth of the pot
-               {"seat": 0, "action": "raise", "amount": 980, "phase": "turn"},     # all in
-               {"seat": 1, "action": "fold", "amount": 0, "phase": "turn"}]
-    t.update(history, [1000, 1000], 10)
-    assert t.counts[1]["post"] == 2 and t.counts[1]["post_big"] == 1
-    assert t.counts[0]["post"] == 2 and t.counts[0]["post_big"] == 1
-    assert t.counts[0]["pre"] == 1 and t.counts[0]["pre_jam"] == 0
+               {"seat": 0, "action": "call", "amount": 10, "phase": "turn"},
+               {"seat": 1, "action": "check", "amount": 0, "phase": "river"},
+               {"seat": 0, "action": "check", "amount": 0, "phase": "river"}]
+    assert S.big_bettors(history, [1000, 1000]) == {1}
+    from nlhe import cards as C
+    board = [C.parse(x) for x in "Kd 8c 3h 2s 9d".split()]
+    shown = S.ShownBigBets()
+    for _ in range(6):   # seat 1 keeps showing seven high after betting big
+        shown.update({"action_history": history, "showdown": [{"seat": 0, "hole_cards": ["Ah", "Kh"]},
+                                                              {"seat": 1, "hole_cards": ["7c", "4d"]}]},
+                     [1000, 1000], board)
+    assert 0 not in shown.shown and shown.lightness(1) > 0.3
+    assert shown.lightness(0) == 0.0
 
 
 # ---------------------------------------------------------------------- play statistics

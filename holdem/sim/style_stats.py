@@ -4,9 +4,11 @@ Plays the duplicate freezeout pairs of `sim/match_risk.py` (the same jobs, seeds
 seeds and match settings, so its files and these pair up by seed), records every
 decision of both players, and summarizes how each plays:
 
-- preflop: VPIP, preflop raise, limps (the button calling unopened), 3-bets (raises
-  facing one raise);
-- after the flop: the share of decisions that bet or raise, bet sizes (chips beyond the
+- preflop: VPIP, preflop raise, limps (the button calling unopened), the button's
+  open size in big blinds, 3-bets (raises facing one raise) and folds to an open;
+- after the flop: the share of decisions that bet or raise, how often hands with at
+  least 0.8 equity against a random hand bet or raise on the flop and turn (when not
+  facing a big bet), bet sizes (chips beyond the
   call as a share of the pot after calling) in bands, the share of small bets (under
   0.6 pot), and folds to big bets (0.9 pot or more, or all in) and to small ones;
 - all-ins per 100 hands, deep ones (40 big blinds or more effective) and overbet ones
@@ -76,7 +78,7 @@ def decision_row(state, action, wall_ms, cpu_ms):
     allin = kind == "raise" and amount >= o.max_raise
     return {"hand": int(state.hand_number), "street": o.street, "kind": kind,
             "x": (added - to_call) / max(1, pot + to_call) if kind == "raise" else 0.0,
-            "added_over_pot": added / pot, "allin": allin,
+            "added_over_pot": added / pot, "allin": allin, "to_bb": amount / max(1, o.bb),
             "r": to_call / max(1, pot - to_call), "facing": to_call > 0,
             "opp_allin": bool(opp) and o.stacks[opp[0]] == 0,
             "eff_bb": (effective_behind(o) + mine) / max(1, o.bb),
@@ -110,7 +112,9 @@ def summarize_rows(rows, hands, rng):
             if r["unopened_button"]:
                 c["button_first"] += 1
                 c["limps"] += k == "call"
-                c["opens"] += k == "raise"
+                if k == "raise" and not r["allin"]:
+                    c["opens"] += 1
+                    c["open_bb"] += r["to_bb"]
             if r["raises_hand"] == 1 and r["facing"]:
                 c["vs_open"] += 1
                 c["threebets"] += k == "raise"
@@ -120,6 +124,11 @@ def summarize_rows(rows, hands, rng):
                 c["vs_3bet_fold"] += k == "fold"
             continue
         c["post"] += 1
+        if r["street"] in (1, 2) and (not r["facing"] or r["r"] < BIG):
+            # strong hands before the river: how often they bet or raise rather than check or call
+            if E.equity_vs_random(r["hole"], r["board"], 1, 200, rng) >= 0.8:
+                c["strong"] += 1
+                c["strong_raise"] += k == "raise"
         if k == "raise":
             c["post_raise"] += 1
             if r["allin"]:
@@ -164,6 +173,7 @@ def rates(c):
     mean = lambda a, b: c[a] / c[b] if c[b] else float("nan")  # noqa: E731
     out = {"hands": int(c["hands"]), "vpip": pct("vpip", "hands"), "pfr": pct("pfr", "hands"),
            "limp": pct("limps", "button_first"), "threebet": pct("threebets", "vs_open"),
+           "open_bb": mean("open_bb", "opens"), "strong_aggr": pct("strong_raise", "strong"),
            "fold_vs_open": pct("vs_open_fold", "vs_open"), "fold_vs_3bet": pct("vs_3bet_fold", "vs_3bet"),
            "post_aggr": pct("post_raise", "post"), "mean_size": mean("size_sum", "size_n"),
            "small_share": pct("small_bets", "post_raise"),
@@ -215,10 +225,10 @@ def run_pair(job):
 
 
 def print_style(style):
-    cols = ("hands", "vpip", "pfr", "limp", "threebet", "post_aggr", "mean_size", "small_share", "allins_100",
+    cols = ("hands", "vpip", "pfr", "limp", "threebet", "fold_vs_open", "open_bb", "post_aggr", "strong_aggr", "mean_size", "small_share", "allins_100",
             "deep_allins_100", "overbet_allins_100", "fold_big", "fold_small", "big_bets_100", "big_eq", "big_weak",
             "small_eq", "call_big_eq", "cpu_ms", "wall_ms", "max_wall_ms")
-    heads = ("hands", "VPIP", "PFR", "limp", "3bet", "aggr", "size", "small%", "AI/100", "deepAI", "overAI",
+    heads = ("hands", "VPIP", "PFR", "limp", "3bet", "foldOpen", "open bb", "aggr", "strongAgg", "size", "small%", "AI/100", "deepAI", "overAI",
              "foldBig", "foldSm", "big/100", "bigEq", "bigWeak", "smallEq", "callBigEq", "cpu ms", "wall ms", "max ms")
     print(f"{'player':<24}" + "".join(f"{h:>10}" for h in heads))
     for name, c in style.items():
@@ -227,7 +237,8 @@ def print_style(style):
         for k in cols:
             v = r[k]
             cells.append(f"{v:>10d}" if k == "hands" else f"{v:>10.2f}" if k in ("mean_size", "big_eq", "small_eq",
-                                                                                   "call_big_eq") else f"{v:>10.1f}")
+                                                                                   "call_big_eq", "open_bb")
+                         else f"{v:>10.1f}")
         print(f"{name:<24}" + "".join(cells))
     print(f"\n{'player':<24}bet sizes after the flop (share of bets and raises)")
     for name, c in style.items():

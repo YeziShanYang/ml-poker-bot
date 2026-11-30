@@ -18,16 +18,17 @@ Styles (`STYLES`, one module per style for `ppo.py --agent-bots`):
 - grinder (`field/cfr_grinder.py`): small-ball. Bets and raises that the blueprint
   makes at a pot or more, and all-ins while the stack-to-pot ratio is above 1.6, go to
   the smallest size instead (a half-pot bet replaces two-thirds pot). It opens to two
-  big blinds, limps and defends the big blind wider, floats small bets, and against
-  bets of 0.9 pot or more (and deep preflop re-raises) folds marginal hands.
+  big blinds, limps and defends the big blind with most hands, floats small bets, and
+  against bets of 0.9 pot or more (and deep preflop re-raises) folds marginal hands.
 - punisher (`field/cfr_punisher.py`): against a bet of 0.9 pot or more, an all-in or a
-  deep preflop re-raise it calls only when its equity against the bettor's range beats
-  the price by a margin, and re-raises all in only with a large edge. The range is the
-  blueprint's range for the bettor's line, widened toward the range before the bet in
-  proportion to how much more often this opponent has made such bets than the
-  blueprint would (`SizeTracker`), so frequent overbettors are called wider. With
-  strong hands on the flop and turn it often checks or calls instead of betting or
-  raising. Otherwise it plays the blueprint.
+  deep preflop raise costing 30% of its stack, it calls only when its equity against
+  the bettor's range beats the price by a margin (3% against an all-in or on the river,
+  10% on the flop and 7% on the turn, for the betting still to come), and re-raises all
+  in only with 82% or more. The range is the blueprint's range for the bettor's line,
+  weighted toward its strong part, since players bluff big less than balance would have
+  them; that weighting shrinks when this opponent's big bets have shown down weak hands
+  (`ShownBigBets`). With strong hands on the flop and turn it often checks or calls
+  instead of betting or raising. Otherwise it plays the blueprint.
 - value (`field/cfr_value.py`): bets and raises of 0.9 pot or more (0.7 when raising)
   are almost only strong hands; strong hands move to the big sizes, medium hands bet
   small, weak hands do not bet big. Preflop, large opens and re-raises come from the
@@ -174,14 +175,14 @@ class Grinder(Style):
     def _preflop(self, p, a, c, small, deep):
         fold, call = a.first(FOLD), a.first(CALL)
         if c.unopened:  # the button's first action
-            if c.pre >= 0.25:
-                move(p, fold, call, 0.5)
+            if c.pre >= 0.12:
+                move(p, fold, call, 0.8)
             for i in a.sized():
                 if i != small:
                     move(p, i, small, 0.9 if a.x[i] >= 1.2 else 0.6)
         elif c.raises_hand == 1 and c.r < BIG:  # the big blind against an ordinary open
-            if c.pre >= 0.2:
-                move(p, fold, call, 0.5)
+            if c.pre >= 0.15:
+                move(p, fold, call, 0.7)
             for i in a.sized():
                 if i != small and a.x[i] >= 1.5:
                     move(p, i, small, 0.85)
@@ -203,19 +204,27 @@ class Grinder(Style):
 class Punisher(Style):
     """Calls big bets and all-ins only with equity against the bettor's range; slow-plays."""
     name = "punisher"
-    margin = 0.03
+    # equity above the price needed to call: against an all-in (or on the river, where no
+    # betting follows) and otherwise per street, for the betting still to come
+    margin_final = 0.03
+    margin_street = (0.05, 0.10, 0.07, 0.03)   # preflop, flop, turn, river
+    raise_edge = 0.82
     trap = 0.45
+
+    def need(self, c):
+        m = self.margin_final if c.opp_allin else self.margin_street[c.street]
+        return c.pot_odds + m
 
     def adjust(self, p, a, c):
         if c.e_big is not None:
             out = np.zeros_like(p)
-            need = c.pot_odds + self.margin
+            need = self.need(c)
             raise_to = a.first(ALLIN) if a.first(ALLIN) is not None else a.biggest()
             if c.e_big >= need:
                 call = a.first(CALL)
-                if raise_to is not None and not c.opp_allin and c.e_big >= max(0.70, need + 0.2):
-                    out[raise_to] += 0.6
-                    out[call] += 0.4
+                if raise_to is not None and not c.opp_allin and c.e_big >= max(self.raise_edge, need + 0.3):
+                    out[raise_to] += 0.5
+                    out[call] += 0.5
                 else:
                     out[call] = 1.0
             else:
@@ -319,13 +328,13 @@ class BluffBettor(ValueBettor):
     def _preflop(self, p, a, c):
         sized = a.sized()
         fold = a.first(FOLD)
-        if sized and (c.pre >= self.strong_pre or 0.3 <= c.pre < 0.6):
-            # strong hands and a band of re-raise bluffs use the large sizes
+        if sized and (c.pre >= self.strong_pre or 0.2 <= c.pre < 0.6):
+            # strong hands and a band of bluffs use the large sizes
             move(p, [i for i in sized if i != sized[-1]], sized[-1], 0.6)
-            if not c.unopened and c.raises_hand <= 2 and c.pre < 0.6:
-                move(p, fold, sized[-1], 0.2)
-            elif c.unopened and c.pre < 0.6:
-                move(p, fold, sized[-1], 0.3)
+            if c.unopened and c.pre < 0.6:
+                move(p, fold, sized[-1], 0.5)
+            elif c.raises_hand == 1 and 0.25 <= c.pre < 0.6:
+                move(p, fold, sized[-1], 0.35)
         allin = a.first(ALLIN)
         if allin is not None and c.eff_bb > 25 and c.pre < 0.97:
             move(p, allin, a.passive() if c.pre >= 0.6 else fold if fold is not None else a.passive(), 0.9)
@@ -336,89 +345,84 @@ STYLES = {"plain": Style, "grinder": Grinder, "punisher": Punisher, "value": Val
 
 
 # ---------------------------------------------------------------------- opponent sizes
-class SizeTracker:
-    """How often each opponent makes big bets and preflop all-ins, from finished hands.
+def big_bettors(history, start):
+    """Seats that made a big bet or raise after the flop in one finished hand: chips beyond
+    the call at least `BIG` of the pot after calling, or all in."""
+    n = len(start)
+    paid, bets, street, current = [0] * n, [0] * n, None, 0
+    out = set()
+    for e in history:
+        seat, kind = int(e.get("seat", -1)), e.get("action")
+        amount = int(e.get("amount") or 0)
+        if e.get("phase") != street:
+            street, bets, current = e.get("phase"), [0] * n, 0
+        if not 0 <= seat < n:
+            continue
+        if kind in ("post_small_blind", "post_big_blind", "post_ante"):
+            if kind != "post_ante":
+                bets[seat] += amount
+                current = max(current, bets[seat])
+            paid[seat] += amount
+            continue
+        behind = start[seat] - paid[seat]
+        to_call = max(0, current - bets[seat])
+        pot = sum(paid)
+        added = 0
+        if kind == "call":
+            added = amount
+            bets[seat] += amount
+        elif kind == "raise":
+            added = max(0, amount - bets[seat])
+            bets[seat] = amount
+            current = max(current, amount)
+            x = (added - to_call) / max(1, pot + to_call)
+            if street != "preflop" and (x >= BIG or added >= behind):
+                out.add(seat)
+        paid[seat] += added
+    return out
 
-    Counts, per seat: postflop decisions with chips behind, and big bets or raises
-    among them (chips beyond the call at least `BIG` of the pot after calling, or all
-    in); preflop decisions at an effective stack of at least 25 big blinds, and all-ins
-    among them."""
+
+class ShownBigBets:
+    """Per opponent, the strength of the hands they showed down after betting big: each
+    hand's percentile among all combos on the final board (`cfr_bot.my_pct`)."""
 
     def __init__(self):
-        self.counts = {}
+        self.shown = {}
 
-    def row(self, seat):
-        return self.counts.setdefault(seat, {"post": 0, "post_big": 0, "pre": 0, "pre_jam": 0})
-
-    def update(self, history, start, bb):
-        if not start:
+    def update(self, result, start, board):
+        if not start or len(board) != 5:
             return
-        n = len(start)
-        paid = [0] * n
-        bets = [0] * n
-        street = None
-        current = 0
-        for e in history:
-            seat, kind = int(e.get("seat", -1)), e.get("action")
-            amount = int(e.get("amount") or 0)
-            if e.get("phase") != street:
-                street, bets, current = e.get("phase"), [0] * n, 0
-            if not 0 <= seat < n:
-                continue
-            if kind in ("post_small_blind", "post_big_blind", "post_ante"):
-                if kind != "post_ante":
-                    bets[seat] += amount
-                    current = max(current, bets[seat])
-                paid[seat] += amount
-                continue
-            behind = start[seat] - paid[seat]
-            to_call = max(0, current - bets[seat])
-            pot = sum(paid)
-            others = [start[s] - paid[s] + bets[s] for s in range(n) if s != seat and start[s] > 0]
-            eff = min(behind + bets[seat], max(others or [0]))
-            added = 0
-            if kind == "call":
-                added = amount
-                bets[seat] += amount
-            elif kind == "raise":
-                added = max(0, amount - bets[seat])
-                bets[seat] = amount
-                current = max(current, amount)
-            if behind > to_call:
-                r = self.row(seat)
-                allin = kind == "raise" and added >= behind
-                if street == "preflop":
-                    if bb and eff / bb >= 25:
-                        r["pre"] += 1
-                        r["pre_jam"] += allin
-                else:
-                    r["post"] += 1
-                    x = (added - to_call) / max(1, pot + to_call)
-                    r["post_big"] += kind == "raise" and (x >= BIG or allin)
-            paid[seat] += added
+        seats = big_bettors(result.get("action_history") or [], start)
+        for entry in result.get("showdown") or []:
+            seat = entry.get("seat")
+            cards = entry.get("hole_cards") or []
+            if seat in seats and len(cards) == 2:
+                a, b = (C.parse(x) for x in cards)
+                self.shown.setdefault(seat, []).append(float(CB.my_pct(list(board), int(C.COMBO_INDEX[a, b]))))
 
-    def rate(self, seat, kind, prior, k):
-        r = self.counts.get(seat)
-        if r is None:
-            return prior
-        den = r["post"] if kind == "post_big" else r["pre"]
-        return (r[kind] + prior * k) / (den + k)
+    def lightness(self, seat, expect=0.80, k=4.0):
+        """How far below `expect` the seat's shown big-bet hands are, shrunk toward 0."""
+        x = self.shown.get(seat) or []
+        if not x:
+            return 0.0
+        return max(0.0, expect - float(np.mean(x))) * len(x) / (len(x) + k)
 
 
 # ---------------------------------------------------------------------- the bot
 class StyledCfrBot(CB.CfrBot):
-    # cfr_bot's own rates against v3 (measured): big postflop bets per postflop decision and
-    # deep preflop all-ins per deep preflop decision; an opponent's excess over these widens
-    # the range the punisher calls against.
-    REF_BIG, REF_JAM = 0.10, 0.01
+    # The punisher's read of a big bet: the bettor's range is weighted toward its strong part
+    # by HONESTY (0 leaves the blueprint's range, 1 doubles the top against the bottom), less
+    # by LIGHT_GAIN times how far their shown big-bet hands fall short of strong.
+    HONESTY, LIGHT_GAIN = 0.6, 3.0
 
     def __init__(self, style="grinder", seed=0, search_iters=SEARCH_ITERS, **kw):
         kw.setdefault("search", True)
         super().__init__(seed=seed, **kw)
         self.style = STYLES[style]() if isinstance(style, str) else style
         self.search_iters = int(search_iters)
-        self.sizes = SizeTracker()
+        self.shown = ShownBigBets()
         self._start = None
+        self._board = []
         self._feat = {}
         self.eq_rng = np.random.default_rng(seed + 101)
         self.stats.update({"styled": 0, "changed": 0, "punish_checks": 0, "punish_calls": 0})
@@ -426,7 +430,7 @@ class StyledCfrBot(CB.CfrBot):
     # ------------------------------------------------------------------ hooks
     def on_match_start(self, match_info):
         super().on_match_start(match_info)
-        self.sizes = SizeTracker()
+        self.shown = ShownBigBets()
 
     def on_round_start(self, message):
         st = (message or {}).get("state") or {}
@@ -436,9 +440,10 @@ class StyledCfrBot(CB.CfrBot):
         super().on_round_result(message)
         result = (message or {}).get("result") or {}
         try:
-            self.sizes.update(result.get("action_history") or [], self._start, self.big_blind)
+            self.shown.update(result, self._start, self._board)
         except Exception:  # noqa: BLE001 - statistics never break play
             pass
+        self._board = []
         self._feat = {}
 
     # ------------------------------------------------------------------ strength
@@ -486,6 +491,7 @@ class StyledCfrBot(CB.CfrBot):
         c.raises_hand = o.raises_hand
         c.unopened = o.street == 0 and o.raises_hand == 0 and o.seat == o.dealer
         c.s, c.spread, _ = self._features(o)
+        self._board = list(o.board)
         c.pre = float(CB.PRE_PCT[int(C.COMBO_CLASS[C.COMBO_INDEX[o.hole[0], o.hole[1]]])])
         c.e_big = None
         if isinstance(self.style, Punisher) and c.facing and self._big_bet_faced(o, c, to_call):
@@ -667,17 +673,13 @@ class StyledCfrBot(CB.CfrBot):
         return self._real(state, o, a, i, c, label, frac, amount=amt)
 
     # ------------------------------------------------------------------ the punisher's read
-    def _opponent_reach(self, state, o, roles, drop_last):
-        """The blueprint's reach of the opponent's combos along this hand, optionally without
-        their most recent action (the bet being faced)."""
+    def _opponent_reach(self, state, o, roles):
+        """The blueprint's reach of the opponent's combos along this hand's actions."""
         tree, table, seen = self.S["tree"], self.S["table"], self.S["seen"]
         steps = []
         for st in range(o.street + 1):
             self._walk(state, o, roles, street=st, record=steps)
         opp_role = 1 - roles[o.seat]
-        mine = [k for k, (st, node, a) in enumerate(steps) if tree.kind[node] == opp_role]
-        if drop_last and mine:
-            steps = steps[:mine[-1]] + steps[mine[-1] + 1:]
         w = np.ones(T.N_COMBOS)
         for (st, node, a) in steps:
             if tree.kind[node] != opp_role:
@@ -689,34 +691,51 @@ class StyledCfrBot(CB.CfrBot):
             w = w * (0.97 * pa + 0.03 / na)
         return w
 
-    def _equity_vs_bettor(self, state, o, roles, opp):
-        """Our equity against the range the opponent bets big with here: the blueprint's
-        range for their line, mixed with their range before the bet by the share of their
-        big bets that the blueprint's frequency does not account for."""
-        try:
-            after = self._opponent_reach(state, o, roles, drop_last=False)
-            before = self._opponent_reach(state, o, roles, drop_last=True)
-        except Exception:  # noqa: BLE001 - off the tree: no line to read
-            after = before = np.ones(T.N_COMBOS)
+    def _combo_strength(self, o):
+        """Each combo's strength on this street, as `_features` measures ours."""
         if o.street == 0:
-            freq, ref = self.sizes.rate(opp, "pre_jam", self.REF_JAM, 20.0), self.REF_JAM
-        else:
-            freq, ref = self.sizes.rate(opp, "post_big", self.REF_BIG, 20.0), self.REF_BIG
-        lam = float(np.clip(1.0 - ref / max(freq, 1e-9), 0.0, 0.8))
+            return CB.PRE_PCT[C.COMBO_CLASS]
+        if o.street == 3:
+            return np.maximum(T.pct_all(list(o.board)), 0.0)
+        return self.S["buckets"].c[o.street][self._combo_buckets(o.street, o), 0]
+
+    def _bettor_range(self, state, o, roles, opp):
+        """The range the opponent bets big with here: the blueprint's range for their line,
+        weighted toward its strong part unless their shown big bets have been light."""
+        try:
+            w = self._opponent_reach(state, o, roles)
+        except Exception:  # noqa: BLE001 - off the tree: no line to read
+            w = np.ones(T.N_COMBOS)
         dead = C.blocked_mask(list(o.board) + list(o.hole))
-        after = np.where(dead, 0.0, after)
-        before = np.where(dead, 0.0, before)
-        if after.sum() <= 0:
-            after = np.where(dead, 0.0, 1.0)
-        if before.sum() <= 0:
-            before = after
-        rng_w = (1 - lam) * after / after.sum() + lam * before / before.sum()
+        w = np.where(dead, 0.0, w)
+        if w.sum() <= 0:
+            w = np.where(dead, 0.0, 1.0)
+        honesty = float(np.clip(self.HONESTY - self.LIGHT_GAIN * self.shown.lightness(opp), 0.0, 1.0))
+        rank = _within_range_pct(w, self._combo_strength(o))
+        return w * ((1.0 - honesty) + 2.0 * honesty * rank)
+
+    def _equity_vs_bettor(self, state, o, roles, opp):
+        """Our equity against `_bettor_range` (preflop from the class equity table)."""
+        rng_w = self._bettor_range(state, o, roles, opp)
         if o.street == 0:
             eq = preflop_equity()
             cls = np.bincount(C.COMBO_CLASS, weights=rng_w, minlength=169)
             mine = int(C.COMBO_CLASS[C.COMBO_INDEX[o.hole[0], o.hole[1]]])
             return float((eq[mine] * cls).sum() / max(cls.sum(), 1e-12))
         return equity_vs_ranges(o.hole, o.board, [rng_w], self.eq_rng, samples=400)
+
+
+def _within_range_pct(weights, values):
+    """Each combo's percentile by `values` inside the range `weights` (ties split)."""
+    order = np.argsort(values, kind="stable")
+    w = weights[order]
+    total = w.sum()
+    out = np.zeros_like(weights, dtype=np.float64)
+    if total <= 0:
+        return out
+    cum = np.cumsum(w)
+    out[order] = (cum - 0.5 * w) / total
+    return out
 
 
 def make(style="grinder", seed=0, **kw):
