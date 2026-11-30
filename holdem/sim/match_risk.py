@@ -550,6 +550,9 @@ def main():
     ap.add_argument("--models", default=None, help="model directory for the bot under test (default: bot/models)")
     ap.add_argument("--default-tendencies", action="store_true",
                     help="diagnostic: the policy reads no-history opponent tendencies (the veto still tracks them)")
+    ap.add_argument("--allin-rule", default=None,
+                    help="the bot's all-in rule (nlhe.actions.allin_allowed): K,B, 'on' or 'off' "
+                         "(default: whatever its policy files were trained with)")
     ap.add_argument("--pool-range-model", default=str(POOL_RANGE_MODEL),
                     help="range model for policy:/tilted: opponents, as training gives pool seats ('none': no reads)")
     ap.add_argument("--tilt-extreme", type=float, default=None,
@@ -569,7 +572,7 @@ def main():
                 "tournament_model": args.tournament_model, "tournament_table": args.tournament_table,
                 "guards": args.guards, "raise_prior": args.raise_prior,
                 "equity_samples": args.equity_samples or None, "models": args.models,
-                "tendency_inputs": not args.default_tendencies}
+                "tendency_inputs": not args.default_tendencies, "allin_rule": args.allin_rule}
         jobs, specs = [], []
         pool_range = None if args.pool_range_model == "none" else args.pool_range_model
         for name in args.opponents.split(","):
@@ -587,7 +590,7 @@ def main():
                     "guards": args.guards, "raise_prior": args.raise_prior,
                     "equity_samples": args.equity_samples,
                     "models": args.models,
-                    "default_tendencies": args.default_tendencies}
+                    "default_tendencies": args.default_tendencies, "allin_rule": args.allin_rule}
             if any(s["kind"] == "train" for s in specs) or args.opponent_stats:  # absent from older files
                 meta["opponent_specs"] = specs
             Path(args.out).write_text(json.dumps({**meta, "results": results,
