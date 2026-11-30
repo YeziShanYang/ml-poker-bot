@@ -21,6 +21,7 @@ RUNS=holdem/training/runs
 MODELS=holdem/bot/models
 CFG=(--no-solver --tournament 0.02 --tournament-model $MODELS/tournament.npz
      --tournament-table $MODELS/tournament_table.npz --raise-prior --equity-samples 8000)
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 OPPONENTS=(
     v3_pool=policy:$MODELS/policy.npz
     v6_hu=policy:$RUNS/v6_hu_s616/cand_models/policy.npz
