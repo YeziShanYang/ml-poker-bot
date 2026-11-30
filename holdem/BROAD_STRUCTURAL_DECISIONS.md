@@ -194,11 +194,13 @@ Follow-up evaluation (2026-11-29, `training/v6_followup.sh`, seeds no earlier ru
   warm-versus-fresh test the same v6 model scored +5.3 ± 5.3 against v3 on that test's
   development seeds and −1.5 ± 3.9 on its confirmation seeds, so the freezeout gain is not
   established either.
-- [ ] Check the freezeout intervals. Between the development and confirmation seeds of the
+- [x] Check the freezeout intervals. Between the development and confirmation seeds of the
   warm-versus-fresh test, fresh minus v6 moved from −7.8 ± 5.1 to +4.0 ± 3.8 rival
-  freezeout points and fresh minus warm from −4.3 ± 5.3 to +5.0 ± 3.9. Shifts that large
-  are unlikely if the intervals are right. Runs are deterministic (the same bot on the same
-  decks gives identical results), so this is not run-to-run noise.
+  freezeout points and fresh minus warm from −4.3 ± 5.3 to +5.0 ± 3.9. The intervals come
+  from per-pair differences, consecutive pairs are uncorrelated and runs are deterministic,
+  so no fault turned up, and chance across many comparisons is the likely explanation. Pool
+  seed sets before acting on a difference under about 5 points. Pooled over both sets, fresh
+  minus warm is +1.7 ± 3.1 in rival freezeouts and −9.3 ± 4.2 against PHH.
 - v1 with the river solver (an approximation of an earlier deployed configuration) lost
   15.2 ± 4.1 points of rival freezeouts and about 96 bb/100 of rival cash to v3.
 - 6-max candidate (v3 for hands dealt heads-up) against the full v3 bot, first place:
