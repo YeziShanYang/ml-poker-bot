@@ -135,15 +135,32 @@ learned and spends the 11-hour budget on improvement instead of relearning basic
 
 The cost is that PPO keeps each update close to the current policy. Inherited habits, such
 as v3's limp-then-shove at tight 6-max tables, may be hard to train out, and the starting
-weights may limit where a run can end up. A screening test is running (2026-11-29,
-`training/hu_fresh.sh`): two heads-up arms, one from the v6 distilled student and one from
-random weights, with the same architecture, frozen v6 range model, opponents, seeds and
-budget (300 iterations or 6 hours). The opponent mix is stronger than v6's: half the
-rule-bot seats are `cfr_bot` and the population leans to regulars and loose-aggressive
-players, with no exploit, SDK or style bots. Anchor policies (v3, v6 heads-up, v5, v2 and
-two league policies) stay in the pool for the whole run (`ppo.py --pool-anchors`). Each
-arm's planned final checkpoint is confirmed against v3 and v6 heads-up on fresh seeds. One
-seed per arm, so the result screens the idea and does not settle it.
+weights may limit where a run can end up. A screening test ran on 2026-11-29
+(`training/hu_fresh.sh`, report from `sim/hu_fresh_report.py`): two heads-up arms, one from
+the v6 distilled student and one from random weights, with the same architecture, frozen v6
+range model, opponents, seeds and budget. The opponent mix was stronger than v6's. Half the
+rule-bot seats were `cfr_bot`, the population leaned to regulars and loose-aggressive
+players, and the exploit, SDK and style bots were left out. Anchor policies (v3, v6
+heads-up, v5, v2 and two league policies) stayed in the pool for the whole run
+(`ppo.py --pool-anchors`). Both arms reached 300 iterations (4.1 and 4.4 hours), about 39 million
+learner decisions each.
+
+Results at iteration 300 on confirmation seeds (rival freezeouts in points, PHH freezeouts in
+points, rival cash in bb/100):
+
+- Warm arm minus v3: −2.5 ± 3.6, −5.1 ± 4.3, −6 ± 26. Minus v6: −0.9 ± 4.0, −1.3 ± 4.6,
+  −12 ± 26. The stronger mix did not move it from where it started.
+- Fresh arm minus v3: +2.5 ± 4.1, −14.9 ± 4.8, +3 ± 27. Minus v6: +4.0 ± 3.8, −11.1 ± 5.0,
+  −4 ± 24. On the development seeds it was 7.8 ± 5.1 points behind v6 in rival freezeouts,
+  so its rival result is unsettled. It lost to PHH on both seed sets.
+- The fresh arm was within noise of v3 in rival freezeouts by iteration 100 (about 1.5 hours
+  of training, −0.8 ± 5.7 points on the development seeds) and did not improve after that.
+
+Neither arm beat v3, so v3 stays the heads-up policy. With one seed per arm this does not
+settle the question, but a random start reaching v3's rival level in about 1.5 hours points
+away from initialization as the limit on heads-up strength. The next places to look are the
+chip-per-hand reward when freezeouts are decided by match wins, how well the range model
+reads strong opponents, and a corrected river solver.
 
 ## Trial (v6)
 
@@ -173,7 +190,15 @@ Follow-up evaluation (2026-11-29, `training/v6_followup.sh`, seeds no earlier ru
 - v6 heads-up checkpoints at iterations 150, 300, 450, 600 and 750 were within noise of v3
   on the selection seeds (+0.3 to −5.1 points). The final one scored highest and, on
   separate seeds, beat v3 by 5.6 ± 3.9 points in rival freezeouts, with PHH −0.9 ± 4.7 and
-  rival cash −10.7 ± 26.8. Promising in freezeouts, not established in cash.
+  rival cash −10.7 ± 26.8. Promising in freezeouts, not established in cash. In the
+  warm-versus-fresh test the same v6 model scored +5.3 ± 5.3 against v3 on that test's
+  development seeds and −1.5 ± 3.9 on its confirmation seeds, so the freezeout gain is not
+  established either.
+- [ ] Check the freezeout intervals. Between the development and confirmation seeds of the
+  warm-versus-fresh test, fresh minus v6 moved from −7.8 ± 5.1 to +4.0 ± 3.8 rival
+  freezeout points and fresh minus warm from −4.3 ± 5.3 to +5.0 ± 3.9. Shifts that large
+  are unlikely if the intervals are right. Runs are deterministic (the same bot on the same
+  decks gives identical results), so this is not run-to-run noise.
 - v1 with the river solver (an approximation of an earlier deployed configuration) lost
   15.2 ± 4.1 points of rival freezeouts and about 96 bb/100 of rival cash to v3.
 - 6-max candidate (v3 for hands dealt heads-up) against the full v3 bot, first place:
