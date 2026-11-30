@@ -24,9 +24,12 @@ Styles (`STYLES`, one module per style for `ppo.py --agent-bots`):
   deep preflop raise costing 30% of its stack, it calls only when its equity against
   the bettor's range beats the price by a margin (3% against an all-in or on the river,
   10% on the flop and 7% on the turn, for the betting still to come), and re-raises all
-  in only with 82% or more. The range is the blueprint's range for the bettor's line,
-  weighted toward its strong part, since players bluff big less than balance would have
-  them; that weighting shrinks when this opponent's big bets have shown down weak hands
+  in only with 82% or more. After the flop the range is the bettor's blueprint range
+  before the bet, cut to its strongest share for the bet's size plus a bluff band half
+  the population bots' reading of that size (players bluff big less often than balance
+  would have them); preflop it is the
+  blueprint's range for the line, weighted toward its strong part. Both widen when this
+  opponent's big bets have shown down weak hands
   (`ShownBigBets`). With strong hands on the flop and turn it often checks or calls
   instead of betting or raising. Otherwise it plays the blueprint.
 - value (`field/cfr_value.py`): bets and raises of 0.9 pot or more (0.7 when raising)
@@ -410,10 +413,12 @@ class ShownBigBets:
 
 # ---------------------------------------------------------------------- the bot
 class StyledCfrBot(CB.CfrBot):
-    # The punisher's read of a big bet: the bettor's range is weighted toward its strong part
-    # by HONESTY (0 leaves the blueprint's range, 1 doubles the top against the bottom), less
-    # by LIGHT_GAIN times how far their shown big-bet hands fall short of strong.
+    # The punisher's read of a preflop big bet: the bettor's range is weighted toward its strong
+    # part by HONESTY (0 leaves the blueprint's range, 1 doubles the top against the bottom),
+    # less LIGHT_GAIN times how far their shown big-bet hands fall short of strong.
     HONESTY, LIGHT_GAIN = 0.6, 3.0
+    # After the flop, the bluff band relative to population.py's reading of a bet of that size.
+    BLUFF_PRIOR = 0.5
 
     def __init__(self, style="grinder", seed=0, search_iters=SEARCH_ITERS, **kw):
         kw.setdefault("search", True)
@@ -673,13 +678,17 @@ class StyledCfrBot(CB.CfrBot):
         return self._real(state, o, a, i, c, label, frac, amount=amt)
 
     # ------------------------------------------------------------------ the punisher's read
-    def _opponent_reach(self, state, o, roles):
-        """The blueprint's reach of the opponent's combos along this hand's actions."""
+    def _opponent_reach(self, state, o, roles, drop_last=False):
+        """The blueprint's reach of the opponent's combos along this hand's actions, optionally
+        without their most recent action (the bet being faced)."""
         tree, table, seen = self.S["tree"], self.S["table"], self.S["seen"]
         steps = []
         for st in range(o.street + 1):
             self._walk(state, o, roles, street=st, record=steps)
         opp_role = 1 - roles[o.seat]
+        theirs = [k for k, (st, node, a) in enumerate(steps) if tree.kind[node] == opp_role]
+        if drop_last and theirs:
+            steps = steps[:theirs[-1]] + steps[theirs[-1] + 1:]
         w = np.ones(T.N_COMBOS)
         for (st, node, a) in steps:
             if tree.kind[node] != opp_role:
@@ -700,19 +709,34 @@ class StyledCfrBot(CB.CfrBot):
         return self.S["buckets"].c[o.street][self._combo_buckets(o.street, o), 0]
 
     def _bettor_range(self, state, o, roles, opp):
-        """The range the opponent bets big with here: the blueprint's range for their line,
-        weighted toward its strong part unless their shown big bets have been light."""
+        """The range the opponent bets big with here.
+
+        After the flop: their blueprint range before the bet, narrowed by the bet's size r
+        (pot fractions) to its strongest share q = (0.5 / (1 + r)) ** 0.75 (0.12-0.5) plus a
+        bluff band from its bottom 65%: half of what `field/population.py` reads into a bet
+        of that size (`BLUFF_PRIOR`). Preflop: the blueprint's range
+        for their line, weighted toward its strong part. Both widen when this opponent's big
+        bets have shown down weak hands (`ShownBigBets`)."""
+        light = self.shown.lightness(opp)
         try:
-            w = self._opponent_reach(state, o, roles)
+            w = self._opponent_reach(state, o, roles, drop_last=o.street > 0)
         except Exception:  # noqa: BLE001 - off the tree: no line to read
             w = np.ones(T.N_COMBOS)
         dead = C.blocked_mask(list(o.board) + list(o.hole))
         w = np.where(dead, 0.0, w)
         if w.sum() <= 0:
             w = np.where(dead, 0.0, 1.0)
-        honesty = float(np.clip(self.HONESTY - self.LIGHT_GAIN * self.shown.lightness(opp), 0.0, 1.0))
         rank = _within_range_pct(w, self._combo_strength(o))
-        return w * ((1.0 - honesty) + 2.0 * honesty * rank)
+        if o.street == 0:
+            honesty = float(np.clip(self.HONESTY - self.LIGHT_GAIN * light, 0.0, 1.0))
+            return w * ((1.0 - honesty) + 2.0 * honesty * rank)
+        to_call = min(state.to_call, state.your_stack)
+        r = to_call / max(1, state.pot - to_call)
+        q = float(np.clip((0.5 / (1.0 + r)) ** 0.75, 0.12, 0.5) * (1.0 + 2.0 * light))
+        alpha = r / (1.0 + r) * (1.3 if o.street < 3 else 1.0) / (1.0 + 0.3 * r)
+        beta = float(np.clip(self.BLUFF_PRIOR * alpha * q / 0.35 * (1.0 + 4.0 * light), 0.01, 1.0))
+        keep = _soft_top(rank, q) + beta * (1.0 - _soft_top(rank, 0.65)) + 0.005
+        return w * np.clip(keep, 0.0, 1.0)
 
     def _equity_vs_bettor(self, state, o, roles, opp):
         """Our equity against `_bettor_range` (preflop from the class equity table)."""
@@ -723,6 +747,12 @@ class StyledCfrBot(CB.CfrBot):
             mine = int(C.COMBO_CLASS[C.COMBO_INDEX[o.hole[0], o.hole[1]]])
             return float((eq[mine] * cls).sum() / max(cls.sum(), 1e-12))
         return equity_vs_ranges(o.hole, o.board, [rng_w], self.eq_rng, samples=400)
+
+
+def _soft_top(pct, share, tau=0.06):
+    """Weight about 1 for percentiles in the top `share`, about 0 below, with a soft edge."""
+    z = np.clip((pct - (1.0 - share)) / tau, -30, 30)
+    return 1.0 / (1.0 + np.exp(-z))
 
 
 def _within_range_pct(weights, values):
