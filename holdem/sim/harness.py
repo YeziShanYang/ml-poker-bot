@@ -174,7 +174,8 @@ def play_match(bots, seed, starting_stack=1000, small_blind=5, big_blind=10, ant
     """Elimination match. `bots[s]` sits in seat s. Returns a summary dict.
 
     With `record`, also each hand's start and end stacks, blinds, dealer, hole cards,
-    action history and heads-up all-in details from `sim.luck` (`hand_records`).
+    the five board cards dealt for it (including any the hand did not reach), action
+    history and heads-up all-in details from `sim.luck` (`hand_records`).
 
     With `escalate_every`, blinds are multiplied by `escalate_factor` every that many
     hands, as Chipzen tournaments and longer matches escalate them; `match_start` still
@@ -208,6 +209,7 @@ def play_match(bots, seed, starting_stack=1000, small_blind=5, big_blind=10, ant
         if record:
             records.append({"n": hands, "bb": bb, "dealer": dealer, "start": list(stacks),
                             "end": list(hand.stacks), "hole": {s: [int(c) for c in cs] for s, cs in hand.hole.items()},
+                            "full_board": [int(c) for c in hand.full_board],
                             "history": [dict(e) for e in hand.history], "allin": info or None})
         stacks = list(hand.stacks)
         dealer = next_dealer(stacks, dealer)

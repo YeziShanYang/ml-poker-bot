@@ -21,9 +21,18 @@ per-hand records, and reports:
 
 Equity is against the opponent's actual cards, not the range the bot faced.
 
+Opponents are field bots by name (`field.styles.make`), or training opponents built the way
+the PPO rollouts build them (`sim/training_opponents.py`): `policy:<path>`,
+`tilted:<path>`, `pop:<archetype>`, `agent:<module>` and `train:<style or SDK bot>`, each
+optionally labelled (`v2=policy:runs/v2/policy_0150.npz`). Pool policies read ranges with
+`--pool-range-model`. With `--opponent-stats`, each match also records the opponent's style
+(`opponent_style`: VPIP, preflop raises, postflop aggression, shoves, bet sizes and the
+strength behind its bets of a pot or more), reported in a table with the match length.
+
     python holdem/sim/match_risk.py --pairs 200 --out risk.json
     python holdem/sim/match_risk.py --load risk.json
     python holdem/sim/match_risk.py --compare new.json base.json   # paired by seed
+    python holdem/sim/match_risk.py --opponents v2=policy:v2.npz,pop:reg,agent:cfr_bot --opponent-stats
 """
 
 import argparse
@@ -45,6 +54,9 @@ BLINDS = ("post_small_blind", "post_big_blind", "post_ante")
 DEFAULT_PAIRS = {"rival": 400, "sdk_tag": 200, "tag": 200, "lag": 200, "nit": 200, "maniac": 200,
                  "station": 200, "pushfold": 200, "sdk_call": 100, "sdk_random": 100}
 EXTRA_PAIRS = {"phh": 200}  # opponents run only when named (phh: training/phh_bot.py, $PHH_MODEL)
+# The range model the heads-up runs give pool policies (v6 and hu_fresh: ppo.py --range-model).
+POOL_RANGE_MODEL = HOLDEM / "training" / "runs" / "v6_hu_s616" / "range.npz"
+BIG_BET = 1.0  # an opponent bet or raise counts as big when it adds at least this many times the pot
 
 
 def equity_bin(eq):
@@ -210,11 +222,111 @@ def match_summary(m, hero):
             "sizing": sizing}
 
 
+STREET_CARDS = {"flop": 3, "turn": 4, "river": 5}
+STYLE_KEYS = ("hands", "vpip", "pfr", "post_actions", "post_aggr", "shoves", "allin_calls", "post_bets",
+              "post_allin", "post_bet_pot", "big_bets", "big_eq", "big_pct", "big_sd", "big_sd_eq")
+
+
+def strength_percentile(hole, board):
+    """Share of the combos left (not sharing a card with `hole` or the board) that `hole` beats on
+    `board` as the cards stand, ties counting half: made-hand strength, draws count for nothing."""
+    from nlhe import cards as C
+    from nlhe import evaluator as E
+    values = E.combo_values(board)
+    live = (values >= 0) & ~C.blocked_mask(list(hole))
+    v = E.evaluate_one(list(hole) + list(board))
+    return float((values[live] < v).mean() + 0.5 * (values[live] == v).mean())
+
+
+def opponent_style(m, seat):
+    """Counts and sums for `seat`'s style over one recorded heads-up match (`STYLE_KEYS`).
+
+    vpip / pfr: hands with a voluntary preflop call or raise / a preflop raise. post_actions /
+    post_aggr: its postflop actions / the bets and raises among them. shoves / allin_calls: as
+    `commits` classifies them. post_bets / post_allin: postflop bets and raises / those that put
+    it all in; post_bet_pot: the sum, over the ones that did not, of chips added over the pot
+    before it. big_bets: postflop bets and raises adding at least BIG_BET times the pot (all-ins
+    included), with the sums of its equity against the other player's actual cards on that
+    street (exact over the runouts), big_eq, and of its made-hand percentile
+    (`strength_percentile`), big_pct; big_sd / big_sd_eq: the big bets in hands that reached a
+    showdown, and their equity."""
+    from sim.luck import heads_up_equity
+    other = 1 - seat
+    out = dict.fromkeys(STYLE_KEYS, 0)
+    for k in ("post_bet_pot", "big_eq", "big_pct", "big_sd_eq"):
+        out[k] = 0.0
+    for r in m["hand_records"]:
+        history = r["history"]
+        out["hands"] += 1
+        pre = [e for e in history if e["seat"] == seat and e.get("phase") == "preflop"]
+        out["vpip"] += any(e["action"] in ("call", "raise") for e in pre)
+        out["pfr"] += any(e["action"] == "raise" for e in pre)
+        shoves, calls = commits(history, seat, r["start"])
+        out["shoves"] += shoves
+        out["allin_calls"] += calls
+        showdown = not any(e["action"] == "fold" for e in history)
+        pot, bets, phase, paid = 0, {}, None, 0
+        for e in history:
+            if e.get("phase") != phase:
+                phase, bets = e.get("phase"), {}
+            s, kind, amount = e["seat"], e["action"], int(e.get("amount") or 0)
+            if kind == "raise":
+                added = amount - bets.get(s, 0)
+                bets[s] = amount
+            elif kind == "call" or kind in BLINDS:
+                added = amount
+                bets[s] = bets.get(s, 0) + amount
+            else:
+                added = 0
+            if s == seat:
+                paid += added
+            if s == seat and phase in STREET_CARDS:
+                out["post_actions"] += 1
+                if kind == "raise":
+                    out["post_aggr"] += 1
+                    out["post_bets"] += 1
+                    if paid >= r["start"][seat]:
+                        out["post_allin"] += 1
+                    else:
+                        out["post_bet_pot"] += added / max(1, pot)
+                    if added >= BIG_BET * max(1, pot) and "full_board" in r:
+                        board = r["full_board"][:STREET_CARDS[phase]]
+                        hole, theirs = r["hole"][seat], r["hole"][other]
+                        eq = heads_up_equity(hole, theirs, board, None)  # exact after the flop
+                        out["big_bets"] += 1
+                        out["big_eq"] += eq
+                        out["big_pct"] += strength_percentile(hole, board)
+                        if showdown:
+                            out["big_sd"] += 1
+                            out["big_sd_eq"] += eq
+            pot += added
+    return out
+
+
+def style_rates(styles):
+    """Rates from summed `opponent_style` counts (None where nothing was counted)."""
+    t = {k: sum(s.get(k, 0) for s in styles) for k in STYLE_KEYS}
+    ratio = lambda a, b: (t[a] / t[b]) if t[b] else None  # noqa: E731
+    per100 = lambda a: (100 * t[a] / t["hands"]) if t["hands"] else None  # noqa: E731
+    sized = t["post_bets"] - t["post_allin"]
+    return {"hands": t["hands"], "vpip": ratio("vpip", "hands"), "pfr": ratio("pfr", "hands"),
+            "post_aggr": ratio("post_aggr", "post_actions"), "shoves_100": per100("shoves"),
+            "allin_calls_100": per100("allin_calls"), "bet_pot": (t["post_bet_pot"] / sized) if sized else None,
+            "post_allin_share": ratio("post_allin", "post_bets"),
+            "big_bets_100": per100("big_bets"), "big_eq": ratio("big_eq", "big_bets"),
+            "big_pct": ratio("big_pct", "big_bets"), "big_sd": t["big_sd"], "big_sd_eq": ratio("big_sd_eq", "big_sd")}
+
+
 def run_pair(job):
     hero, opponent, seed = job
     from sim.evaluate import _bot_factory
     from sim.harness import play_match
-    make_hero, make_opp = _bot_factory(hero, seed), _bot_factory(opponent, seed + 1)
+    make_hero = _bot_factory(hero, seed)
+    if opponent["kind"] == "train":
+        from sim.training_opponents import factory
+        make_opp = factory(opponent, seed + 1)
+    else:
+        make_opp = _bot_factory(opponent, seed + 1)
     out = []
     for hero_seat in (0, 1):
         hero_bot = make_hero()
@@ -223,6 +335,9 @@ def run_pair(job):
         m = play_match(bots, seed=seed, starting_stack=STARTING_STACK, max_hands=1000, first_dealer=0, record=True)
         out.append(match_summary(m, hero_seat))
         out[-1]["depth"] = depth_summary(m, hero_seat, marks, veto_counts(hero_bot))
+        if opponent.get("stats"):
+            out[-1]["opp_style"] = opponent_style(m, 1 - hero_seat)
+            out[-1]["opp_errors"] = m["errors"][1 - hero_seat]
         stats = getattr(hero_bot, "stats", {})
         out[-1]["bot_stats"] = {k: stats.get(k, 0) for k in ("decisions", "tournament_checked", "tournament_vetoes",
                                                               "commit_allin", "price_calls", "raise_prior",
@@ -294,6 +409,32 @@ def report(results):
               f"{'':>3}{(100 * np.mean(with_flip)) if with_flip else float('nan'):5.1f}% ({len(with_flip)})"
               f" / {(100 * np.mean(without)) if without else float('nan'):5.1f}% ({len(without)})")
     depth_report(rows)
+    style_report(rows)
+
+
+def style_report(rows):
+    """The opponent's style over the matches that recorded it (`--opponent-stats`)."""
+    if not any(g.get("opp_style") for _, games in rows for g in games):
+        return
+    pct = lambda x: "   -" if x is None else f"{100 * x:4.0f}"  # noqa: E731
+    num = lambda x, w=6, d=1: f"{'-':>{w}}" if x is None else f"{x:{w}.{d}f}"  # noqa: E731
+    print(f"\nopponent style: VPIP, preflop raise and postflop aggression in %; shoves and all-in calls per 100 "
+          f"hands; postflop bet/pot without all-ins, and the all-in share of postflop bets; big bets (adding at "
+          f"least {BIG_BET:g}x the pot after the flop) per 100 hands, their mean equity against the bot's cards, "
+          f"made-hand percentile, and equity in hands that reached a showdown")
+    print(f"{'opponent':<11}{'hands/match':>12}{'VPIP':>6}{'PFR':>5}{'post agg':>9}{'shoves':>8}{'AI calls':>9}"
+          f"{'bet/pot':>8}{'AI %':>6}{'big bets':>9}{'big eq':>7}{'big pct':>8}{'sd eq (n)':>13}{'errors':>7}")
+    for name, games in rows:
+        styles = [g["opp_style"] for g in games if g.get("opp_style")]
+        if not styles:
+            continue
+        r = style_rates(styles)
+        sd = "-" if r["big_sd_eq"] is None else f"{r['big_sd_eq']:.2f} ({r['big_sd']})"
+        print(f"{name:<11}{np.mean([g['hands'] for g in games]):>12.1f}{pct(r['vpip']):>6}{pct(r['pfr']):>5}"
+              f"{pct(r['post_aggr']):>9}{num(r['shoves_100'], 8)}{num(r['allin_calls_100'], 9)}"
+              f"{num(r['bet_pot'], 8, 2)}{pct(r['post_allin_share']):>6}{num(r['big_bets_100'], 9)}"
+              f"{num(r['big_eq'], 7, 2)}{num(r['big_pct'], 8, 2)}{sd:>13}"
+              f"{sum(g.get('opp_errors', 0) for g in games):>7}")
 
 
 def depth_totals(games):
@@ -358,6 +499,30 @@ def compare(path_a, path_b):
         print(f"{name:<11}{len(d):>6}{100 * m:>+10.1f} ± {100 * h:4.1f}%{100 * ma:>+10.1f} ± {100 * ha:4.1f}%")
 
 
+def opponent_spec(text, pool_range_model=POOL_RANGE_MODEL, tilt_extreme=None, stats=False):
+    """The job spec for one `--opponents` entry. Field bot names keep the spec they always had;
+    training kinds (`sim.training_opponents.parse`) carry the pool range model and tilt share."""
+    from sim.training_opponents import TILT_EXTREME, parse
+    parsed = parse(text)
+    if parsed is None:
+        spec = {"kind": "field", "name": text}
+    else:
+        label, kind, arg = parsed
+        spec = {"kind": "train", "name": label, "spec": text.partition("=")[2] if "=" in text else text}
+        if kind in ("policy", "tilted"):
+            if not Path(arg).exists():
+                raise SystemExit(f"missing policy file {arg}")
+            if pool_range_model and not Path(pool_range_model).exists():
+                raise SystemExit(f"missing pool range model {pool_range_model} (pass --pool-range-model none "
+                                 "to play pool policies without range reads)")
+            spec["range_model"] = str(pool_range_model) if pool_range_model else None
+            if kind == "tilted":
+                spec["tilt_extreme"] = TILT_EXTREME if tilt_extreme is None else tilt_extreme
+    if stats:
+        spec["stats"] = True
+    return spec
+
+
 def main():
     if len(sys.argv) == 4 and sys.argv[1] == "--compare":
         compare(sys.argv[2], sys.argv[3])
@@ -385,9 +550,12 @@ def main():
     ap.add_argument("--models", default=None, help="model directory for the bot under test (default: bot/models)")
     ap.add_argument("--default-tendencies", action="store_true",
                     help="diagnostic: the policy reads no-history opponent tendencies (the veto still tracks them)")
-    ap.add_argument("--allin-rule", default=None,
-                    help="the bot's all-in rule (nlhe.actions.allin_allowed): K,B, 'on' or 'off' "
-                         "(default: whatever its policy files were trained with)")
+    ap.add_argument("--pool-range-model", default=str(POOL_RANGE_MODEL),
+                    help="range model for policy:/tilted: opponents, as training gives pool seats ('none': no reads)")
+    ap.add_argument("--tilt-extreme", type=float, default=None,
+                    help="share of extreme personalities for tilted: opponents (default: training's 0.25)")
+    ap.add_argument("--opponent-stats", action="store_true",
+                    help="also record and report the opponent's style (VPIP, aggression, shoves, big-bet strength)")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=3100)
     ap.add_argument("--out", default=None)
@@ -401,24 +569,28 @@ def main():
                 "tournament_model": args.tournament_model, "tournament_table": args.tournament_table,
                 "guards": args.guards, "raise_prior": args.raise_prior,
                 "equity_samples": args.equity_samples or None, "models": args.models,
-                "tendency_inputs": not args.default_tendencies, "allin_rule": args.allin_rule}
-        jobs = []
+                "tendency_inputs": not args.default_tendencies}
+        jobs, specs = [], []
+        pool_range = None if args.pool_range_model == "none" else args.pool_range_model
         for name in args.opponents.split(","):
+            spec = opponent_spec(name, pool_range, args.tilt_extreme, args.opponent_stats)
+            specs.append(spec)
             n = args.pairs or max(1, round(args.pairs_scale * {**DEFAULT_PAIRS, **EXTRA_PAIRS}.get(name, 200)))
-            jobs += [(hero, {"kind": "field", "name": name}, args.seed + 7919 * i) for i in range(n)]
+            jobs += [(hero, spec, args.seed + 7919 * i) for i in range(n)]
         with mp.get_context("spawn").Pool(args.workers) as pool:
             results = pool.map(run_pair, jobs, chunksize=1)
         if args.out:
-            Path(args.out).write_text(json.dumps({"policy": args.policy, "seed": args.seed,
-                                                  "tournament": args.tournament,
-                                                  "tournament_model": args.tournament_model,
-                                                  "tournament_table": args.tournament_table,
-                                                  "guards": args.guards, "raise_prior": args.raise_prior,
-                                                  "equity_samples": args.equity_samples,
-                                                  "models": args.models,
-                                                  "default_tendencies": args.default_tendencies,
-                                                  "allin_rule": args.allin_rule,
-                                                  "results": results,
+            meta = {"policy": args.policy, "seed": args.seed,
+                    "tournament": args.tournament,
+                    "tournament_model": args.tournament_model,
+                    "tournament_table": args.tournament_table,
+                    "guards": args.guards, "raise_prior": args.raise_prior,
+                    "equity_samples": args.equity_samples,
+                    "models": args.models,
+                    "default_tendencies": args.default_tendencies}
+            if any(s["kind"] == "train" for s in specs) or args.opponent_stats:  # absent from older files
+                meta["opponent_specs"] = specs
+            Path(args.out).write_text(json.dumps({**meta, "results": results,
                                                   "seeds": [job[2] for job in jobs]}))
     report(results)
 
