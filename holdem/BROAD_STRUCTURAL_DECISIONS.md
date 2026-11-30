@@ -201,6 +201,16 @@ Follow-up evaluation (2026-11-29, `training/v6_followup.sh`, seeds no earlier ru
   so no fault turned up, and chance across many comparisons is the likely explanation. Pool
   seed sets before acting on a difference under about 5 points. Pooled over both sets, fresh
   minus warm is +1.7 ± 3.1 in rival freezeouts and −9.3 ± 4.2 against PHH.
+- [x] All-in veto on and off (`sim/veto_diag_report.py`, confirmation seeds, run on one
+  machine). Turning it off changed rival freezeouts by −0.1 ± 1.5 points for v3, −1.0 ± 1.9
+  for warm and −0.7 ± 1.1 for fresh (luck-adjusted). Every estimate was zero or negative,
+  so the veto stays, and it does not explain the gaps between policies. The fresh arm's
+  PHH deficit (−14.3 ± 5.1 with the veto off) comes mostly from calling all in while
+  behind. It busted 63 times that way against v3's 27, 37 of them by calling and 51 on the
+  flop or turn. The warm arm shoved far more at 10 to 40 bb than v3 or fresh. About half
+  of the lost rival matches ended in a hand that started above 40 bb effective, for every
+  policy. A rerun on a laptop differed from FarmShare in 5 of 1,800 pairs, so paired
+  comparisons should use runs from one machine.
 - v1 with the river solver (an approximation of an earlier deployed configuration) lost
   15.2 ± 4.1 points of rival freezeouts and about 96 bb/100 of rival cash to v3.
 - 6-max candidate (v3 for hands dealt heads-up) against the full v3 bot, first place:
