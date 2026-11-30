@@ -123,6 +123,14 @@ unchanged architecture keep the zero-initialized widening in
 - [ ] Training and live reads differ. The live bot blends the 4-bet prior into reads and
   uses 8,000 equity deals. Training uses neither.
 - [ ] Play the leading Chipzen bot (MCCFR with real-time search) and study the replays.
+- [ ] Heads-up opponent coverage. About 90% of heads-up training hands are against
+  self-play, the policy's own past versions or `cfr_bot`. Score every training opponent
+  against v3, drop or fade (`--field-adaptive`) the ones it beats easily, and add strong
+  styled opponents built from `cfr_bot` and tilted policies: a small-ball grinder, an
+  overbet punisher, and value-heavy and bluff-heavy big-bettors.
+- [ ] An all-in rule in the action set the policy trains with: it may move in only when the
+  all-in is at most about 2.5x the pot or the effective stack is at most 20 bb. Calling an
+  all-in stays allowed. Test it as a second arm of the opponent-coverage run.
 
 ## Open questions
 
@@ -161,6 +169,39 @@ settle the question, but a random start reaching v3's rival level in about 1.5 h
 away from initialization as the limit on heads-up strength. The next places to look are the
 chip-per-hand reward when freezeouts are decided by match wins, how well the range model
 reads strong opponents, and a corrected river solver.
+
+### Freezeout reward
+
+Two more heads-up arms tested the reward on 2026-11-29 (`training/hu_fresh.sh
+ARM=basebb|crosshand`), with the warm arm above as the control: same start, opponents, seeds
+and evaluation decks. `basebb` counts rewards in the session's starting big blind
+(`ppo.py --reward-unit base_bb`), so a freezeout's late, high-blind hands weigh as much as
+early ones. `crosshand` also carries returns across hands to the end of the match
+(`--cross-hand`). Both ran 300 iterations. The cross-hand job hit its 6-hour cap at iteration
+295 on a slower node, and a follow-up job resumed it to 300.
+
+Results at iteration 300 on the confirmation seeds (rival freezeouts in points, PHH
+freezeouts in points, rival cash in bb/100):
+
+- basebb minus v3: −5.6 ± 3.9, +0.4 ± 4.4, −33 ± 29. Minus the control: −3.1 ± 3.8,
+  +5.5 ± 4.7, −27 ± 26.
+- crosshand minus v3: −1.3 ± 3.9, −0.8 ± 4.5, −6 ± 26. Minus the control: +1.2 ± 3.8,
+  +4.3 ± 4.8, −1 ± 24. Minus basebb: +4.3 ± 3.6, −1.1 ± 4.5, +26 ± 26.
+- On the development seeds basebb led v3 by 6.3 ± 5.3 rival points at iteration 100, then
+  +1.7 at 200 and −3.3 at 300. Checkpoint 100 was rechecked against v3 on new seeds (23117,
+  800 rival and 400 PHH pairs, one machine): +1.0 ± 2.7 rival points, 0.0 ± 3.4 PHH and
+  +21 ± 26 bb/100 in cash. The early lead did not hold.
+
+Neither arm beat v3. Both arms closed the control's PHH gap to v3, and carrying credit across
+hands won back the rival points that the starting-big-blind reward alone lost. The next
+heads-up run keeps the cross-hand reward.
+
+How v3 loses to the rival (800 confirmation matches, `sim/match_risk.py` bust accounting): of
+328 losses, 158 ended in an all-in where v3 was behind, 108 without an all-in before the
+river, and 62 in flips and coolers. 86% of hands are played above 40 bb effective. There v3
+moves in 2.8 times per 100 hands and calls an all-in 1.1 times. 59% of its all-ins are at
+least 4x the pot (77% against PHH), and its chosen all-ins average 0.47 equity against the
+rival and 0.71 against PHH.
 
 ## Trial (v6)
 
