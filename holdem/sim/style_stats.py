@@ -272,28 +272,38 @@ def main():
                 "tournament_model": args.tournament_model, "tournament_table": args.tournament_table,
                 "guards": False, "raise_prior": args.raise_prior,
                 "equity_samples": args.equity_samples or None, "models": args.models, "tendency_inputs": True}
-        jobs = []
-        for name in args.opponents.split(","):
-            jobs += [(hero, {"kind": "field", "name": name}, args.seed + 7919 * i) for i in range(args.pairs)]
+        names = args.opponents.split(",")
+        # pair i of every opponent before pair i + 1 of any, so a partial file is balanced
+        jobs = [(hero, {"kind": "field", "name": name}, args.seed + 7919 * i)
+                for i in range(args.pairs) for name in names]
         t0 = time.time()
+
+        def collect(done):
+            style = {}
+            for name, _, st in done:
+                key = f"{args.hero_label} vs {name}"
+                style[key] = merge(style.get(key, {}), st["hero"])
+                style[name] = merge(style.get(name, {}), st["opp"])
+            return {"policy": args.policy, "seed": args.seed, "tournament": args.tournament,
+                    "tournament_model": args.tournament_model, "tournament_table": args.tournament_table,
+                    "raise_prior": args.raise_prior, "equity_samples": args.equity_samples, "models": args.models,
+                    "results": [(name, out) for name, out, _ in done], "seeds": [job[2] for job in jobs[:len(done)]],
+                    "style": style, "seconds": time.time() - t0, "complete": len(done) == len(jobs)}
+
+        def save(data):
+            if args.out:
+                Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+                Path(args.out).write_text(json.dumps(data))
+
         with mp.get_context("spawn").Pool(args.workers) as pool:
             done = []
             for k, res in enumerate(pool.imap(run_pair, jobs, chunksize=1)):
                 done.append(res)
                 if (k + 1) % 10 == 0:
                     print(f"{k + 1}/{len(jobs)} pairs, {time.time() - t0:.0f} s", flush=True)
-        style = {}
-        for name, _, st in done:
-            style[f"{args.hero_label} vs {name}"] = merge(style.get(f"{args.hero_label} vs {name}", {}), st["hero"])
-            style[name] = merge(style.get(name, {}), st["opp"])
-        data = {"policy": args.policy, "seed": args.seed, "tournament": args.tournament,
-                "tournament_model": args.tournament_model, "tournament_table": args.tournament_table,
-                "raise_prior": args.raise_prior, "equity_samples": args.equity_samples, "models": args.models,
-                "results": [(name, out) for name, out, _ in done], "seeds": [job[2] for job in jobs],
-                "style": style, "seconds": time.time() - t0}
-        if args.out:
-            Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-            Path(args.out).write_text(json.dumps(data))
+                    save(collect(done))
+        data = collect(done)
+        save(data)
     from sim.match_risk import report
     report([tuple(r) for r in data["results"]])
     print()
