@@ -15,7 +15,10 @@ started from weights with the rule keeps it unless the flag says otherwise ("off
 
 Each `--pool-anchors` entry may name the range model that policy was trained with
 (`policy.npz@range.npz`); without one it reads ranges with the run's `--range-model`, as the
-learner's snapshots do.
+learner's snapshots do. With `--adaptive-bots CAP,FLOOR` each population archetype's and
+agent bot's configured weight is multiplied by max(FLOOR, 1 - clip(ema / CAP, 0, 1)), where
+ema is the moving average of the learner's training bb/100 against that bot; with
+`--balance-hands`, hand shares then follow these faded weights.
 
     python holdem/training/ppo.py --out holdem/training/runs/v1 --iters 200
 """
@@ -259,6 +262,47 @@ def anchor_range_models(picked, n_chosen, anchor_ranges):
     return own if any(r is not None for r in own) else None
 
 
+def parse_adaptive(text):
+    """(cap, floor) from --adaptive-bots "CAP,FLOOR"."""
+    cap, floor = (float(x) for x in text.split(","))
+    if cap <= 0 or not 0 <= floor <= 1:
+        raise ValueError(f"--adaptive-bots needs CAP > 0 and 0 <= FLOOR <= 1, not {text!r}")
+    return cap, floor
+
+
+def faded_weights(weights, ema, cap, floor, prefix=""):
+    """`weights` ({name: configured weight}) each multiplied by max(floor, 1 - clip(ema / cap,
+    0, 1)) of the moving average `ema[prefix + name]` (bb/100); a bot with no result yet keeps
+    its weight (`selfplay.adaptive_field_weights`)."""
+    if not weights:
+        return weights
+    fade = adaptive_field_weights(ema, names=[prefix + k for k in weights], cap=cap, floor=floor)
+    return {k: w * fade[prefix + k] for k, w in weights.items()}
+
+
+def bot_weights(pop_weights, agent_bots, balance, bot_ema=None, cap=300.0, floor=0.25):
+    """(population draw weights, agent-bot draw weights, hand-balance targets) for one iteration.
+
+    With `bot_ema` (--adaptive-bots: the learner's moving-average bb/100 against each bot, keyed
+    "pop_<archetype>" and by agent module), each configured weight is first faded by
+    `faded_weights`. The faded weights are the targets that --balance-hands steers hand shares
+    toward, and the draw weights are those targets times the balance factors."""
+    if bot_ema is not None:
+        pop_weights = faded_weights(pop_weights, bot_ema, cap, floor, "pop_")
+        agent_bots = faded_weights(agent_bots, bot_ema, cap, floor)
+    targets = [{f"pop_{k}": w for k, w in (pop_weights or {}).items()}, dict(agent_bots or {})]
+    pop_now = {k: w * balance.get(f"pop_{k}", 1.0) for k, w in pop_weights.items()} if pop_weights else None
+    agents_now = {k: w * balance.get(k, 1.0) for k, w in agent_bots.items()} if agent_bots else None
+    return pop_now, agents_now, targets
+
+
+def save_checkpoint(path, model, opt, it, pool, **state):
+    """checkpoint.pt: weights, optimizer, iteration, pool and the run's adaptive state
+    (field_ema, bot_ema, balance, seat_ema, entropy_coef), which --resume reads back."""
+    torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "iter": it, "pool": pool,
+                "cfg": model.cfg, **state}, path)
+
+
 def rollout_cfg(args, range_bytes=None, phh_bytes=None, field_weights=None, pop_weights=None, agent_bots=None):
     """The rollout config (`selfplay.DEFAULT_CFG` keys) for the flags of `add_rollout_args`."""
     return {"tables": args.tables, "p_self": args.p_self, "p_pool": args.p_pool,
@@ -366,7 +410,13 @@ def main():
                     help="bb/100 against a field bot at which its weight reaches the floor")
     ap.add_argument("--field-floor", type=float, default=0.25, help="smallest field-bot sampling weight")
     ap.add_argument("--field-decay", type=float, default=0.9,
-                    help="decay of the per-bot moving average of training bb/100")
+                    help="decay of the per-bot moving average of training bb/100 (--field-adaptive and "
+                         "--adaptive-bots)")
+    ap.add_argument("--adaptive-bots", nargs="?", const="300,0.25", default=None, metavar="CAP,FLOOR",
+                    help="multiply each population archetype's and agent bot's weight by "
+                         "max(FLOOR, 1 - clip(ema / CAP, 0, 1)), ema being the learner's moving-average "
+                         "bb/100 against it; --balance-hands then steers toward these weights. "
+                         "Bare flag: 300,0.25")
     ap.add_argument("--time-limit-s", type=float, default=None,
                     help="stop after the iteration that passes this many seconds; saves checkpoint.pt on exit")
     ap.add_argument("--seed", type=int, default=2026)
@@ -459,10 +509,15 @@ def main():
     phh_bytes = Path(args.phh_model).read_bytes() if args.phh_model else None
     pop_weights = parse_weights(args.pop_weights)
     agent_bots = parse_weights(args.agent_bots)
-    if args.balance_hands and args.population and pop_weights is None:
+    if (args.balance_hands or args.adaptive_bots) and args.population:
         from field.population import DEFAULT_WEIGHTS
-        pop_weights = dict(DEFAULT_WEIGHTS)
-    balance_targets = [{f"pop_{k}": w for k, w in (pop_weights or {}).items()}, dict(agent_bots or {})]
+        pop_weights = dict(DEFAULT_WEIGHTS, **(pop_weights or {}))  # archetypes left out keep their default
+    adaptive = parse_adaptive(args.adaptive_bots) if args.adaptive_bots else None
+    if adaptive:
+        args.adaptive_bots = f"{adaptive[0]:g},{adaptive[1]:g}"
+    bot_names = ([f"pop_{k}" for k in pop_weights or {}] if args.population else []) + list(agent_bots or {})
+    if adaptive and not bot_names:
+        print("--adaptive-bots has no population archetypes or agent bots to weight", flush=True)
     balance = dict(ck.get("balance", {})) if args.resume else {}
     seat_ema = dict(ck.get("seat_ema", {})) if args.resume else {}
     entropy_state = ck.get("entropy_coef", args.entropy_start) if args.resume else args.entropy_start
@@ -470,6 +525,7 @@ def main():
     run_start = time.time()
     last_it = saved_it = None
     field_ema = dict(ck.get("field_ema", {})) if args.resume else {}
+    bot_ema = dict(ck.get("bot_ema", {})) if args.resume else {}
     with ctx.Pool(args.workers) as workers:
         for it in range(start_iter, args.iters):
             t0 = time.time()
@@ -477,9 +533,9 @@ def main():
             field_weights = (adaptive_field_weights(field_ema, cap=args.field_cap, floor=args.field_floor)
                              if args.field_adaptive else None)
             chosen, picked = draw_pool(rng, pool, anchors, args.anchor_picks)
-            pop_now = ({k: w * balance.get(f"pop_{k}", 1.0) for k, w in pop_weights.items()}
-                       if pop_weights else None)
-            agents_now = {k: w * balance.get(k, 1.0) for k, w in agent_bots.items()} if agent_bots else None
+            pop_now, agents_now, balance_targets = bot_weights(
+                pop_weights if args.population else None, agent_bots, balance,
+                bot_ema if adaptive else None, *(adaptive or ()))
             cfg = rollout_cfg(args, range_bytes, phh_bytes, field_weights, pop_now, agents_now)
             cfg["pool_range_models"] = anchor_range_models(picked, len(chosen), anchor_ranges)
             jobs = [(weights, chosen, int(rng.integers(2**31)), args.samples, cfg)
@@ -527,6 +583,10 @@ def main():
                 balance, seat_ema = update_balance(balance, seat_ema, record["results"], balance_targets,
                                                    gain=args.balance_gain)
                 record["balance"] = {k: round(v, 3) for k, v in balance.items()}
+            if adaptive:
+                record["bot_weights"] = {k: round(w, 4) for group in balance_targets for k, w in group.items()}
+                bot_ema = update_field_ema(bot_ema, record["results"], args.field_decay, names=bot_names)
+                record["bot_ema"] = {k: round(v, 1) for k, v in bot_ema.items()}
             if args.field_adaptive:
                 record["field_weights"] = {k: round(v, 3) for k, v in field_weights.items()}
                 field_ema = update_field_ema(field_ema, record["results"], args.field_decay)
@@ -545,9 +605,8 @@ def main():
                 export_policy(model, out / f"policy_{it + 1:04d}.npz")
                 if args.ema > 0:
                     export_policy(ema_model, out / f"policy_ema_{it + 1:04d}.npz")
-                torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "iter": it,
-                            "pool": pool, "cfg": model.cfg, "field_ema": field_ema, "balance": balance,
-                            "seat_ema": seat_ema, "entropy_coef": entropy_state}, out / "checkpoint.pt")
+                save_checkpoint(out / "checkpoint.pt", model, opt, it, pool, field_ema=field_ema, bot_ema=bot_ema,
+                                balance=balance, seat_ema=seat_ema, entropy_coef=entropy_state)
                 saved_it = it
             export_policy(model, out / "policy_latest.npz")
             if args.ema > 0:
@@ -557,9 +616,8 @@ def main():
                 print(f"time limit of {args.time_limit_s:.0f}s reached after iteration {it}", flush=True)
                 break
     if last_it is not None and saved_it != last_it:  # keep the final state resumable
-        torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "iter": last_it,
-                    "pool": pool, "cfg": model.cfg, "field_ema": field_ema, "balance": balance,
-                    "seat_ema": seat_ema, "entropy_coef": entropy_state}, out / "checkpoint.pt")
+        save_checkpoint(out / "checkpoint.pt", model, opt, last_it, pool, field_ema=field_ema, bot_ema=bot_ema,
+                        balance=balance, seat_ema=seat_ema, entropy_coef=entropy_state)
 
 
 if __name__ == "__main__":

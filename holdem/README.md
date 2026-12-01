@@ -565,6 +565,31 @@ and `distill.py --pool-init`). v3 (55 state inputs) and the league policies (63)
 before the per-seat block and play as before. The opponent audit in
 `training/runs/opponent_audit` built pool policies the old way.
 
+### Adaptive bot weights (`ppo.py --adaptive-bots`)
+
+`--field-adaptive` fades only the style and SDK bots. `--adaptive-bots CAP,FLOOR` (the bare
+flag means 300,0.25) does the same for the population archetypes and agent bots. Each
+iteration, a bot's configured weight is multiplied by max(FLOOR, 1 − clip(ema / CAP, 0, 1)),
+where ema is a moving average (decay `--field-decay`, 0.9) of the learner's training result
+against that bot in bb/100, taken from the per-opponent results that `log.jsonl` records.
+Only heads-up tables credit a single bot, and a bot with no result yet keeps its weight.
+With `--balance-hands`, each bot's share of hands is steered toward its faded weight instead
+of the configured one. `--agent-share` still divides the seats between agent bots and the
+population, so fading moves hands between bots of the same group. Each iteration's log
+entry holds the faded weights (`bot_weights`) and the averages (`bot_ema`), and
+`checkpoint.pt` keeps the averages, so a resumed run continues them. With either
+`--adaptive-bots` or `--balance-hands`, archetypes left out of `--pop-weights` take their
+default weights and are faded and balanced like the rest. Before, balancing steered only
+the archetypes listed. Every run script lists all seven or none, so none is affected.
+
+The defaults follow these bots' results. Over the last 30 iterations of the cross-hand run
+the learner won 15 bb/100 against `cfr_bot`, 37 to 91 against the population nit, regular
+and overbettor, 171 against the loose-aggressive player and 261 and 285 against the station
+and maniac. With a cap of 300, `cfr_bot` keeps 95% of its weight and the maniac drops to
+the floor. The cap of 1,000 that suits the style bots, which v6's heads-up run beat by up
+to about 940 bb/100, would leave the maniac at 72%. As for the style bots, the floor of 0.25
+keeps every bot in the draw.
+
 ## Range model
 
 `bot/nlhe/range_model.py` predicts one opponent's hole cards. Its input is the

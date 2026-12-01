@@ -125,10 +125,11 @@ unchanged architecture keep the zero-initialized widening in
 - [ ] Play the leading Chipzen bot (MCCFR with real-time search) and study the replays.
 - [ ] Heads-up opponent coverage. About 90% of heads-up training hands are against
   self-play, the policy's own past versions or `cfr_bot`. Score every training opponent
-  against v3, drop or fade (`--field-adaptive`) the ones it beats easily, and add strong
-  styled opponents built from `cfr_bot` and tilted policies: a small-ball grinder, an
-  overbet punisher, and value-heavy and bluff-heavy big-bettors. The four styled
-  opponents exist as style layers over `cfr_bot` (`field/cfr_styles.py`, README section
+  against v3, drop or fade (`--adaptive-bots`, or `--field-adaptive` for the style and SDK
+  bots) the ones it beats easily, and add strong styled opponents built from `cfr_bot` and
+  tilted policies: a small-ball grinder, an overbet punisher, and value-heavy and
+  bluff-heavy big-bettors. The four styled opponents exist as style layers over `cfr_bot`
+  (`field/cfr_styles.py`, README section
   "Styled heads-up opponents"). v3 won 51.6% to 54.9% of freezeouts against them (150
   pairs each, luck-adjusted), and none has trained a policy yet. Tilted policies were not
   built.
