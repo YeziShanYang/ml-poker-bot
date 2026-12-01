@@ -456,6 +456,90 @@ hands against 4.0, and 30 of those all-ins added at least 4 times the pot: raise
 a bet, or all-ins against a shorter stack, which the rule measures by the chips the
 opponent can match.
 
+### Styled heads-up opponents (`field/cfr_styles.py`)
+
+Most heads-up training hands come from the policy's own lineage. In the warm-start
+screening run, 39% of hands were self-play, 35% past policies and anchors and 17%
+`cfr_bot`, and at its last iteration the policy won 114 to 415 bb/100 against every
+population archetype in its mix but the regular (+39). `cfr_bot` is the only strong opponent from
+outside the lineage. Four styled versions of it add strong opponents with distinct
+habits. The punisher and the grinder are aimed at v3's all-in play: one calls big bets
+and all-ins only with hands that do well against the bettor's range, the other keeps
+pots small and folds marginal hands to big bets.
+
+Each one plays `cfr_bot`'s blueprint and river re-solve, and a style layer moves
+probability between the abstract actions before one is sampled. The layer reads what
+each action would do in chips (fold, call, a raise of x pots after calling, or all in),
+the strength of the hand and the spot: street, the size of the bet faced, effective
+stack and stack-to-pot ratio. Strength is the hand's percentile among all combos on the
+board, averaged over the next card on the flop and turn (the blueprint's own bucketing
+feature), and the starting hand's rank preflop. The river search runs 20 iterations
+instead of stopping at 85 ms, so a bot's play depends only on its seed.
+
+- `cfr_grinder` plays small ball. Bets the blueprint makes at a pot or more, and all-ins
+  while the stack-to-pot ratio is above 1.6, become its smallest bet, and a half-pot bet
+  replaces two-thirds pot. It opens to 2 big blinds, limps and defends the big blind with
+  most hands, calls small bets wider, and folds marginal hands to bets of 0.9 pot or more.
+- `cfr_punisher` answers a bet of 0.9 pot or more, an all-in or a deep preflop raise
+  costing 30% of its stack by equity: it calls when its equity against the bettor's range
+  beats the price by 3% (against an all-in or on the river), 7% on the turn or 10% on the
+  flop, and re-raises only with 82%. After the flop that range is the bettor's blueprint
+  range before the bet, cut to its strongest share for the size, plus a bluff band half
+  as wide as the population bots read into that size. The read widens when the opponent's
+  big bets have shown down weak hands. On the flop and turn it moves 45% of its betting
+  with strong hands to checks and calls.
+- `cfr_value` bets big (0.9 pot or more, 0.7 when raising) almost only with strong hands,
+  moves its strong hands to those sizes, bets medium hands small and never bets weak hands
+  big. Preflop, large opens and re-raises come from the top of its range. Its sizing
+  carries information about its hand.
+- `cfr_bluff` is polarized: strong hands bet big as in `cfr_value`, weak hands and draws
+  bet big far more often than a balanced share, and medium hands check and call. It opens
+  bigger and re-raises with a wider bluff band preflop.
+
+Results against v3 in the deployed configuration (as in `training/hu_fresh.sh`), in
+Chipzen-format duplicate freezeouts on seeds 27100 + 7919i (`sim/style_stats.py`, which
+plays `sim/match_risk.py`'s pairs and records every decision). "Plain" is `cfr_bot` with
+the styled bots' 20-iteration search and no style. Win rates are v3's, luck-adjusted, with
+95% intervals. After the flop, a big bet is at least 0.9 of the pot after calling or all
+in, and its equity is against a random hand. Strong hands are those with at least 0.8 of
+that equity on the flop and turn, not facing a big bet. CPU time was measured with the
+machine at a load of about 60.
+
+| Bot | v3 wins | Pairs | VPIP / PFR | Open (bb) | 3-bet | Bets after the flop: share, mean size, under 0.6 pot | Big bets per 100 hands: count, equity, below 0.5 | All-ins per 100 hands (deep) | Folds to big bets | Strong hands that bet | CPU ms per decision |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| v3 (against plain) | | | 74 / 41 | 2.58 | 14% | 26%, 0.75, 45% | 16.5, 0.64, 37% | 5.5 (3.0) | 64% | 55% | 12 |
+| cfr_bot | 50.5% ± 7.2 | 60 | 73 / 41 | 2.33 | 15% | 33%, 0.58, 48% | 10.0, 0.63, 37% | 4.0 (1.7) | 66% | 58% | 16 |
+| Plain | 56.1% ± 7.8 | 60 | 73 / 40 | 2.33 | 13% | 33%, 0.58, 49% | 9.9, 0.62, 41% | 4.1 (1.9) | 68% | 58% | 20 |
+| `cfr_grinder` | 51.7% ± 4.9 | 150 | 75 / 40 | 2.08 | 13% | 36%, 0.43, 91% | 3.2, 0.68, 31% | 2.1 (0.7) | 74% | 58% | 24 |
+| `cfr_punisher` | 51.6% ± 4.7 | 150 | 73 / 40 | 2.32 | 13% | 32%, 0.58, 48% | 9.9, 0.62, 39% | 4.2 (2.3) | 68% | 41% | 25 |
+| `cfr_value` | 52.7% ± 4.5 | 150 | 73 / 40 | 2.37 | 14% | 30%, 0.61, 48% | 11.0, 0.84, 6% | 3.1 (1.7) | 67% | 63% | 23 |
+| `cfr_bluff` | 54.9% ± 4.8 | 150 | 74 / 42 | 2.89 | 19% | 33%, 0.77, 35% | 21.4, 0.59, 50% | 4.1 (1.9) | 65% | 62% | 22 |
+
+Paired with plain on the first 60 seeds, v3's win rate changed by −2.2 ± 10.5 points
+against the grinder, −4.6 ± 9.8 against the punisher, −6.6 ± 9.5 against `cfr_value` and
+−3.6 ± 10.2 against `cfr_bluff`, so no style cost measurable strength. The punisher
+folds to big bets as often as plain does, but calls them with stronger hands (equity 0.79
+against 0.74) and bets strong hands before the river least often. Preflop the styles
+barely differ apart from the sizes: the grinder's VPIP is 75% against 73%. The slowest
+decisions are river searches, at most about 0.35 s of CPU time (0.6 s on the clock at
+that load), against 0.27 s for `cfr_bot`, which stops searching after 85 ms but always
+runs at least 12 iterations.
+
+The punisher went through four versions on screening seeds (31100, 40 pairs each). The
+first called big bets against the blueprint's range for the bettor's line, widened by
+how often the bettor bets big. It folded to 41% of v3's big bets, against plain's 63%,
+and v3 won 61.6% ± 9.3 of the matches. Weighting that range toward its strong part and
+adding the street margins raised its folds only to 55% (v3 54.5% ± 8.9). The blueprint's
+reach floor keeps most of a range on a line the blueprint rarely takes, which is the
+likely reason, so the size-based read above replaced it (v3 60.7% ± 8.7 with the full
+bluff band), and halving its bluff band gave the version in the table.
+
+To train against them, name the modules with the agent bots, for example
+`ppo.py --population --agent-bots cfr_bot,cfr_grinder,cfr_punisher,cfr_value,cfr_bluff
+--agent-share 0.5 --balance-hands`. They need `field/cfr_data/blueprint.npz`, as
+`cfr_bot` does. For evaluation they are `x:cfr_<style>` opponents in `sim/match_risk.py`
+and `sim/evaluate.py`. None has trained a policy yet.
+
 ## Range model
 
 `bot/nlhe/range_model.py` predicts one opponent's hole cards. Its input is the

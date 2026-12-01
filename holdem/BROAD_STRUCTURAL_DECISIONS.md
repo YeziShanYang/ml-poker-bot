@@ -127,7 +127,11 @@ unchanged architecture keep the zero-initialized widening in
   self-play, the policy's own past versions or `cfr_bot`. Score every training opponent
   against v3, drop or fade (`--field-adaptive`) the ones it beats easily, and add strong
   styled opponents built from `cfr_bot` and tilted policies: a small-ball grinder, an
-  overbet punisher, and value-heavy and bluff-heavy big-bettors.
+  overbet punisher, and value-heavy and bluff-heavy big-bettors. The four styled
+  opponents exist as style layers over `cfr_bot` (`field/cfr_styles.py`, README section
+  "Styled heads-up opponents"). v3 won 51.6% to 54.9% of freezeouts against them (150
+  pairs each, luck-adjusted), and none has trained a policy yet. Tilted policies were not
+  built.
 - [ ] An all-in rule in the action set the policy trains with: it may move in only when the
   all-in is at most about 2.5x the pot or the effective stack is at most 20 bb. Calling an
   all-in stays allowed. Test it as a second arm of the opponent-coverage run.
