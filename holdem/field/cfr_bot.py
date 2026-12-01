@@ -90,13 +90,18 @@ class CfrBot(Bot):
                 return Action.check()
             return Action.fold()
 
-    def _decide(self, state):
+    def _observe(self, state):
+        """The observation, starting fresh per-hand memory when a new hand begins."""
         o = observe(state, self.big_blind)
         key = (tuple(o.hole), getattr(state, "hand_number", 0))
         if key != self._hand:
             self._hand = key
             self._own = {}
             self._cache = {}
+        return o
+
+    def _decide(self, state):
+        o = self._observe(state)
         n_active = len(o.active)
         hu_table = o.n_seats == 2
         if (o.street == 0 and hu_table) or (o.street > 0 and n_active == 2):
@@ -131,12 +136,24 @@ class CfrBot(Bot):
             if res is not None:
                 self.stats["search"] += 1
                 return res
+        got = self._policy(state, o, roles)
+        if got is None:
+            return None
+        node, p = got
+        a = int(self.np_rng.choice(len(p), p=p))
+        self._own[len(state.action_history)] = a
+        self.stats["bp"] += 1
+        return self._to_real(state, o, tree.labels[node][a], tree.fracs[node][a])
+
+    def _policy(self, state, o, roles):
+        """(node, probability of each of its actions) from the blueprint for this decision,
+        after the floor; None when the history left the tree or the row was never trained."""
+        tree = self.S["tree"]
         node, ok = self._walk(state, o, roles)
         if not ok or node is None or tree.kind[node] != roles[o.seat]:
             self.stats["off"] += 1
             return None
-        bucket = self._bucket(o)
-        row = tree.base[node] + bucket
+        row = tree.base[node] + self._bucket(o)
         if not self.S["seen"][row]:
             return None
         na = tree.nact[node]
@@ -144,11 +161,28 @@ class CfrBot(Bot):
         p[p < self.floor] = 0.0
         if p.sum() <= 0:
             return None
-        p /= p.sum()
-        a = int(self.np_rng.choice(na, p=p))
-        self._own[len(state.action_history)] = a
-        self.stats["bp"] += 1
-        return self._to_real(state, o, tree.labels[node][a], tree.fracs[node][a])
+        return node, p / p.sum()
+
+    def action_probs(self, state):
+        """The blueprint's probability of each real action at a heads-up decision, as
+        [(Action, probability)], or None where the bot would not play the blueprint (the
+        river search, multiway pots, off the tree). Draws no random numbers, so measuring
+        does not change later decisions."""
+        o = self._observe(state)
+        if not ((o.street == 0 and o.n_seats == 2) or (o.street > 0 and len(o.active) == 2)):
+            return None
+        if self.search and o.street == 3 and o.n_seats == 2:
+            return None
+        roles = self._roles(o)
+        if roles is None or o.seat not in roles:
+            return None
+        got = self._policy(state, o, roles)
+        if got is None:
+            return None
+        node, p = got
+        tree = self.S["tree"]
+        return [(self._to_real(state, o, tree.labels[node][a], tree.fracs[node][a]), float(p[a]))
+                for a in range(len(p)) if p[a] > 0]
 
     def _street_geometry(self, o, street):
         """Real pot and chips behind at the start of `street`, for the two active seats."""
