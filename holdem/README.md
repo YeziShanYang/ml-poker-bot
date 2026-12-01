@@ -548,8 +548,9 @@ opponents in the hand but not the per-seat rows the learner gets, so every polic
 per-seat inputs saw a no-history opponent in every hand: v5, which has a block per opponent
 seat in its state vector, and the seat-token policies (v6 heads-up, the base-bb and
 cross-hand finals, and the learner's own snapshots in v6 and later runs). Every pool seat also
-read ranges with the run's range model, which for v3 and the league policies is not the
-model they were trained with.
+read ranges with the run's range model. In the v6 heads-up and `hu_fresh.sh` runs that was
+the v6 heads-up model, while v3, v5 and the league policies were trained with
+`bot/models/range.npz`.
 
 Now each policy seat gets the inputs the learner gets, from its own seat: the mean
 tendencies of the opponents in the hand and the tracker's row for each other seat. Tendency
