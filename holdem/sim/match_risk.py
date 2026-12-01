@@ -29,10 +29,15 @@ optionally labelled (`v2=policy:runs/v2/policy_0150.npz`). Pool policies read ra
 (`opponent_style`: VPIP, preflop raises, postflop aggression, shoves, bet sizes and the
 strength behind its bets of a pot or more), reported in a table with the match length.
 
+The bot under test is the transformer bot unless `--hero` names a field bot instead
+(`--hero x:cfr_bot`). Blinds stay at 5/10 unless `--levels chipzen`, which raises them
+every 20 hands as Chipzen freezeouts do (`sim.harness.CHIPZEN_LEVELS`).
+
     python holdem/sim/match_risk.py --pairs 200 --out risk.json
     python holdem/sim/match_risk.py --load risk.json
     python holdem/sim/match_risk.py --compare new.json base.json   # paired by seed
     python holdem/sim/match_risk.py --opponents v2=policy:v2.npz,pop:reg,agent:cfr_bot --opponent-stats
+    python holdem/sim/match_risk.py --hero x:cfr_bot --opponents x:cfr_bot100 --levels chipzen --pairs 300
 """
 
 import argparse
@@ -318,9 +323,11 @@ def style_rates(styles):
 
 
 def run_pair(job):
-    hero, opponent, seed = job
+    hero, opponent, seed = job[:3]
+    levels = job[3] if len(job) > 3 else "fixed"
     from sim.evaluate import _bot_factory
-    from sim.harness import play_match
+    from sim.harness import CHIPZEN_LEVEL_HANDS, CHIPZEN_LEVELS, play_match
+    blinds = {"escalate_every": CHIPZEN_LEVEL_HANDS, "levels": CHIPZEN_LEVELS} if levels == "chipzen" else {}
     make_hero = _bot_factory(hero, seed)
     if opponent["kind"] == "train":
         from sim.training_opponents import factory
@@ -332,7 +339,8 @@ def run_pair(job):
         hero_bot = make_hero()
         marks = track_veto_counts(hero_bot)
         bots = [hero_bot, make_opp()] if hero_seat == 0 else [make_opp(), hero_bot]
-        m = play_match(bots, seed=seed, starting_stack=STARTING_STACK, max_hands=1000, first_dealer=0, record=True)
+        m = play_match(bots, seed=seed, starting_stack=STARTING_STACK, max_hands=1000, first_dealer=0, record=True,
+                       **blinds)
         out.append(match_summary(m, hero_seat))
         out[-1]["depth"] = depth_summary(m, hero_seat, marks, veto_counts(hero_bot))
         if opponent.get("stats"):
@@ -559,6 +567,10 @@ def main():
                     help="share of extreme personalities for tilted: opponents (default: training's 0.25)")
     ap.add_argument("--opponent-stats", action="store_true",
                     help="also record and report the opponent's style (VPIP, aggression, shoves, big-bet strength)")
+    ap.add_argument("--hero", default=None,
+                    help="a field bot name to test instead of the transformer bot (e.g. x:cfr_bot)")
+    ap.add_argument("--levels", choices=("fixed", "chipzen"), default="fixed",
+                    help="blinds fixed at 5/10, or raised every 20 hands on Chipzen's levels")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=3100)
     ap.add_argument("--out", default=None)
@@ -573,13 +585,15 @@ def main():
                 "guards": args.guards, "raise_prior": args.raise_prior,
                 "equity_samples": args.equity_samples or None, "models": args.models,
                 "tendency_inputs": not args.default_tendencies, "allin_rule": args.allin_rule}
+        if args.hero:
+            hero = {"kind": "field", "name": args.hero}
         jobs, specs = [], []
         pool_range = None if args.pool_range_model == "none" else args.pool_range_model
         for name in args.opponents.split(","):
             spec = opponent_spec(name, pool_range, args.tilt_extreme, args.opponent_stats)
             specs.append(spec)
             n = args.pairs or max(1, round(args.pairs_scale * {**DEFAULT_PAIRS, **EXTRA_PAIRS}.get(name, 200)))
-            jobs += [(hero, spec, args.seed + 7919 * i) for i in range(n)]
+            jobs += [(hero, spec, args.seed + 7919 * i, args.levels) for i in range(n)]
         with mp.get_context("spawn").Pool(args.workers) as pool:
             results = pool.map(run_pair, jobs, chunksize=1)
         if args.out:
@@ -590,7 +604,8 @@ def main():
                     "guards": args.guards, "raise_prior": args.raise_prior,
                     "equity_samples": args.equity_samples,
                     "models": args.models,
-                    "default_tendencies": args.default_tendencies, "allin_rule": args.allin_rule}
+                    "default_tendencies": args.default_tendencies, "allin_rule": args.allin_rule,
+                    "hero": args.hero, "levels": args.levels}
             if any(s["kind"] == "train" for s in specs) or args.opponent_stats:  # absent from older files
                 meta["opponent_specs"] = specs
             Path(args.out).write_text(json.dumps({**meta, "results": results,

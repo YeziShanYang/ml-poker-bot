@@ -10,7 +10,7 @@ spots through the engine and the SDK's `GameState`, with both stacks at that dep
 Shares are weighted by how often each class is dealt. `--bot cfr_bot` plays the
 blueprint nearest each depth, `cfr_bot100` its 100 bb blueprint at every depth (as it
 played before the other depths); both read the blueprint data from $CFR_BOT_DATA or
-field/cfr_data. For these two the probabilities are the blueprint's own
+field/cfr_data ($CFR_BOT100_DATA, when set, for cfr_bot100). For these two the probabilities are the blueprint's own
 (`CfrBot.action_probs`); other bots, such as the styled ones (`x:cfr_punisher`), are
 sampled with `--samples` decisions per class.
 
@@ -93,9 +93,11 @@ def probs(bot, state, round_start, samples):
 def make_bot(name, seed=0):
     """(bot, whether its blueprint probabilities are its real ones). A styled bot reweights
     the blueprint after `action_probs`, so it is sampled instead."""
-    from field import cfr_bot
-    if name in ("cfr_bot", "x:cfr_bot", "cfr_bot100", "x:cfr_bot100"):
-        return cfr_bot.make(seed=seed, search=False, depths=not name.endswith("100")), True
+    from field import cfr_bot, cfr_bot100
+    if name in ("cfr_bot", "x:cfr_bot"):
+        return cfr_bot.make(seed=seed, search=False), True
+    if name in ("cfr_bot100", "x:cfr_bot100"):
+        return cfr_bot100.make(seed=seed, search=False), True
     from field.styles import make
     bot = make(name, seed)
     return bot, type(bot) is cfr_bot.CfrBot

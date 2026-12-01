@@ -540,6 +540,15 @@ To train against them, name the modules with the agent bots, for example
 `cfr_bot` does. For evaluation they are `x:cfr_<style>` opponents in `sim/match_risk.py`
 and `sim/evaluate.py`. None has trained a policy yet.
 
+Blueprints trained at other stack depths (`cfr_train.py --stack 20` writes
+`cfr_data/blueprint_s020.npz`) are picked up by `cfr_bot` and the styled bots: each hand
+they play the blueprint nearest, in log terms, to the effective stack at the start of
+the hand. Without them, or with `CFR_BOT_DEPTHS=0`, every depth plays the 100 bb
+blueprint. `x:cfr_bot100` is `cfr_bot` held to the 100 bb blueprint, for comparisons.
+`sim/cfr_shortstack.py` measures short-stack preflop play against the jam/fold
+equilibrium. `field/train_depths.sh` trains a set of depths, then runs that measurement
+and `cfr_bot` against `x:cfr_bot100` in `sim/match_risk.py` freezeouts.
+
 ### Pool seats (`ppo.py --pool-anchors`)
 
 Until 2026-11-30, pool seats (the learner's snapshots and the `--pool-anchors` policies)
