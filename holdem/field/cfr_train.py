@@ -1,4 +1,4 @@
-"""MCCFR blueprint trainer for heads-up no-limit hold'em at 100 big blinds.
+"""MCCFR blueprint trainer for heads-up no-limit hold'em at a fixed stack depth.
 
 The abstract game
   cards    preflop: the 169 hand classes. Flop and turn: k-means buckets of
@@ -18,9 +18,18 @@ the algorithm
   adds per-bucket regrets. Discounted CFR weighting (alpha 1.5, beta 0, gamma 2).
   Worker processes each handle a batch per iteration; their regret deltas are
   summed.
+stack depth
+  Both players start with --stack big blinds (default 100). The pot grid runs up to
+  twice the stack, so a tree at another depth has its own street roots. The 100 bb
+  blueprint is written to cfr_data/blueprint.npz, any other depth to
+  cfr_data/blueprint_s<bb>.npz (blueprint_s020.npz at 20 bb), with a checkpoint and a
+  card pool of its own under the scratch directory unless --ckpt and --pool name them.
+  The pool depends only on the cards and the bucket count, so depths can share one
+  that is already built.
 
     python holdem/field/cfr_train.py --hours 1.5 --workers 2
     python holdem/field/cfr_train.py --resume   # continue from the checkpoint
+    python holdem/field/cfr_train.py --stack 20 --hours 0.5 --workers 4
 """
 
 import argparse
@@ -66,16 +75,29 @@ FRACS = (
 MAX_RAISES = (4, 3, 3, 3)
 SNAP = 0.7  # a raise to at least this share of the stack behind becomes all-in
 
-GRID = np.array([2.0 * 1.12 ** i for i in range(46) if 2.0 * 1.12 ** i < 192] + [200.0])
+def make_grid(stack):
+    """Street-start pot bins for a tree at `stack` big blinds: geometric steps of 12% from
+    2 bb up to 96% of the largest pot, then the largest pot (both stacks in)."""
+    top = 2.0 * stack
+    return np.array([2.0 * 1.12 ** i for i in range(200) if 2.0 * 1.12 ** i < 0.96 * top] + [top])
 
 
-def bin_pot(pot):
-    return int(np.argmin(np.abs(np.log(max(pot, 1e-6) / GRID))))
+GRID = make_grid(STACK)
 
 
-def pot_from_spr(spr):
-    """Pot at 100 bb with the same stack-to-pot ratio: (100 - p/2)/p = spr."""
-    return STACK * 2 / (2 * max(spr, 0.0) + 1.0)
+def bin_pot(pot, grid=None):
+    g = GRID if grid is None else grid
+    return int(np.argmin(np.abs(np.log(max(pot, 1e-6) / g))))
+
+
+def pot_from_spr(spr, stack=STACK):
+    """Pot at `stack` bb with the same stack-to-pot ratio: (stack - p/2)/p = spr."""
+    return stack * 2 / (2 * max(spr, 0.0) + 1.0)
+
+
+def depth_tag(stack):
+    """File-name tag of a depth: 's020' for 20 big blinds."""
+    return f"s{int(round(stack)):03d}"
 
 
 # ------------------------------------------------------------------ card features
@@ -288,12 +310,17 @@ class Tree:
     big blind. Kinds: 0/1 a decision by that player, 2 fold, 3 showdown, 4 street end."""
 
     def __init__(self, stack=STACK):
-        self.S = stack
+        self.S = float(stack)
+        self.grid = make_grid(self.S)
         self.kind, self.street, self.children, self.const, self.link = [], [], [], [], []
         self.labels, self.fracs = [], []
         self.roots = {}
         self.root = self.expand(0, 0.0, stack, (0.5, 1.0), 0, 0, 1.0, 0)
         self._finish()
+
+    def bin_pot(self, pot):
+        """Index of the street-start pot bin nearest to `pot` (in log terms)."""
+        return bin_pot(pot, self.grid)
 
     def new(self, kind, street, const=0.0, link=-1):
         self.kind.append(kind); self.street.append(street); self.children.append([])
@@ -305,14 +332,14 @@ class Tree:
         if street == 3:
             return self.new(3, street, const=sunk + contrib)
         pot = 2 * (sunk + contrib)
-        nxt = bin_pot(pot)
-        if GRID[nxt] >= 199.9:
-            return self.new(3, street, const=STACK)
+        nxt = self.bin_pot(pot)
+        if self.grid[nxt] >= 2 * self.S - 0.1:
+            return self.new(3, street, const=self.S)
         key = (street + 1, nxt)
         if key not in self.roots:
             self.roots[key] = -1  # placeholder against re-entry
-            s2 = GRID[nxt] / 2
-            self.roots[key] = self.expand(street + 1, s2, STACK - s2, (0.0, 0.0), 1, 0, 1.0, 0)
+            s2 = self.grid[nxt] / 2
+            self.roots[key] = self.expand(street + 1, s2, self.S - s2, (0.0, 0.0), 1, 0, 1.0, 0)
         return self.new(4, street, link=self.roots[key])
 
     def expand(self, street, sunk, behind, b, actor, k, last_inc, nacts):
@@ -542,10 +569,10 @@ def exploitability(tree, sig, pool, rng, nd=20000):
 _W = {}
 
 
-def _init_worker(pool_path, k=80):
+def _init_worker(pool_path, k=80, stack=STACK):
     configure(k)
     _W["pool"] = Pool(pool_path)
-    _W["tree"] = Tree()
+    _W["tree"] = Tree(stack=stack)
 
 
 def _work(args):
@@ -564,7 +591,7 @@ def save_blueprint(tree, ssum, t, path, bk=None):
         seen[tree.base[i]:tree.base[i] + nb] = ssum[tree.base[i]:tree.base[i] + nb, :na].sum(1) > 0
     extra = {} if bk is None else {"flop": bk.c[1], "turn": bk.c[2]}
     np.savez_compressed(path, table=table, seen=seen, iters=t, n_nodes=tree.n, n_info=tree.n_info,
-                        k=K_FLOP, **extra)
+                        k=K_FLOP, stack=tree.S, **extra)
 
 
 def main():
@@ -574,35 +601,47 @@ def main():
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--batch", type=int, default=2048, help="deals per worker per iteration")
     ap.add_argument("--resume", action="store_true")
-    ap.add_argument("--pool", default=str(SCRATCH / "pool.npz"))
+    ap.add_argument("--stack", type=float, default=STACK, help="stack depth in big blinds")
+    ap.add_argument("--scratch", default=str(SCRATCH), help="directory for the default pool and checkpoint")
+    ap.add_argument("--pool", default=None, help="card pool (default: <scratch>/pool.npz, pool_s<bb>.npz off 100 bb)")
     ap.add_argument("--pool-flops", type=int, default=3000)
-    ap.add_argument("--ckpt", default=str(SCRATCH / "ckpt.npz"))
-    ap.add_argument("--out", default=str(DATA / "blueprint.npz"))
+    ap.add_argument("--ckpt", default=None, help="checkpoint (default: <scratch>/ckpt.npz, ckpt_s<bb>.npz off 100 bb)")
+    ap.add_argument("--out", default=None,
+                    help="blueprint (default: cfr_data/blueprint.npz, blueprint_s<bb>.npz off 100 bb)")
     ap.add_argument("--save-every", type=int, default=100)
     ap.add_argument("--eval-every", type=int, default=0)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--buckets", type=int, default=80, help="buckets per postflop street")
     args = ap.parse_args()
     configure(args.buckets)
-    DATA.mkdir(exist_ok=True); SCRATCH.mkdir(parents=True, exist_ok=True)
+    scratch = Path(args.scratch)
+    main_depth = abs(args.stack - STACK) < 1e-9
+    suffix = "" if main_depth else "_" + depth_tag(args.stack)
+    args.pool = args.pool or str(scratch / f"pool{suffix}.npz")
+    args.ckpt = args.ckpt or str(scratch / f"ckpt{suffix}.npz")
+    args.out = args.out or str(DATA / f"blueprint{suffix}.npz")
+    for d in (Path(args.pool).parent, Path(args.ckpt).parent, Path(args.out).parent):
+        d.mkdir(parents=True, exist_ok=True)
     bpath = Path(args.pool).with_suffix(".buckets.npz")
     if not Path(args.pool).exists():
         print("building card pool", flush=True)
         build_pool(args.pool, flops=args.pool_flops, bucket_path=bpath)
     pool = Pool(args.pool)
     bk = Buckets.load(bpath) if bpath.exists() else Buckets.load(DATA / "buckets.npz")
-    tree = Tree()
-    print(f"tree: {tree.n} nodes, {tree.n_info} infosets", flush=True)
+    tree = Tree(stack=args.stack)
+    print(f"tree at {tree.S:g} bb: {tree.n} nodes, {tree.n_info} infosets", flush=True)
     reg = np.zeros((tree.n_info, AMAX)); ssum = np.zeros((tree.n_info, AMAX)); t = 0
     if args.resume and Path(args.ckpt).exists():
         z = np.load(args.ckpt)
+        if z["reg"].shape != reg.shape or ("stack" in z.files and abs(float(z["stack"]) - tree.S) > 1e-9):
+            raise SystemExit(f"checkpoint {args.ckpt} is for another tree or stack depth")
         reg, ssum, t = z["reg"], z["ssum"], int(z["t"])
         print(f"resumed at iteration {t}", flush=True)
     rng = np.random.default_rng(args.seed + 17 * t)
     pool_mp = None
     if args.workers > 1:
         import multiprocessing as mp
-        pool_mp = mp.get_context("spawn").Pool(args.workers, _init_worker, (args.pool, args.buckets))
+        pool_mp = mp.get_context("spawn").Pool(args.workers, _init_worker, (args.pool, args.buckets, args.stack))
     t_start = time.time()
     t_end = t_start + args.hours * 3600
     stop_at = t + args.iters if args.iters else None
@@ -637,9 +676,9 @@ def main():
                 print(f"  strategy change since last eval (reach-weighted L1) {float((d * w[:, 0]).sum() / w.sum()):.4f}", flush=True)
             prev = sig_flat(tree, sig)
         if t % args.save_every == 0:
-            np.savez(args.ckpt, reg=reg, ssum=ssum, t=t)
+            np.savez(args.ckpt, reg=reg, ssum=ssum, t=t, stack=tree.S)
             save_blueprint(tree, ssum, t, args.out, bk)
-    np.savez(args.ckpt, reg=reg, ssum=ssum, t=t)
+    np.savez(args.ckpt, reg=reg, ssum=ssum, t=t, stack=tree.S)
     save_blueprint(tree, ssum, t, args.out, bk)
     print(f"done: {t} iterations", flush=True)
 
