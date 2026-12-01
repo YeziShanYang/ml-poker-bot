@@ -5,9 +5,10 @@ builds them with the evaluation defaults measures a slightly different opponent:
 
 - Pool policies (past checkpoints and anchors) are not `TransformerBot`s. Each decision
   uses training's 64 equity deals drawn from one generator; the opponent's mean match
-  tendencies but no per-seat tendency rows (the rollout passes `seats=None` for pool
-  seats); range reads from the run's range model, with a read calibrator and match memory
-  and no 4-bet prior; and an action sampled from the full softmax, with no pruning of rare
+  tendencies and one tendency row per other seat, as the rollout gives every policy seat;
+  range reads from the range model the rollout gives that pool policy (the run's, or an
+  anchor's own), with a read calibrator and match memory and no 4-bet prior; and an
+  action sampled from the full softmax, with no pruning of rare
   actions, restricted by the all-in rule its weights were trained with, if any. No river
   solver and no all-in veto. With `tilted:`, a personality is drawn once
   per match as `selfplay.sample_tilt` draws it for a session.
@@ -94,7 +95,8 @@ class TrainingHooks(Bot):
 class PoolPolicyBot(Bot):
     """A policy file played as a pool seat in `selfplay.rollout` (see the module docstring).
 
-    `range_model`: path of the run's range model, or None for no range reads. `tilt`:
+    `range_model`: path of the range model the seat reads with in training (the run's, or an
+    anchor's own), or None for no range reads. `tilt`:
     (fold, aggression, honesty, sizing) logit offsets as `selfplay.sample_tilt` returns
     them, or None."""
 
@@ -172,7 +174,8 @@ class PoolPolicyBot(Bot):
         o = observe(state, self._bb(state))
         eq = F.equity_batch([F.equity_request(o)], tables(), self.rng)[0]
         opponent = self.tracker.features(opponents_in_hand(o))
-        enc = F.encode(o, eq[0], eq[1], opponent, seats=None)
+        enc = F.encode(o, eq[0], eq[1], opponent,
+                       seats=self.tracker.seat_rows([s for s in o.live if s != o.seat]))
         if self.range_model is not None:
             ranges, read = read_batch(self.range_model, [(o, enc, self.memory.tokens, self.calibrator)],
                                       self.rng)[0]

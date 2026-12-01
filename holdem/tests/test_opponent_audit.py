@@ -95,6 +95,24 @@ def test_pool_policy_plays_legal_repeatable_matches():
     assert a["stacks"] == b["stacks"] and a["hands"] == b["hands"]  # one seeded stream per bot
 
 
+def test_pool_policy_encodes_per_seat_rows(monkeypatch):
+    """Like a pool seat in the rollout, the bot passes the tracker's row for each other seat."""
+    from nlhe import features as F
+
+    seen = []
+    original = F.encode
+
+    def encode(*args, **kwargs):
+        seen.append(kwargs.get("seats"))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(F, "encode", encode)
+    bots = [build({"spec": f"policy:{POLICY}", "range_model": None}, 21), build({"spec": "pop:reg"}, 22)]
+    play_match(bots, seed=9, starting_stack=1000, max_hands=15, first_dealer=0)
+    assert seen and all(rows is not None and set(rows) == {1} for rows in seen)
+    assert not np.allclose(seen[-1][1], F.DEFAULT_SEAT_STATS)
+
+
 def test_pool_policy_reads_ranges_and_tilts():
     """A postflop decision gets the range read only with a range model; a tilt moves the mix."""
     from chipzen import GameState

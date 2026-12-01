@@ -13,6 +13,10 @@ so the learner, its pool snapshots and the deployed bot all sample from that act
 while anchors and other policies trained without it play the full set. A run resumed or
 started from weights with the rule keeps it unless the flag says otherwise ("off").
 
+Each `--pool-anchors` entry may name the range model that policy was trained with
+(`policy.npz@range.npz`); without one it reads ranges with the run's `--range-model`, as the
+learner's snapshots do.
+
     python holdem/training/ppo.py --out holdem/training/runs/v1 --iters 200
 """
 
@@ -238,6 +242,23 @@ def parse_weights(text, default=1.0):
     return {kv.split("=")[0]: float(kv.split("=")[1]) if "=" in kv else default for kv in text.split(",")}
 
 
+def parse_anchors(text):
+    """[(policy path, range-model path or None)] from --pool-anchors "a.npz@ra.npz,b.npz"."""
+    out = []
+    for item in text.split(",") if text else []:
+        path, _, range_path = item.partition("@")
+        out.append((path, range_path or None))
+    return out
+
+
+def anchor_range_models(picked, n_chosen, anchor_ranges):
+    """The rollout's `pool_range_models` for one iteration's pool draw (`draw_pool` puts the
+    anchors `picked` first, then snapshots): each anchor's own range-model bytes or None, and
+    None for snapshots, which read with the run's model. None when no entry has its own."""
+    own = [anchor_ranges[i] for i in picked] + [None] * (n_chosen - len(picked))
+    return own if any(r is not None for r in own) else None
+
+
 def rollout_cfg(args, range_bytes=None, phh_bytes=None, field_weights=None, pop_weights=None, agent_bots=None):
     """The rollout config (`selfplay.DEFAULT_CFG` keys) for the flags of `add_rollout_args`."""
     return {"tables": args.tables, "p_self": args.p_self, "p_pool": args.p_pool,
@@ -335,7 +356,8 @@ def main():
                     help="comma-separated policy .npz files that start the opponent pool")
     ap.add_argument("--pool-anchors", default=None,
                     help="comma-separated policy .npz files that stay available for the whole run; "
-                         "snapshots never evict them (see --anchor-picks)")
+                         "snapshots never evict them (see --anchor-picks). policy.npz@range.npz plays one "
+                         "with its own range model; without @ it uses --range-model")
     ap.add_argument("--anchor-picks", type=int, default=2,
                     help="with --pool-anchors: how many of the 4 pool opponents drawn each iteration are anchors")
     ap.add_argument("--field-adaptive", action="store_true",
@@ -405,7 +427,9 @@ def main():
         load_widened(model, state)
     if args.pool_init:
         pool = [Path(f).read_bytes() for f in args.pool_init.split(",")] + pool
-    anchors = [Path(f).read_bytes() for f in args.pool_anchors.split(",")] if args.pool_anchors else []
+    anchor_specs = parse_anchors(args.pool_anchors)
+    anchors = [Path(f).read_bytes() for f, _ in anchor_specs]
+    anchor_ranges = [Path(r).read_bytes() if r else None for _, r in anchor_specs]
     anchor_names = args.pool_anchors.split(",") if args.pool_anchors else []
     frozen = None
     if args.frozen_opponents:
@@ -457,6 +481,7 @@ def main():
                        if pop_weights else None)
             agents_now = {k: w * balance.get(k, 1.0) for k, w in agent_bots.items()} if agent_bots else None
             cfg = rollout_cfg(args, range_bytes, phh_bytes, field_weights, pop_now, agents_now)
+            cfg["pool_range_models"] = anchor_range_models(picked, len(chosen), anchor_ranges)
             jobs = [(weights, chosen, int(rng.integers(2**31)), args.samples, cfg)
                     for _ in range(args.workers)]
             results = workers.map(rollout, jobs)

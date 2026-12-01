@@ -540,6 +540,31 @@ To train against them, name the modules with the agent bots, for example
 `cfr_bot` does. For evaluation they are `x:cfr_<style>` opponents in `sim/match_risk.py`
 and `sim/evaluate.py`. None has trained a policy yet.
 
+### Pool seats (`ppo.py --pool-anchors`)
+
+Until 2026-11-30, pool seats (the learner's snapshots and the `--pool-anchors` policies)
+played below their deployed strength. The rollout gave them the mean tendencies of the
+opponents in the hand but not the per-seat rows the learner gets, so every policy that reads
+per-seat inputs saw a no-history opponent in every hand: v5, which has a block per opponent
+seat in its state vector, and the seat-token policies (v6 heads-up, the base-bb and
+cross-hand finals, and the learner's own snapshots in v6 and later runs). Every pool seat also
+read ranges with the run's range model, which for v3 and the league policies is not the
+model they were trained with.
+
+Now each policy seat gets the inputs the learner gets, from its own seat: the mean
+tendencies of the opponents in the hand and the tracker's row for each other seat. Tendency
+dropout and noise still apply only to the learner. An anchor can name its own range model,
+`--pool-anchors policy.npz@range.npz,...`. Anchors without one, and every snapshot, read with
+the run's `--range-model` as before. Sampling, tilts and the absence of the all-in veto are
+unchanged, and `sim/training_opponents.py` builds pool policies the same way.
+
+Existing scripts run as they are. Their anchors name no range model, so the per-seat rows
+are the only change, and they change how v5, the seat-token policies and the learner's
+snapshots play wherever a run has a pool (`v6.sh`, `hu_fresh.sh`, `train_range.py --pool`
+and `distill.py --pool-init`). v3 (55 state inputs) and the league policies (63) stop reading
+before the per-seat block and play as before. The opponent audit in
+`training/runs/opponent_audit` built pool policies the old way.
+
 ## Range model
 
 `bot/nlhe/range_model.py` predicts one opponent's hole cards. Its input is the

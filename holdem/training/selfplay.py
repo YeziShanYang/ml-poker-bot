@@ -34,6 +34,12 @@ Decisions go through the production path: the engine's wire payload, the SDK's
 `GameState.from_turn_request`, `nlhe.obs.observe`, `nlhe.features.encode` and the
 NumPy transformer, batched across tables. Actions are sampled from the policy.
 
+Past-checkpoint seats see the table as the learner does: the mean tendencies of the
+opponents in the hand and one tendency row per other seat (`Tracker.seat_rows`, from that
+seat's point of view), which policies with per-seat inputs or seat tokens read. They read
+ranges with the run's range model unless `pool_range_models` gives a pool entry its own,
+the model that policy was trained and deployed with.
+
 With `tilt`, each past-checkpoint opponent gets a personality fixed for the session:
 logit offsets on folding and on aggression, an honesty term that ties aggression to
 hand strength (negative: bluff-heavy; positive: bets only good hands) and a sizing
@@ -118,6 +124,7 @@ DEFAULT_CFG = {
     "small_blind": 5, "big_blind": 10,
     "tilt": False, "record_range": False,
     "range_model": None,  # bytes of a range-model .npz: adds range-read features heads-up
+    "pool_range_models": None,  # per pool policy: its own range-model bytes, or None for range_model
     "record_query": False,  # also store hand-query inputs and the full action distribution
     "field_weights": None,  # {field bot name: sampling weight}; None draws them uniformly
     "privileged": False,  # baseline from the privileged value head (weights must have one)
@@ -543,7 +550,8 @@ class Session:
                 from nlhe.opponents import N_FEATURES
                 sd = cfg.get("tendency_noise_sd", 0.6)
                 self.views[s] = {t: rng.normal(0, sd, N_FEATURES - 1) for t in range(n) if t != s}
-        keep_memory = cfg.get("record_range") or cfg.get("range_model") is not None
+        keep_memory = (cfg.get("record_range") or cfg.get("range_model") is not None
+                       or any(b is not None for b in cfg.get("pool_range_models") or ()))
         self.memory = MatchMemory(tables().preflop) if keep_memory else None
         self.calibrators = {}  # observer seat -> ReadCalibrator, as each bot keeps its own
         self.tracker = Tracker()
@@ -704,6 +712,24 @@ def load_model(weights):
     return QueryModel(io.BytesIO(weights)) if "hcard_w" in files else Transformer(io.BytesIO(weights))
 
 
+def pool_range_models(cfg, n_pool, run_model):
+    """The range model each of the `n_pool` pool policies reads with: its entry in
+    `cfg["pool_range_models"]` (range-model bytes) or, for None or a missing entry, the run's
+    `run_model` (None: no range reads)."""
+    own = list(cfg.get("pool_range_models") or ())[:n_pool]
+    own += [None] * (n_pool - len(own))
+    loaded = {}
+    out = []
+    for b in own:
+        if b is None or b == cfg.get("range_model"):
+            out.append(run_model)
+            continue
+        if b not in loaded:
+            loaded[b] = RangeModel(io.BytesIO(b))
+        out.append(loaded[b])
+    return out
+
+
 TRANSFORMER_INPUTS = ("cards", "numeric", "actions", "action_valid")
 QUERY_INPUTS = ("board", "pub", "actions", "action_valid", "hand_cards", "hand_feats")
 
@@ -735,6 +761,7 @@ def rollout(job):
     learner = load_model(weights)
     pool = [load_model(w) for w in pool_weights]
     range_model = RangeModel(io.BytesIO(cfg["range_model"])) if cfg.get("range_model") else None
+    pool_range = pool_range_models(cfg, len(pool), range_model)
     privileged = bool(cfg.get("privileged"))
     if privileged and not getattr(learner, "privileged", False):
         raise ValueError("privileged rollouts need weights with a privileged value head")
@@ -803,24 +830,30 @@ def rollout(job):
                                              dealer_seat=hand.dealer)
             obs.append(observe(gs, sess.bb))
         eq = F.equity_batch([F.equity_request(o) for o in obs], tables(), rng)
-        views = [learner_view(sess.tracker, o, sess.views.get(sess.hand.actor))
-                 if sess.agents[sess.hand.actor][0] == "L" else
-                 (sess.tracker.features(opponents_in_hand(o)), None) for o, sess in zip(obs, pending)]
+        # Every policy seat gets the mean tendencies and per-seat rows from its own point of
+        # view; only learner seats have a degraded view (pool seats have no entry in sess.views).
+        views = [learner_view(sess.tracker, o, sess.views.get(sess.hand.actor)) for o, sess in zip(obs, pending)]
         enc_opp = [v[0] for v in views]
         enc = [F.encode(o, e[0], e[1], v[0], seats=v[1]) for o, e, v in zip(obs, eq, views)]
-        if range_model is not None:
-            users = [j for j, sess in enumerate(pending) if sess.agents[sess.hand.actor][0] != "B"]
-            if users:
-                items = []
-                for j in users:
-                    sess = pending[j]
-                    cal = sess.calibrators.setdefault(sess.hand.actor, ReadCalibrator())
-                    items.append((obs[j], enc[j], sess.memory.tokens, cal))
-                results = read_batch(range_model, items, rng)
-                for j, (ranges, read) in zip(users, results):
-                    if read is not None:
-                        F.set_read(enc[j][1], enc[j][1][27], read)
-                        F.set_seat_ranges(enc[j][1], obs[j], ranges, tables().preflop[:, 0])
+        readers = {}  # range model -> the decisions it reads for (the learner's: the run's model)
+        for j, sess in enumerate(pending):
+            kind, ref = sess.agents[sess.hand.actor]
+            model_r = range_model if kind == "L" else pool_range[ref % len(pool)]
+            if model_r is not None:
+                readers.setdefault(id(model_r), (model_r, []))[1].append(j)
+        for model_r, users in readers.values():
+            items = []
+            for j in users:
+                sess = pending[j]
+                if sess.memory is None:  # a persisted table from before any range model was in use
+                    sess.memory = MatchMemory(tables().preflop)
+                cal = sess.calibrators.setdefault(sess.hand.actor, ReadCalibrator())
+                items.append((obs[j], enc[j], sess.memory.tokens, cal))
+            results = read_batch(model_r, items, rng)
+            for j, (ranges, read) in zip(users, results):
+                if read is not None:
+                    F.set_read(enc[j][1], enc[j][1][27], read)
+                    F.set_seat_ranges(enc[j][1], obs[j], ranges, tables().preflop[:, 0])
         groups = {}
         for j, sess in enumerate(pending):
             kind, ref = sess.agents[sess.hand.actor]
