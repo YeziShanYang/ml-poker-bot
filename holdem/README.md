@@ -571,17 +571,21 @@ before the per-seat block and play as before. The opponent audit in
 `--field-adaptive` fades only the style and SDK bots. `--adaptive-bots CAP,FLOOR` (the bare
 flag means 300,0.25) does the same for the population archetypes and agent bots. Each
 iteration, a bot's configured weight is multiplied by max(FLOOR, 1 − clip(ema / CAP, 0, 1)),
-where ema is a moving average (decay `--field-decay`, 0.9) of the learner's training result
-against that bot in bb/100, taken from the per-opponent results that `log.jsonl` records.
-Only heads-up tables credit a single bot, and a bot with no result yet keeps its weight.
-With `--balance-hands`, each bot's share of hands is steered toward its faded weight instead
-of the configured one. `--agent-share` still divides the seats between agent bots and the
-population, so fading moves hands between bots of the same group. Each iteration's log
-entry holds the faded weights (`bot_weights`) and the averages (`bot_ema`), and
-`checkpoint.pt` keeps the averages, so a resumed run continues them. With either
-`--adaptive-bots` or `--balance-hands`, archetypes left out of `--pop-weights` take their
-default weights and are faded and balanced like the rest. Before, balancing steered only
-the archetypes listed. Every run script lists all seven or none, so none is affected.
+where ema is the learner's training result against that bot in bb/100, taken from the
+per-opponent results that `log.jsonl` records. The average weights each iteration by its
+hands, with older hands decaying by `--adaptive-decay` (0.97) per iteration, and a bot keeps
+its configured weight until its decayed hand count reaches `--adaptive-min-hands` (2,000).
+An equal-weight average let one iteration of 200 hands at +488 bb/100 push a bot to the
+floor by the fourth iteration of a test run. Only heads-up tables credit a single bot. With
+`--balance-hands`, each bot's share of hands is steered toward its faded weight instead of
+the configured one. `--agent-share` still divides the seats between agent bots and the
+population, so fading moves hands between bots of the same group. Each iteration's log entry
+holds the faded weights (`bot_weights`), the averages (`bot_ema`) and the decayed hand
+counts (`bot_hands`), and `checkpoint.pt` keeps the averages and counts, so a resumed run
+continues them. With either `--adaptive-bots` or `--balance-hands`, archetypes left out of
+`--pop-weights` take their default weights and are faded and balanced like the rest. Before,
+balancing steered only the archetypes listed. Every run script lists all seven or none, so
+none is affected.
 
 The defaults follow these bots' results. Over the last 30 iterations of the cross-hand run
 the learner won 15 bb/100 against `cfr_bot`, 37 to 91 against the population nit, regular

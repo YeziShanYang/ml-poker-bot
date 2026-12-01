@@ -44,7 +44,7 @@ from training.model_torch import (HandQueryPolicy, PolicyTransformer, export_pol
                                   policy_bytes)
 from nlhe.actions import N_ACTIONS, allin_rule_from_npz, parse_allin_rule  # noqa: E402
 from training.selfplay import (PRIV_DIM, REWARD_SCALE, SEAT_HANDS, adaptive_field_weights,  # noqa: E402
-                               rollout, update_field_ema)
+                               rollout, update_bot_ema, update_field_ema)
 
 
 TRANSFORMER_INPUTS = ("cards", "numeric", "actions", "action_valid")
@@ -410,13 +410,17 @@ def main():
                     help="bb/100 against a field bot at which its weight reaches the floor")
     ap.add_argument("--field-floor", type=float, default=0.25, help="smallest field-bot sampling weight")
     ap.add_argument("--field-decay", type=float, default=0.9,
-                    help="decay of the per-bot moving average of training bb/100 (--field-adaptive and "
-                         "--adaptive-bots)")
+                    help="decay of the per-bot moving average of training bb/100 (--field-adaptive)")
     ap.add_argument("--adaptive-bots", nargs="?", const="300,0.25", default=None, metavar="CAP,FLOOR",
                     help="multiply each population archetype's and agent bot's weight by "
                          "max(FLOOR, 1 - clip(ema / CAP, 0, 1)), ema being the learner's moving-average "
                          "bb/100 against it; --balance-hands then steers toward these weights. "
                          "Bare flag: 300,0.25")
+    ap.add_argument("--adaptive-decay", type=float, default=0.97,
+                    help="with --adaptive-bots: per-iteration decay of the hand-weighted averages")
+    ap.add_argument("--adaptive-min-hands", type=float, default=2000.0,
+                    help="with --adaptive-bots: a bot's weight fades only once its decayed hand count "
+                         "reaches this many hands")
     ap.add_argument("--time-limit-s", type=float, default=None,
                     help="stop after the iteration that passes this many seconds; saves checkpoint.pt on exit")
     ap.add_argument("--seed", type=int, default=2026)
@@ -526,6 +530,7 @@ def main():
     last_it = saved_it = None
     field_ema = dict(ck.get("field_ema", {})) if args.resume else {}
     bot_ema = dict(ck.get("bot_ema", {})) if args.resume else {}
+    bot_hands = dict(ck.get("bot_hands", {})) if args.resume else {}
     with ctx.Pool(args.workers) as workers:
         for it in range(start_iter, args.iters):
             t0 = time.time()
@@ -535,7 +540,8 @@ def main():
             chosen, picked = draw_pool(rng, pool, anchors, args.anchor_picks)
             pop_now, agents_now, balance_targets = bot_weights(
                 pop_weights if args.population else None, agent_bots, balance,
-                bot_ema if adaptive else None, *(adaptive or ()))
+                ({k: v for k, v in bot_ema.items() if bot_hands.get(k, 0.0) >= args.adaptive_min_hands}
+                 if adaptive else None), *(adaptive or ()))
             cfg = rollout_cfg(args, range_bytes, phh_bytes, field_weights, pop_now, agents_now)
             cfg["pool_range_models"] = anchor_range_models(picked, len(chosen), anchor_ranges)
             jobs = [(weights, chosen, int(rng.integers(2**31)), args.samples, cfg)
@@ -585,8 +591,10 @@ def main():
                 record["balance"] = {k: round(v, 3) for k, v in balance.items()}
             if adaptive:
                 record["bot_weights"] = {k: round(w, 4) for group in balance_targets for k, w in group.items()}
-                bot_ema = update_field_ema(bot_ema, record["results"], args.field_decay, names=bot_names)
+                bot_ema, bot_hands = update_bot_ema(bot_ema, bot_hands, record["results"], args.adaptive_decay,
+                                                    names=bot_names)
                 record["bot_ema"] = {k: round(v, 1) for k, v in bot_ema.items()}
+                record["bot_hands"] = {k: round(v) for k, v in bot_hands.items()}
             if args.field_adaptive:
                 record["field_weights"] = {k: round(v, 3) for k, v in field_weights.items()}
                 field_ema = update_field_ema(field_ema, record["results"], args.field_decay)
@@ -605,7 +613,7 @@ def main():
                 export_policy(model, out / f"policy_{it + 1:04d}.npz")
                 if args.ema > 0:
                     export_policy(ema_model, out / f"policy_ema_{it + 1:04d}.npz")
-                save_checkpoint(out / "checkpoint.pt", model, opt, it, pool, field_ema=field_ema, bot_ema=bot_ema,
+                save_checkpoint(out / "checkpoint.pt", model, opt, it, pool, field_ema=field_ema, bot_ema=bot_ema, bot_hands=bot_hands,
                                 balance=balance, seat_ema=seat_ema, entropy_coef=entropy_state)
                 saved_it = it
             export_policy(model, out / "policy_latest.npz")
@@ -616,7 +624,7 @@ def main():
                 print(f"time limit of {args.time_limit_s:.0f}s reached after iteration {it}", flush=True)
                 break
     if last_it is not None and saved_it != last_it:  # keep the final state resumable
-        save_checkpoint(out / "checkpoint.pt", model, opt, last_it, pool, field_ema=field_ema, bot_ema=bot_ema,
+        save_checkpoint(out / "checkpoint.pt", model, opt, last_it, pool, field_ema=field_ema, bot_ema=bot_ema, bot_hands=bot_hands,
                         balance=balance, seat_ema=seat_ema, entropy_coef=entropy_state)
 
 

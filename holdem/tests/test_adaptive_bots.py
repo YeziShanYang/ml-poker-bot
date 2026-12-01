@@ -18,7 +18,7 @@ for _p in (HOLDEM / "bot", HOLDEM):
 torch = pytest.importorskip("torch")
 
 from training.ppo import bot_weights, faded_weights, parse_adaptive, update_balance  # noqa: E402
-from training.selfplay import update_field_ema  # noqa: E402
+from training.selfplay import update_bot_ema, update_field_ema  # noqa: E402
 
 
 def test_faded_weights():
@@ -106,6 +106,7 @@ def test_resume_continues_the_bot_averages(tmp_path):
     assert log[0]["bot_weights"] == {f"pop_{k}": w for k, w in pop.items()}  # no results yet
     # A random policy loses to both bots, which fades neither, so plant averages that do.
     ck0["bot_ema"] = {"pop_reg": 0.0, "pop_maniac": 600.0}
+    ck0["bot_hands"] = {"pop_reg": 5000.0, "pop_maniac": 5000.0}  # past --adaptive-min-hands
     torch.save(ck0, out / "checkpoint.pt")
     subprocess.run(cmd + ["--iters", "2", "--resume", str(out / "checkpoint.pt")], check=True,
                    capture_output=True, timeout=300)
@@ -119,5 +120,27 @@ def test_resume_continues_the_bot_averages(tmp_path):
     ck1 = torch.load(out / "checkpoint.pt", map_location="cpu")
     for name, before in ck0["bot_ema"].items():
         row = log[1]["results"].get(f"{name}/hu")
-        after = before if row is None else 0.9 * before + 0.1 * row["bb_per_100"]
+        kept = 0.97 * ck0["bot_hands"][name]
+        after = before if row is None else (before * kept + row["bb_per_100"] * row["hands"]) / (kept + row["hands"])
         assert ck1["bot_ema"][name] == pytest.approx(after)
+        assert ck1["bot_hands"][name] == pytest.approx(kept + (row["hands"] if row else 0))
+
+
+def test_bot_average_weights_results_by_hands():
+    row = lambda hands, bb: {"hands": hands, "bb_per_100": bb, "se": 1.0}  # noqa: E731
+    ema, hands = update_bot_ema({}, {}, {"pop_lag/hu": row(200, 488.0)}, decay=0.97, names=["pop_lag", "cfr_bot"])
+    assert ema == {"pop_lag": 488.0} and hands == {"pop_lag": 200.0}
+    # 4,000 later hands at 50 bb/100 outweigh the first 200 hands' 488 almost entirely
+    ema, hands = update_bot_ema(ema, hands, {"pop_lag/hu": row(4000, 50.0)}, decay=0.97, names=["pop_lag"])
+    assert hands["pop_lag"] == pytest.approx(0.97 * 200 + 4000)
+    assert ema["pop_lag"] == pytest.approx((488.0 * 194 + 50.0 * 4000) / 4194)
+    assert ema["pop_lag"] < 75
+
+
+def test_no_fading_before_the_minimum_hands():
+    pop = {"lag": 0.25, "reg": 0.35}
+    ema, hands = {"pop_lag": 488.0, "pop_reg": 400.0}, {"pop_lag": 200.0, "pop_reg": 2500.0}
+    ready = {k: v for k, v in ema.items() if hands[k] >= 2000.0}  # as ppo.py filters before bot_weights
+    _, _, targets = bot_weights(pop, None, {}, ready, cap=300.0, floor=0.25)
+    assert targets[0]["pop_lag"] == 0.25                      # a thin sample keeps its weight
+    assert targets[0]["pop_reg"] == pytest.approx(0.35 * 0.25)  # a real one fades

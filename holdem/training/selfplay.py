@@ -226,6 +226,26 @@ def update_field_ema(ema, results, decay=0.9, names=FIELD_NAMES):
     return out
 
 
+
+def update_bot_ema(ema, hands, results, decay=0.97, names=()):
+    """Hand-weighted moving averages of the learner's bb/100 against each named bot.
+
+    Each iteration's result counts in proportion to its hands, and older hands decay by
+    `decay` per iteration, so an iteration with a few hundred hands cannot swing the average
+    the way it does in `update_field_ema`. `hands` holds the decayed hand counts, which
+    callers use to wait for a real sample before acting on the average.
+    Returns (ema, hands)."""
+    ema, hands = dict(ema), dict(hands)
+    for n in names:
+        rows = [results[k] for k in (f"{n}/hu", f"{n}/multi") if results.get(k, {}).get("hands", 0) > 0]
+        if not rows:
+            continue
+        h = sum(r["hands"] for r in rows)
+        kept = decay * hands.get(n, 0.0)
+        hands[n] = kept + h
+        ema[n] = (ema.get(n, 0.0) * kept + sum(r["bb_per_100"] * r["hands"] for r in rows)) / hands[n]
+    return ema, hands
+
 EXTREME_TILTS = {  # (fold, aggression, honesty) ranges; sizing stays normal
     "nit": ((2.5, 5.0), (-1.0, 0.5), (1.0, 3.0)),
     "station": ((-5.0, -2.5), (-2.5, -0.5), (-0.5, 1.0)),
