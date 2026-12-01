@@ -131,11 +131,19 @@ unchanged architecture keep the zero-initialized widening in
   bluff-heavy big-bettors. The four styled opponents exist as style layers over `cfr_bot`
   (`field/cfr_styles.py`, README section
   "Styled heads-up opponents"). v3 won 51.6% to 54.9% of freezeouts against them (150
-  pairs each, luck-adjusted), and none has trained a policy yet. Tilted policies were not
-  built.
+  pairs each, luck-adjusted). Tilted policies were not built. Tested 2026-11-30 and lost to
+  v3 (see "Opponent coverage" under Open questions).
 - [ ] An all-in rule in the action set the policy trains with: it may move in only when the
   all-in is at most about 2.5x the pot or the effective stack is at most 20 bb. Calling an
-  all-in stays allowed. Test it as a second arm of the opponent-coverage run.
+  all-in stays allowed. Tested as the `coverrule` arm: it halved all-ins and was not worse
+  than the same run without it, but that run lost to v3. Retest with an opponent mix that
+  does not degrade the policy.
+- [ ] `cfr_bot` preflop at short stacks. It plays the 100 bb blueprint's preflop root at every
+  depth. Measure its calling range against 10 to 20 bb shoves, and give it a short-stack
+  preflop strategy before it trains a policy again.
+- [ ] A larger CFR blueprint. Train the current abstraction far longer on 32 cores to see
+  whether it is undertrained, then add an overbet size, a small size and more buckets. Score
+  every CFR bot against v6 and the cross-hand policy, not only v3.
 
 ## Open questions
 
@@ -207,6 +215,43 @@ river, and 62 in flips and coolers. 86% of hands are played above 40 bb effectiv
 moves in 2.8 times per 100 hands and calls an all-in 1.1 times. 59% of its all-ins are at
 least 4x the pot (77% against PHH), and its chosen all-ins average 0.47 equity against the
 rival and 0.71 against PHH.
+
+### Opponent coverage
+
+Two heads-up arms on 2026-11-30 (`training/hu_cover.sh`, seed 828, 300 iterations from the v6
+student, cross-hand reward) changed the opponents. Self-play fell from 39% to 21% of hands.
+Seven past policies were anchors, each with its own range model. `cfr_bot` and its four styled
+variants each took about 5.5% of hands. Population bots faded as the learner beat them
+(`--adaptive-bots`). `coverrule` added the all-in rule (`--allin-rule on`). Checkpoints 50
+to 300 were scored on the development seeds and the best was confirmed. Results on the
+confirmation seeds (rival freezeouts in points, PHH freezeouts in points, rival cash in bb/100):
+
+- cover, selected checkpoint 50, minus v3: +1.0 ± 3.6, −0.8 ± 4.0, +22 ± 26. Checkpoint 300
+  minus v3: −8.0 ± 3.9, −6.6 ± 4.7, −19 ± 27. Checkpoint 300 minus the cross-hand arm at 300:
+  −6.6 ± 3.9, −5.8 ± 4.9, −13 ± 25.
+- coverrule, selected checkpoint 300, minus v3: −7.4 ± 4.1, −0.7 ± 4.7, −7 ± 24. Minus cover at
+  300: +0.6 ± 3.8, +5.9 ± 5.0, +12 ± 24.
+
+Neither arm beat v3, and the new mix made the policy worse with training. The best confirmed
+checkpoint, 50 iterations from the v6 start, was only even with v3. By iteration 300 both arms
+won about 50% of rival freezeouts, against v3's 57.9%. In training the learner was ahead of
+all five CFR bots throughout, by 4 to 47 bb/100 per 50-iteration block. Their adaptive weights
+stayed near 0.9: a weight falls in proportion to the learner's margin and reaches its floor
+at 300 bb/100.
+
+Against the rival, cover's checkpoint 300 lost 401 of 800 matches, where v3 lost 328. It busted
+behind 209 times (v3: 159) and lost 132 matches with no all-in before the river (v3: 107). It
+shoved 20.5 times per 100 hands at 10 to 20 bb effective (v3: 7.3) and busted there 98 times
+(v3: 44). Above 40 bb, where 85% of hands are played, it won 13 chips per 100 hands; v3 won
+296. The all-in rule halved coverrule's all-ins against the rival, from 1.9 to 1.1 per 100
+hands, and cut those of at least 4x the pot from 63% to 38%. It still lost 400 matches: fewer
+busts while behind (179) and more losses without an all-in (147).
+
+A likely cause of the short-stack shoving: `cfr_bot` and its styles play the preflop root
+of a blueprint trained at 100 bb at every stack depth (`field/cfr_bot.py`, `_walk`). Facing
+a 15 bb shove they respond as if to a 100 bb shove. v3 won 24 to 501 chips per 100 hands
+at 10 to 20 bb against the styles. Their calling range against short shoves has not been
+measured.
 
 ## Trial (v6)
 
