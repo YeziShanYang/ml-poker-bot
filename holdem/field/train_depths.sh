@@ -31,7 +31,7 @@
 set -euo pipefail
 
 PY=${PY:-.venv/bin/python}
-DEPTHS=${DEPTHS:-"15 25 40 60"}
+DEPTHS=${DEPTHS-"15 25 40 60"}  # set to "" to train no depths (only the 100 bb blueprint)
 HOURS=${HOURS:-1}
 ITERS=${ITERS:-0}
 WORKERS=${WORKERS:-4}
