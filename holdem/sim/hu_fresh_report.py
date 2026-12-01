@@ -1,4 +1,4 @@
-"""Report for the heads-up warm-versus-fresh screening run (training/hu_fresh.sh).
+"""Report for the heads-up screening runs (training/hu_fresh.sh, training/hu_cover.sh).
 
     python holdem/sim/hu_fresh_report.py RUN_DIR --out report.md                 # one arm
     python holdem/sim/hu_fresh_report.py WARM_DIR --other FRESH_DIR --out cmp.md  # both arms
@@ -96,10 +96,14 @@ def arm_section(run, md, label):
     md.append("")
 
 
-def compare_section(warm, fresh, md):
+def arm_label(run, default):
+    return ((load(run / "manifest.json") or {}).get("arm") or default).capitalize()
+
+
+def compare_section(warm, fresh, md, lw_name="Warm", lf_name="Fresh"):
     pw, lw, rw = primary(warm)
     pf, lf, rf = primary(fresh)
-    md += ["## Fresh minus warm", ""]
+    md += [f"## {lf_name} minus {lw_name}", ""]
     common = [c for c in rw.split() if c in rf.split()]
     if not common:
         md += ["No planned checkpoint was reached by both arms.", ""]
@@ -110,41 +114,56 @@ def compare_section(warm, fresh, md):
         d = fz_diff(load(fresh / "eval" / f"dev_ck{c}.json"), load(warm / "eval" / f"dev_ck{c}.json"))
         md.append(f"| ck{c} | {d.get('rival', '-')} | {d.get('phh', '-')} |")
     md.append("")
-    if pw == pf:
-        a, b = load(fresh / "eval" / f"conf_{pf}.json"), load(warm / "eval" / f"conf_{pw}.json")
+
+    def confirmed(tag_w, tag_f, note=""):
+        a, b = load(fresh / "eval" / f"conf_{tag_f}.json"), load(warm / "eval" / f"conf_{tag_w}.json")
+        if not (a and b):
+            return False
         d = fz_diff(a, b)
-        md += [f"Confirmation seeds, both at {pf}{' (budget-limited)' if (lw or lf) else ''}: rival freezeouts "
-               f"{d.get('rival', '-')} points, PHH freezeouts {d.get('phh', '-')} points, rival cash "
-               f"{cash_diff(load(fresh / 'eval' / f'cash_{pf}.json'), load(warm / 'eval' / f'cash_{pw}.json'))} bb/100.", ""]
-    else:
-        md += [f"The arms' primary checkpoints differ ({pw} warm, {pf} fresh): the largest common planned "
-               f"checkpoint is ck{common[-1]}, which has development-seed results only. Label the comparison "
-               "budget-limited.", ""]
+        both = f"both at {tag_f}" if tag_w == tag_f else f"{tag_f} ({lf_name.lower()}) and {tag_w} ({lw_name.lower()})"
+        md.append(f"Confirmation seeds, {both}{note}: rival freezeouts {d.get('rival', '-')} points, PHH freezeouts "
+                  f"{d.get('phh', '-')} points, rival cash "
+                  f"{cash_diff(load(fresh / 'eval' / f'cash_{tag_f}.json'), load(warm / 'eval' / f'cash_{tag_w}.json'))} bb/100.")
+        md.append("")
+        return True
+
+    if pw == pf:
+        confirmed(pw, pf, " (budget-limited)" if (lw or lf) else "")
+        return
+    shown = confirmed(pw, pf, ", each arm's primary checkpoint")
+    for c in reversed(common):
+        if confirmed(f"ck{c}", f"ck{c}", ", the same iteration in both arms"):
+            shown = True
+            break
+    if not shown:
+        md += [f"The arms' primary checkpoints differ ({pw} {lw_name.lower()}, {pf} {lf_name.lower()}) and no common "
+               f"checkpoint has confirmation results; ck{common[-1]} has development-seed results only.", ""]
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("run")
-    ap.add_argument("--other", default=None, help="the fresh arm's run directory, to compare with RUN as warm")
+    ap.add_argument("--other", default=None, help="a second arm's run directory, compared with RUN as the baseline")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     run = Path(args.run)
-    md = ["# Heads-up warm vs fresh start", "",
-          "Screening run, one training seed per arm; see holdem/HU_FRESH_START_EXPERIMENT.md. Evaluations use the "
+    exp = (load(run / "manifest.json") or {}).get("experiment", "heads-up warm vs fresh start")
+    md = [f"# {exp[0].upper() + exp[1:]}", "",
+          "Screening run, one training seed per arm. Evaluations use the "
           "deployment settings (river solver off, all-in veto at 0.02, 4-bet prior, 8,000 equity deals). v3 plays "
           "with the shipped range model, v6 and the arms with the v6 heads-up range model. Primary objective: "
           "rival freezeout wins; cash is a separate robustness measure.", ""]
     if args.other:
         other = Path(args.other)
-        for r, label in ((run, "Warm"), (other, "Fresh")):
+        names = (arm_label(run, "warm"), arm_label(other, "fresh"))
+        for r, label in zip((run, other), names):
             arm_section(r, md, label)
-        compare_section(run, other, md)
-        for r, label in ((run, "Warm"), (other, "Fresh")):
+        compare_section(run, other, md, *names)
+        for r, label in zip((run, other), names):
             md += [f"# {label} arm training", ""]
             training_section(r, md)
     else:
-        m = load(run / "manifest.json") or {}
-        label = f"{m.get('arm', 'arm').capitalize()} arm"
+        label = f"{arm_label(run, 'arm')} arm"
         arm_section(run, md, label)
         training_section(run, md)
     Path(args.out).write_text("\n".join(md) + "\n")
