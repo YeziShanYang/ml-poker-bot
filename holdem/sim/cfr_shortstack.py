@@ -7,9 +7,12 @@ spots through the engine and the SDK's `GameState`, with both stacks at that dep
   short of all in and moves all in;
 - the big blind facing a small-blind all-in: the share of hands it calls.
 
-Shares are weighted by how often each class is dealt. For a plain CfrBot the
-probabilities are the blueprint's own (`CfrBot.action_probs`); other bots, such as the
-styled ones (`x:cfr_punisher`), are sampled with `--samples` decisions per class.
+Shares are weighted by how often each class is dealt. `--bot cfr_bot` plays the
+blueprint nearest each depth, `cfr_bot100` its 100 bb blueprint at every depth (as it
+played before the other depths); both read the blueprint data from $CFR_BOT_DATA or
+field/cfr_data. For these two the probabilities are the blueprint's own
+(`CfrBot.action_probs`); other bots, such as the styled ones (`x:cfr_punisher`), are
+sampled with `--samples` decisions per class.
 
 The jam/fold equilibrium from `bot/models/pushfold.npz` is printed next to each share
 as a reference point (the bot plays the full game, with limps and small raises). Also
@@ -18,7 +21,8 @@ best-responds to it within the jam/fold game, beyond the equilibrium value (in b
 blinds), and the hand classes where the bot's calls and all-ins differ from the
 equilibrium's.
 
-    python holdem/sim/cfr_shortstack.py --depths 10,15,20,30 --out before.json
+    python holdem/sim/cfr_shortstack.py --depths 10,15,20,30 --out new.json
+    python holdem/sim/cfr_shortstack.py --bot cfr_bot100 --out old.json
 """
 
 import argparse
@@ -90,8 +94,8 @@ def make_bot(name, seed=0):
     """(bot, whether its blueprint probabilities are its real ones). A styled bot reweights
     the blueprint after `action_probs`, so it is sampled instead."""
     from field import cfr_bot
-    if name in ("cfr_bot", "x:cfr_bot"):
-        return cfr_bot.make(seed=seed, search=False), True
+    if name in ("cfr_bot", "x:cfr_bot", "cfr_bot100", "x:cfr_bot100"):
+        return cfr_bot.make(seed=seed, search=False, depths=not name.endswith("100")), True
     from field.styles import make
     bot = make(name, seed)
     return bot, type(bot) is cfr_bot.CfrBot
@@ -126,7 +130,9 @@ def measure(bot, depth, table, samples):
     row["bb_calls_nash_folds"] = float(w @ loose)
     jam = sb[:, ALLIN] > 0.5
     row["sb_jam_classes"] = [NAMES[k] for k in strength if jam[k]]
-    print(f"\n{depth:g} bb effective")
+    used = getattr(bot, "S", None)
+    row["blueprint"] = used.get("name") if isinstance(used, dict) else None
+    print(f"\n{depth:g} bb effective" + (f" (plays {row['blueprint']})" if row["blueprint"] else ""))
     b = row["button"]
     print(f"  button first in: fold {b['fold']:.1%}  limp {b['call']:.1%}  raise {b['raise']:.1%}  "
           f"all in {b['all_in']:.1%}   (equilibrium all in {row['button_nash_all_in']:.1%})")

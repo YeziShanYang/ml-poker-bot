@@ -8,8 +8,24 @@ river it can instead re-solve the actual subgame over all 1,326 combos (see
 `search_river` below). With three or more players it falls back to an equity-based
 rule set with tighter continuing ranges as players are added. Any exception falls
 back to check, else fold.
+
+Stack depth: the data directory holds blueprint.npz (100 big blinds) and optionally
+blueprints trained at other depths (blueprint_s<bb>.npz, `cfr_train.py --stack`).
+Each hand the bot plays the one whose depth is nearest, in log terms, to the
+effective stack at the start of the hand in big blinds (the smaller of the two
+players' stacks). The distance is in log terms because what changes with depth
+depends on the ratio of stack to blinds: the price of calling an all-in ((S - 1) / 2S
+of the final pot against a small-blind shove of S big blinds) and the share of the
+stack that an open or a 3-bet of a given size commits. So 15 and 20 big blinds are as
+far apart as 75 and 100. On the chosen tree the bot maps chips as it did at 100 bb:
+preflop the blinds are 0.5 and 1 bb and real raises map onto the tree as fractions of
+the pot, a raise to the effective stack maps to the tree's all-in, each later street
+starts at the tree's root with the same stack-to-pot ratio, and abstract raises go
+back to real chips as the same pot fractions. With only blueprint.npz present, play
+is as before.
 """
 
+import math
 import os
 import random
 import time
@@ -31,31 +47,70 @@ DATA = Path(__file__).resolve().parent / "cfr_data"
 _SHARED = {}
 
 
-def shared(data=None):
-    """Blueprint tables, buckets and tree for a data directory, loaded once per process."""
+def _load(path, d, main):
+    z = np.load(path)
+    k = int(z["k"]) if "k" in z.files else 80
+    T.configure(k)
+    tree = T.Tree(stack=float(z["stack"]) if "stack" in z.files else T.STACK)
+    if int(z["n_nodes"]) != tree.n:
+        raise RuntimeError(f"{path.name} does not match the abstract tree")
+    return {
+        "table": z["table"].astype(np.float32),
+        "seen": z["seen"],
+        "buckets": (T.Buckets(z["flop"], z["turn"]) if "flop" in z.files
+                    else T.Buckets.load(d / "buckets.npz")),
+        "tree": tree,
+        "edges": 1.0 - (1.0 - np.arange(1, k) / k) ** 1.5,
+        "k": k,
+        "stack": tree.S,
+        "main": main,
+        "name": path.name,
+    }
+
+
+def blueprints(data=None):
+    """Every blueprint in a data directory, loaded once per process and sorted by stack
+    depth: blueprint.npz (the main one, 100 bb unless it records another depth) and any
+    blueprint_s<bb>.npz. Each entry holds the tables, buckets and tree."""
     d = Path(data or os.environ.get("CFR_BOT_DATA") or DATA)
     key = str(d)
     if key not in _SHARED:
-        z = np.load(d / "blueprint.npz")
-        k = int(z["k"]) if "k" in z.files else 80
-        T.configure(k)
-        tree = T.Tree()
-        if int(z["n_nodes"]) != tree.n:
-            raise RuntimeError("blueprint does not match the abstract tree")
-        _SHARED[key] = {
-            "table": z["table"].astype(np.float32),
-            "seen": z["seen"],
-            "buckets": (T.Buckets(z["flop"], z["turn"]) if "flop" in z.files
-                        else T.Buckets.load(d / "buckets.npz")),
-            "tree": tree,
-            "edges": 1.0 - (1.0 - np.arange(1, k) / k) ** 1.5,
-            "k": k,
-        }
+        entries = [_load(d / "blueprint.npz", d, True)]
+        entries += [_load(p, d, False) for p in sorted(d.glob("blueprint_s*.npz"))]
+        _SHARED[key] = sorted(entries, key=lambda e: e["stack"])
     return _SHARED[key]
 
 
+def shared(data=None):
+    """The main blueprint (blueprint.npz) of a data directory."""
+    return next(e for e in blueprints(data) if e["main"])
+
+
+def hand_big_blind(history, default):
+    """The big blind of this hand from the posted blinds (twice the small blind when the big
+    blind was posted short), else `default`. Blinds rise during a freezeout, so the blind
+    from the match start can be stale."""
+    bb = sb = 0
+    for e in history or ():
+        kind = e.get("action")
+        if kind == "post_big_blind":
+            bb = max(bb, int(e.get("amount", 0)))
+        elif kind == "post_small_blind":
+            sb = max(sb, int(e.get("amount", 0)))
+    return max(bb, 2 * sb) or max(1, int(default))
+
+
+def nearest_depth(entries, eff_bb):
+    """The entry whose stack depth is nearest to `eff_bb` in log terms."""
+    x = math.log(max(eff_bb, 1e-3))
+    return min(entries, key=lambda e: abs(x - math.log(e["stack"])))
+
+
 class CfrBot(Bot):
-    def __init__(self, seed=0, search=True, floor=0.02, search_ms=85.0, mix=0.5, data=None, min_mass=0.0):
+    def __init__(self, seed=0, search=True, floor=0.02, search_ms=85.0, mix=0.5, data=None, min_mass=0.0,
+                 depths=True):
+        """`depths`: play the blueprint nearest the hand's stack depth (False: the main
+        blueprint at every depth, as before the other depths existed)."""
         self.min_mass = min_mass
         self.mix = mix
         self.seed = seed
@@ -71,6 +126,8 @@ class CfrBot(Bot):
         self._cache = {}
         self.stats = {"bp": 0, "multi": 0, "off": 0, "search": 0}
         self.S = shared(data)
+        self.depths = blueprints(data) if depths else [self.S]
+        self.depth_counts = {}  # blueprint depth (bb) -> heads-up decisions played on it
 
     # ------------------------------------------------------------------ hooks
     def on_match_start(self, match_info):
@@ -100,11 +157,30 @@ class CfrBot(Bot):
             self._cache = {}
         return o
 
+    def _select_depth(self, state, o):
+        """Point `self.S` at the blueprint for this hand's effective stack (see the module
+        docstring). It depends only on the stacks at the start of the hand, so it stays the
+        same for the whole hand."""
+        if len(self.depths) == 1:
+            return
+        roles = self._roles(o)
+        if roles is None:
+            return
+        bb = hand_big_blind(state.action_history, o.bb)
+        eff = min(o.start_stacks[s] for s in roles) / bb
+        entry = nearest_depth(self.depths, eff)
+        if entry is not self.S:
+            self.S = entry
+            self._cache = {}  # buckets can differ between blueprints
+        key = int(round(entry["stack"]))
+        self.depth_counts[key] = self.depth_counts.get(key, 0) + 1
+
     def _decide(self, state):
         o = self._observe(state)
         n_active = len(o.active)
         hu_table = o.n_seats == 2
         if (o.street == 0 and hu_table) or (o.street > 0 and n_active == 2):
+            self._select_depth(state, o)
             res = self._blueprint(state, o)
             if res is not None:
                 return res
@@ -176,6 +252,7 @@ class CfrBot(Bot):
         roles = self._roles(o)
         if roles is None or o.seat not in roles:
             return None
+        self._select_depth(state, o)
         got = self._policy(state, o, roles)
         if got is None:
             return None
@@ -201,7 +278,7 @@ class CfrBot(Bot):
         seats = list(roles)
         behind = min(o.start_stacks[s] - contrib[s] for s in seats)
         spr = behind / max(pot, 1e-9)
-        b = T.bin_pot(T.pot_from_spr(spr))
+        b = tree.bin_pot(T.pot_from_spr(spr, tree.S))
         for d in range(60):
             for bb in (b - d, b + d):
                 r = tree.roots.get((street, bb))
@@ -803,7 +880,10 @@ def my_features(board, ci):
 
 
 def make(seed=0, **kw):
-    """A fresh bot. Search is on unless `search=False` or CFR_BOT_SEARCH=0 is set."""
+    """A fresh bot. Search is on unless `search=False` or CFR_BOT_SEARCH=0 is set; the
+    blueprints at other depths are played unless `depths=False` or CFR_BOT_DEPTHS=0."""
     if "search" not in kw:
         kw["search"] = os.environ.get("CFR_BOT_SEARCH", "1") != "0"
+    if "depths" not in kw:
+        kw["depths"] = os.environ.get("CFR_BOT_DEPTHS", "1") != "0"
     return CfrBot(seed=seed, **kw)
