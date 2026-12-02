@@ -164,6 +164,38 @@ unchanged architecture keep the zero-initialized widening in
 - [ ] A larger CFR blueprint. Train the current abstraction far longer on 32 cores to see
   whether it is undertrained, then add an overbet size, a small size and more buckets. Score
   every CFR bot against v6 and the cross-hand policy, not only v3.
+- [ ] Six-max opponents fitted to recorded Chipzen play. Chipzen serves every match publicly
+  (`/api/matches/?page=N&page_size=100` lists them, `?bot_id=` filters by bot,
+  `/api/matches/<id>/replay` has every action and the hole cards shown at showdown). Fit one
+  opponent per real bot rather than one model of the pooled hands. Pooling lets the bots that
+  play the most hands decide the result. On 2026-12-02 the index held 46,370 completed
+  matches, and 25 bots with 990 to 6,068 matches each played 87 to 100% of them against one
+  another. `is_system` on `/api/bots/<id>` marks only 14 bots, so identify that pool by whom
+  its bots play. The other 186 bots with rated matches have a median of 16 each (5,186 rated
+  matches, 49 of them six-max). Weight each fitted bot by how often it appears in rated
+  matches against bots outside that pool, capped per bot, and shrink bots with few hands
+  toward an archetype's parameters. All actions are observed and cards only at
+  showdown, so fit the action likelihood with the hidden cards summed out, or match summary
+  statistics, not the shown hands alone. The fitted bots then generate complete training
+  hands, so the range model can be retrained on their ranges without the showdown bias.
+  Expect the fits to be weaker than the bots they copy: they recover tendencies, not a strong
+  bot's card-by-card strategy, and play about as well as the population bots. They are for
+  reads and field realism. Self-play, the pool and the CFR bots still supply strength. Keep
+  their share of seats moderate, hold some real bots' fits out of training for scoring, and
+  check each fit two ways before training on it: how well it predicts the bot's held-out
+  actions, and whether fitted bots playing each other rank the way Chipzen's ratings do.
+  Motivation: in match 16a966cd the 6-max bot held 79% of the chips three-handed at hand 61
+  and busted second. In hands 63, 65, 78, 84 and 101, which cost it about 52,000 of the 60,000
+  chips in play, its read gave it 13 to 69% equity where the cards held gave it 0 to 30%.
+- [ ] Short-handed 6-max held-out test. In match 16a966cd, 105 of the bot's 106 hands were
+  dealt three- or four-handed, because two bots busted on hand 1. Six-max training starts 70%
+  of sessions with six seats, and the held-out Chipzen 6-max test seats six. Add three- and
+  four-seat lineups of the held-out field bots, and consider a larger short-handed share in
+  training.
+- [ ] The all-in check (`nlhe.tournament.review`) compares committing the stack with folding,
+  valued as giving up the pot, even when checking is free. On a river checked to the bot it
+  cannot catch a shove where checking down is better. Value the free check at showdown
+  equity instead.
 
 ## Open questions
 
