@@ -54,7 +54,12 @@ the policy does not lean on statistics that may be missing or wrong: with probab
 `tendency_noise` each opponent's rates carry a fixed logit offset (standard deviation
 `tendency_noise_sd`) for the session, like a consistent misread. With
 `record_range`, heads-up decisions also store the opponent's actual cards and the
-match memory, the training data for the range model.
+match memory, the training data for the range model. With `record_opponent` as well,
+each of those rows also stores the observer and target seats, the learner's action and
+the target's reply to it when the reply comes next on the same street (in the
+seven-action abstraction, -1 otherwise), and every finished hand adds one record per
+learner and opponent (`nlhe.opponent_model.hand_record`), the data for
+`training/train_opponent.py`.
 
 Rewards are chips won in the hand, in big blinds / REWARD_SCALE. In heads-up hands
 that end in an all-in before the river, the realized runout is replaced by its
@@ -105,6 +110,8 @@ from nlhe.calibration import ReadCalibrator  # noqa: E402
 from nlhe.memory import MatchMemory  # noqa: E402
 from nlhe.obs import observe, opponents_in_hand  # noqa: E402
 from nlhe.range_model import RangeModel, canonical_combo_index, target_inputs  # noqa: E402
+from nlhe.ranges import observed_action  # noqa: E402
+from nlhe.engine import PHASES  # noqa: E402
 from nlhe.reads import read_batch  # noqa: E402
 from nlhe.query_features import canonical_hands, hand_features, public_inputs  # noqa: E402
 from nlhe.opponents import Tracker  # noqa: E402
@@ -149,9 +156,11 @@ DEFAULT_CFG = {
     "reward_unit": "bb",  # "bb": rewards per current big blind; "base_bb": per the session's starting
                           # big blind, so a freezeout's late, high-blind hands count as much as early ones
     "cross_hand": False,  # freezeout returns run across hands to the end of the match (see above)
+    "record_opponent": False,  # with record_range: replies and per-hand records (train_opponent.py)
 }
 DRAIN_PASSES = 200  # cross_hand: most passes spent at a call's end waiting for seats to act again
 REWARD_UNITS = ("bb", "base_bb")
+DIRECT_BOTS = ("rival", "znit", "zreg", "zstation")  # agent-bot names field.styles.make takes as they are
 SEAT_HANDS = "seats:"  # store.stats key prefix: hands dealt to each named rule-bot seat
 FREEZEOUT_DEPTH_BB, FREEZEOUT_SIGMA, FREEZEOUT_RANGE_BB = 100.0, 0.25, (50.0, 200.0)
 FREEZEOUT_MAX_HANDS = 1500  # a safety cap; Chipzen's levels end most matches far sooner
@@ -372,6 +381,11 @@ class Store:
         self.stats = {}
         self.range_cols = {}
         self.query_cols = {}
+        self.opp_hand_cols = {}
+
+    def add_opp_hand(self, row):
+        for k, v in row.items():
+            self.opp_hand_cols.setdefault(k, []).append(v)
 
     def add_query(self, row):
         for k, v in row.items():
@@ -522,7 +536,8 @@ class Session:
                 names_w = list(bots.items()) if isinstance(bots, dict) else [(b, 1.0) for b in bots]
                 w = np.array([x for _, x in names_w], dtype=float)
                 name = names_w[int(rng.choice(len(names_w), p=w / w.sum()))][0]
-                self.agents.append(("B", make(f"x:{name}", seed * 31 + s)))
+                # the rival and the Chipzen-like bots are not field/ modules with make()
+                self.agents.append(("B", make(name if name in DIRECT_BOTS else f"x:{name}", seed * 31 + s)))
                 self.names.append(name)
             elif cfg.get("population") and rng.random() < cfg.get("style_share", 0.0):
                 name = FIELD_NAMES[int(rng.choice(len(FIELD_NAMES), p=p_field)) if weights
@@ -574,6 +589,8 @@ class Session:
                        or any(b is not None for b in cfg.get("pool_range_models") or ()))
         self.memory = MatchMemory(tables().preflop) if keep_memory else None
         self.calibrators = {}  # observer seat -> ReadCalibrator, as each bot keeps its own
+        self.record_opponent = bool(cfg.get("record_opponent"))
+        self.awaiting = {}  # record_opponent: target seat -> [(range row, history index, phase)]
         self.tracker = Tracker()
         self.dealer = int(rng.integers(n))
         self.hand_number = 0
@@ -611,6 +628,7 @@ class Session:
                          self.hand_number)
         self.hand.bb = self.bb
         self.buffers = {}
+        self.awaiting = {}
         for cal in self.calibrators.values():
             cal.new_hand()
         hand = self.hand
@@ -659,6 +677,8 @@ class Session:
         if self.memory is not None:
             self.memory.update(hand.result, hand.dealer, -1, self.bb,
                                board=[C.name(c) for c in hand.full_board])
+        if self.record_opponent:
+            self.record_hands(hand, store)
         for observer, cal in self.calibrators.items():
             for entry in hand.result["showdown"]:
                 if entry["seat"] != observer:
@@ -668,6 +688,25 @@ class Session:
         self.dealer = next_dealer(self.stacks, self.dealer)
         if self.cross_hand and not self.alive():  # the match is over: nothing to continue from
             self.close_returns(store)
+
+    def record_hands(self, hand, store):
+        """record_opponent: one record of the finished hand per learner seat and opponent."""
+        from nlhe.opponent_model import hand_record
+        shown = {e["seat"]: hand.hole[e["seat"]] for e in hand.result["showdown"]}
+        dealt = [s for s in range(self.n) if hand.start_stacks[s] > 0]
+        for me in dealt:
+            if self.agents[me][0] != "L":
+                continue
+            for t in dealt:
+                if t == me:
+                    continue
+                cards, numeric, actions, valid = hand_record(
+                    hand.history, hand.start_stacks, hand.dealer, hand.bb, list(hand.board), me, t,
+                    shown.get(t), hand.stacks[t] - hand.start_stacks[t])
+                store.add_opp_hand({"session": self.uid, "observer": me, "target_seat": t,
+                                    "hand_number": self.hand_number, "cards": cards.astype(np.int8),
+                                    "numeric": numeric, "actions": actions.astype(np.float16), "valid": valid,
+                                    "shown": t in shown})
 
     def needs_next_value(self):
         """cross_hand: a learner seat has finished hands this call but has not acted since."""
@@ -724,6 +763,26 @@ def range_records(sess, o, enc, seat):
             "hand_number": sess.hand_number, "opp_name": sess.names[opp],
         })
     return rows
+
+
+def act_recording(sess, store, seat, name, amount, view=None, gs=None):
+    """Apply an action. When it is the reply a recorded learner decision is waiting for
+    (the next action, on the same street), label that range row with it."""
+    hand = sess.hand
+    waits = sess.awaiting.pop(seat, None) if sess.awaiting else None
+    if waits:
+        waits = [w for w in waits if w[1] == len(hand.history)]
+        if waits and view is None:
+            if gs is None:
+                gs = GameState.from_turn_request(hand.request(seat), your_seat=seat, dealer_seat=hand.dealer)
+            view = observe(gs, sess.bb)
+    hand.act(seat, name, amount)
+    if waits:
+        entry = hand.history[-1]
+        if entry["seat"] == seat:
+            for row, _, phase in waits:
+                if entry["phase"] == phase:
+                    store.range_cols["response"][row] = observed_action(view, entry)
 
 
 def load_model(weights):
@@ -841,7 +900,10 @@ def rollout(job):
                     name, amount = action.action, action.amount
                 except Exception:  # noqa: BLE001
                     name, amount = "fold", 0
-                hand.act(seat, name, amount)
+                if sess.awaiting:
+                    act_recording(sess, store, seat, name, amount, gs=gs)
+                else:
+                    hand.act(seat, name, amount)
         obs = []
         for sess in pending:
             hand = sess.hand
@@ -914,10 +976,20 @@ def rollout(job):
                 sess = pending[j]
                 o = obs[j]
                 seat = sess.hand.actor
+                own_rows = []
                 if kind == "L":
                     if cfg.get("record_range"):
-                        for row in range_records(sess, o, enc[j], seat):
+                        rows = range_records(sess, o, enc[j], seat)
+                        if sess.record_opponent:
+                            for row, t in zip(rows, opponents_in_hand(o)):
+                                row.update(observer=seat, target_seat=t, our_action=a, response=-1)
+                        for row in rows:
                             store.add_range(enc[j], o.street, row)
+                            if sess.record_opponent:
+                                own_rows.append(len(store.range_cols["response"]) - 1)
+                                sess.awaiting.setdefault(row["target_seat"], []).append(
+                                    (len(store.range_cols["response"]) - 1, len(sess.hand.history) + 1,
+                                     PHASES[sess.hand.street]))
                     k = store.add({nm: inputs[c][r] for c, nm in enumerate(names)}, masks[r], a,
                                   float(np.log(max(probs[r, a], 1e-12))), float(values[r]), o.street,
                                   None if priv is None else priv[r], players=len(o.live))
@@ -933,7 +1005,14 @@ def rollout(job):
                         })
                     sess.buffers.setdefault(seat, []).append(k)
                 name, amount = A.to_chipzen(o, a)
-                sess.hand.act(seat, name, amount)
+                if sess.awaiting:
+                    act_recording(sess, store, seat, name, amount, view=o)
+                else:
+                    sess.hand.act(seat, name, amount)
+                if own_rows:  # the action as applied, in case the engine replaced it
+                    taken = observed_action(o, sess.hand.history[-1])
+                    for row in own_rows:
+                        store.range_cols["our_action"][row] = taken
     for sess in sessions:  # cross_hand: continue each seat's returns from its next decision
         if sess.cross_hand:
             sess.close_returns(store, {seat: store.cols["value"][idxs[0]]
@@ -961,4 +1040,7 @@ def rollout(job):
     if cfg.get("record_range"):
         data["range"] = {k: np.stack(v) if isinstance(v[0], np.ndarray) else np.array(v)
                          for k, v in store.range_cols.items()}
+    if cfg.get("record_opponent") and store.opp_hand_cols:
+        data["opp_hands"] = {k: np.stack(v) if isinstance(v[0], np.ndarray) else np.array(v)
+                             for k, v in store.opp_hand_cols.items()}
     return data, store.stats

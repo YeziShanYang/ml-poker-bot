@@ -1,0 +1,217 @@
+"""Opponent model: a learned running state per opponent, a range over all 1,326 combos,
+and each combo's response to our candidate actions (NumPy forward pass).
+
+Trained by `training/train_opponent.py` and mirrored in PyTorch by
+`training/opponent_torch.OpponentNet`. It uses no tracked statistics, match-memory
+summaries, read calibration or 4-bet prior.
+
+Per-hand encoder. After each hand, the hand is encoded from the observer's side
+(`hand_record`): one hand token (the target's position, the effective stack, whether the
+hand reached showdown, whether the target's cards were shown, the target's result in big
+blinds, whether they folded, players dealt in), the board and the target's hole cards
+only if shown (card tokens), and the hand's actions in the policy's action-token format
+with a flag on the target's actions. A small transformer turns these tokens into one
+vector.
+
+Opponent state. The mean of those vectors over every earlier hand against that
+opponent, each hand weighted equally, followed by log(1 + hands) / 5. With no history
+it is zeros. A decision in hand t uses only hands before t.
+
+Range transformer. Tokens: a state token (the decision's situation and table features,
+without the tracked tendencies, the old range-read features or the per-seat blocks,
+plus 8 facts about the target now), an opponent-state token, the decision's 7 card
+slots and its action tokens with the target flag. Heads:
+
+- combo: one logit per combo in the decision's canonical suit labelling (1,326);
+- response: for a combo c and our candidate action a, logits over the target's reply in
+  the same seven-action abstraction (fold, check/call, raise 0.33 / 0.75 / 1.25 pot,
+  all in, raise 2x pot). It adds a projection of the decision encoding, an embedding of
+  c's two cards, c's made-hand bucket on this board and preflop strength, and a
+  projection of a's chip effects (`features.candidate_rows`) and identity, then applies
+  two GELU layers.
+"""
+
+import math
+from types import SimpleNamespace
+
+import numpy as np
+
+from . import cards as C
+from .features import (ACTION_SLOT_START, MAX_ACTIONS, NO_CARD, TABLE_START, F_TABLE, CAND_START, F_CAND,
+                       action_rows, canonical, suit_map)
+from .obs import observe, position_kind
+from .transformer import _gelu, _layer_norm, encoder
+
+N_ACTIONS = 7
+F_TARGET = 8
+STATE_IDX = np.array(list(range(0, 46)) + list(range(TABLE_START, TABLE_START + F_TABLE)), dtype=np.int64)
+F_STATE_IN = len(STATE_IDX) + F_TARGET
+F_ACT = ACTION_SLOT_START + 1  # the action-token columns before the seat slots, then the target flag
+F_HAND = 10
+N_HAND_TOKENS = 1 + 7 + MAX_ACTIONS
+HAND_KINDS = np.array([0] + [1] * 5 + [2] * 2 + [3] * MAX_ACTIONS, dtype=np.int64)
+# range-transformer tokens: [STATE] [OPPONENT] 7 card slots, actions
+RANGE_KINDS = np.array([0, 1, 2, 2, 3, 3, 3, 4, 5] + [6] * MAX_ACTIONS, dtype=np.int64)
+N_BUCKET_FEATS = 9  # made-hand bucket one-hot (7), "no bucket" (preflop or blocked), preflop strength
+
+
+def _signed_log(x, scale=5.0):
+    return math.copysign(math.log1p(abs(x)), x) / scale
+
+
+def hand_record(history, start_stacks, dealer, bb, board, observer, target, shown_hole=None, net=0):
+    """The target's play in one finished hand, as the observer saw it.
+
+    `history`: the hand's action history as the protocol sends it (dicts with seat,
+    action, amount, phase); `start_stacks`: stacks when the hand began; `board`: dealt
+    board cards (ints); `shown_hole`: the target's two cards if shown at showdown, else
+    None; `net`: the target's chip result. Returns (cards (7,), numeric (F_HAND,),
+    actions (MAX_ACTIONS, F_ACT), valid (MAX_ACTIONS,))."""
+    n = len(start_stacks)
+    added = [0] * n
+    bets = [0] * n
+    street = None
+    for h in history:
+        s = int(h.get("seat", -1))
+        if h.get("phase") != street:
+            street = h.get("phase")
+            bets = [0] * n
+        if not 0 <= s < n:
+            continue
+        kind, amount = h.get("action", ""), int(h.get("amount", 0))
+        if kind in ("post_small_blind", "post_big_blind", "post_ante", "call"):
+            add = amount
+        elif kind == "raise":
+            add = max(0, amount - bets[s])
+        else:
+            add = 0
+        if kind != "post_ante":
+            bets[s] += add
+        added[s] += add
+    stacks = [start_stacks[s] - added[s] for s in range(n)]
+    last_phase = history[-1].get("phase", "preflop") if history else "preflop"
+    state = SimpleNamespace(
+        hole_cards=[], board=[C.name(c) for c in board], phase=last_phase, pot=sum(added),
+        your_seat=observer, dealer_seat=dealer, your_stack=stacks[observer],
+        opponent_stacks=[stacks[s] for s in range(n) if s != observer], action_history=history,
+        min_raise=0, max_raise=0, valid_actions=[], to_call=0)
+    o = observe(state, bb)
+    rows = action_rows(o)
+    seats = [h[0] for h in o.history]
+    actions = np.zeros((MAX_ACTIONS, F_ACT), dtype=np.float32)
+    valid = np.zeros(MAX_ACTIONS, dtype=bool)
+    keep = list(range(len(rows)))[-MAX_ACTIONS:]
+    for i, r in enumerate(keep):
+        actions[i, :ACTION_SLOT_START] = rows[r][:ACTION_SLOT_START]
+        actions[i, ACTION_SLOT_START] = float(seats[r] == target)
+        valid[i] = True
+    hole = tuple(shown_hole) if shown_hole is not None else ()
+    mapping = suit_map(hole, board)
+    cards = np.full(7, NO_CARD, dtype=np.int64)
+    for i, c in enumerate(board[:5]):
+        cards[i] = canonical(c, mapping)
+    for i, c in enumerate(sorted(hole, key=lambda c: (c >> 2, mapping[c & 3]), reverse=True)):
+        cards[5 + i] = canonical(c, mapping)
+    v = np.zeros(F_HAND, dtype=np.float32)
+    v[position_kind(o, target)] = 1.0
+    v[4] = math.log1p(min(start_stacks[observer], start_stacks[target]) / bb) / 5.0
+    folded = target in o.folded
+    v[5] = float(len(o.active) >= 2)
+    v[6] = float(shown_hole is not None)
+    v[7] = _signed_log(net / bb)
+    v[8] = float(folded)
+    v[9] = len(o.live) / 6.0
+    return cards, v, actions, valid
+
+
+def bucket_features(buckets, preflop_strength):
+    """(..., 1326) made-hand buckets (255 = none) -> (..., 1326, N_BUCKET_FEATS)."""
+    b = np.asarray(buckets).astype(np.int64)
+    out = np.zeros(b.shape + (N_BUCKET_FEATS,), dtype=np.float32)
+    idx = np.where(b == 255, 7, np.minimum(b, 6))
+    np.put_along_axis(out, idx[..., None], 1.0, axis=-1)
+    out[..., 8] = preflop_strength
+    return out
+
+
+class OpponentModel:
+    def __init__(self, path):
+        data = np.load(path, allow_pickle=False)
+        w = {k: data[k].astype(np.float32) for k in data.files if not k.startswith("cfg_")}
+        self.d = int(data["cfg_d"])
+        self.heads = int(data["cfg_heads"])
+        self.layers = int(data["cfg_layers"])
+        self.hand_layers = int(data["cfg_hand_layers"])
+        self.d_state = int(data["cfg_d_state"])
+        self.w = w
+        self.wh = {k[2:]: v for k, v in w.items() if k.startswith("h_")}
+        self.wr = {k[2:]: v for k, v in w.items() if k.startswith("r_")}
+        from .cards import COMBOS
+        self.combo_cards = COMBOS.astype(np.int64)
+
+    # per-hand encoder and opponent state
+    def encode_hands(self, cards, numeric, actions, valid):
+        """(N,7), (N,F_HAND), (N,MAX_ACTIONS,F_ACT), (N,MAX_ACTIONS) -> (N, d_state)."""
+        w = self.wh
+        N = cards.shape[0]
+        if N == 0:
+            return np.zeros((0, self.d_state), dtype=np.float32)
+        used = max(1, int(valid.sum(axis=1).max()))
+        x = np.concatenate([(numeric @ w["hand_w"].T + w["hand_b"])[:, None], w["card_emb"][cards],
+                            actions[:, :used] @ w["act_w"].T + w["act_b"]], axis=1)
+        T = x.shape[1]
+        x = x + w["kind_emb"][HAND_KINDS[:T]][None] + w["pos_emb"][:T][None]
+        mask = np.concatenate([np.ones((N, 1), dtype=bool), cards != NO_CARD, valid[:, :used]], axis=1)
+        x = encoder(w, x, mask, self.hand_layers, self.heads, self.d)
+        s = _layer_norm(x[:, 0], w["lnf_w"], w["lnf_b"])
+        return s @ w["out_w"].T + w["out_b"]
+
+    def state(self, vectors):
+        """Opponent state from the vectors of every earlier hand: (d_state + 1,)."""
+        out = np.zeros(self.d_state + 1, dtype=np.float32)
+        if len(vectors):
+            out[:self.d_state] = np.mean(vectors, axis=0)
+        out[self.d_state] = math.log1p(len(vectors)) / 5.0
+        return out
+
+    # range transformer
+    def forward(self, cards, numeric, actions, action_valid, target_flags, target, opp_state):
+        """Policy-format decision inputs plus target facts and opponent state ->
+        (canonical combo logits (B,1326), decision encoding z (B, head))."""
+        w = self.wr
+        B = cards.shape[0]
+        num = np.concatenate([numeric[:, STATE_IDX], target], axis=1).astype(np.float32)
+        used = max(1, int(action_valid.sum(axis=1).max()))
+        acts = np.concatenate([actions[:, :used, :ACTION_SLOT_START], target_flags[:, :used, None]], axis=2)
+        x = np.concatenate([(num @ w["state_w"].T + w["state_b"])[:, None],
+                            (opp_state @ w["opp_w"].T + w["opp_b"])[:, None],
+                            w["card_emb"][cards], acts @ w["act_w"].T + w["act_b"]], axis=1)
+        T = x.shape[1]
+        x = x + w["kind_emb"][RANGE_KINDS[:T]][None] + w["pos_emb"][:T][None]
+        mask = np.concatenate([np.ones((B, 2), dtype=bool), cards != NO_CARD, action_valid[:, :used]], axis=1)
+        x = encoder(w, x, mask, self.layers, self.heads, self.d)
+        s = _layer_norm(x[:, 0], w["lnf_w"], w["lnf_b"])
+        z = _gelu(np.concatenate([s, num, opp_state], axis=-1) @ w["head_w"].T + w["head_b"])
+        return z @ w["combo_w"].T + w["combo_b"], z
+
+    def response(self, z, cand, bucket_feats, combos=None):
+        """Response logits (B, K, N_ACTIONS ours, N_ACTIONS theirs) for combos `combos`
+        (indices into the canonical 1,326; default all) and every candidate action.
+
+        `cand`: (B, N_ACTIONS, F_CAND) candidate rows; `bucket_feats`: (B, K, N_BUCKET_FEATS)."""
+        w = self.wr
+        combos = np.arange(C.N_COMBOS) if combos is None else np.asarray(combos)
+        cc = self.combo_cards[combos]
+        zr = z @ w["rz_w"].T + w["rz_b"]
+        ec = w["rcard_emb"][cc[:, 0]] + w["rcard_emb"][cc[:, 1]]
+        fc = bucket_feats @ w["rf_w"].T + w["rf_b"]
+        onehot = np.broadcast_to(np.eye(N_ACTIONS, dtype=np.float32), (cand.shape[0], N_ACTIONS, N_ACTIONS))
+        fa = np.concatenate([cand, onehot], axis=-1) @ w["ra_w"].T + w["ra_b"]
+        h = _gelu(zr[:, None, None] + ec[None, :, None] + fc[:, :, None] + fa[:, None, :])
+        h = _gelu(h @ w["r1_w"].T + w["r1_b"])
+        return h @ w["r2_w"].T + w["r2_b"]
+
+
+def candidate_block(numeric):
+    """(B, N_ACTIONS, F_CAND) candidate rows from policy-format state vectors."""
+    return numeric[:, CAND_START:CAND_START + N_ACTIONS * F_CAND].reshape(-1, N_ACTIONS, F_CAND)
