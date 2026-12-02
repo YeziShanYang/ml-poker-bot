@@ -17,10 +17,15 @@ Opponent state. The mean of those vectors over every earlier hand against that
 opponent, each hand weighted equally, followed by log(1 + hands) / 5. With no history
 it is zeros. A decision in hand t uses only hands before t.
 
-Range transformer. Tokens: a state token (the decision's situation and table features,
-without the tracked tendencies, the old range-read features or the per-seat blocks,
-plus 8 facts about the target now), an opponent-state token, the decision's 7 card
-slots and its action tokens with the target flag. The encoding z then scores combos
+Range transformer. It never sees our hole cards: the target cannot see them, so the
+range given the public play is the same with or without them, and they only remove
+the combos that use them. The bot masks those combos afterwards, which gives the exact
+posterior, and the same network can be trained on recorded matches where nobody's cards
+are known. Tokens: a state token (the decision's public situation and table features:
+no equity, made-hand class or flush draw of ours, no tracked tendencies, old range-read
+features or per-seat blocks; plus 8 facts about the target now), an opponent-state
+token, the board in card slots labelled by suit order on the board alone
+(`spectator_cards`, hole slots empty) and the action tokens with the target flag. The encoding z then scores combos
 through a shared per-combo network: each combo c gets an embedding of its two cards and
 a projection of its features on this board (`combo_features`: made-hand bucket, preflop
 strength, how many of its cards share the board's main suit, flush draw). Heads:
@@ -43,6 +48,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from . import cards as C
+from . import evaluator as E
 from .features import (ACTION_SLOT_START, MAX_ACTIONS, NO_CARD, TABLE_START, F_TABLE, CAND_START, F_CAND,
                        action_rows, canonical, suit_map)
 from .obs import observe, position_kind
@@ -50,7 +56,11 @@ from .transformer import _gelu, _layer_norm, encoder
 
 N_ACTIONS = 7
 F_TARGET = 8
-STATE_IDX = np.array(list(range(0, 46)) + list(range(TABLE_START, TABLE_START + F_TABLE)), dtype=np.int64)
+# The state vector's public entries: not our equity (26, 27), made-hand class (28-36) or flush
+# draw (40), which depend on our hole cards.
+HOLE_DEPENDENT = (26, 27) + tuple(range(28, 37)) + (40,)
+STATE_IDX = np.array([i for i in range(46) if i not in HOLE_DEPENDENT]
+                     + list(range(TABLE_START, TABLE_START + F_TABLE)), dtype=np.int64)
 F_STATE_IN = len(STATE_IDX) + F_TARGET
 F_ACT = ACTION_SLOT_START + 1  # the action-token columns before the seat slots, then the target flag
 F_HAND = 10
@@ -59,6 +69,46 @@ HAND_KINDS = np.array([0] + [1] * 5 + [2] * 2 + [3] * MAX_ACTIONS, dtype=np.int6
 # range-transformer tokens: [STATE] [OPPONENT] 7 card slots, actions
 RANGE_KINDS = np.array([0, 1, 2, 2, 3, 3, 3, 4, 5] + [6] * MAX_ACTIONS, dtype=np.int64)
 F_COMBO = 13  # bucket one-hot (7) and "no bucket", preflop strength, cards in the board's main suit (3), flush draw
+
+
+_BUCKETS = np.array([0, 1, 2, 3, 4, 5, 6, 6, 6], dtype=np.uint8)  # full house or better merged
+
+
+def spectator_cards(board, hole=()):
+    """The opponent model's card slots for a decision: hole slots empty and the board in a
+    suit labelling by order of appearance on the board alone. Returns (cards (7,), our hole
+    cards in that labelling (2,) or NO_CARD, real combo -> canonical combo index (1326,))."""
+    mapping = suit_map((), board)
+    cards = np.full(7, NO_CARD, dtype=np.int64)
+    for i, c in enumerate(board[:5]):
+        cards[2 + i] = canonical(c, mapping)
+    hero = np.full(2, NO_CARD, dtype=np.int64)
+    for i, c in enumerate(list(hole)[:2]):
+        hero[i] = canonical(c, mapping)
+    canon = np.array([canonical(c, mapping) for c in range(52)], dtype=np.int64)
+    return cards, hero, C.COMBO_INDEX[canon[C.COMBOS[:, 0]], canon[C.COMBOS[:, 1]]]
+
+
+def spectator_buckets(cards):
+    """Made-hand bucket of every canonical combo on the board in `cards` (7 slots, hole slots
+    ignored): 255 before the flop and for combos that use a board card."""
+    board = [int(c) for c in cards[2:] if c < 52]
+    out = np.full(C.N_COMBOS, 255, dtype=np.uint8)
+    if len(board) >= 3:
+        values = E.combo_values(board)
+        live = values >= 0
+        out[live] = _BUCKETS[values[live] >> 20]
+    return out
+
+
+def mask_logits(logits, cards, hero=None):
+    """Combo logits with combos that use a board card (from `cards`) or one of our hole
+    cards (`hero`, canonical, NO_CARD for none) set to -inf."""
+    out = np.array(logits, dtype=np.float64, copy=True)
+    used = [int(c) for c in list(np.ravel(cards)) + list(np.ravel(hero if hero is not None else [])) if c < 52]
+    if used:
+        out[..., C.blocked_mask(used)] = -np.inf
+    return out
 
 
 def _signed_log(x, scale=5.0):

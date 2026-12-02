@@ -88,6 +88,7 @@ noise from the advantages. The policy never sees that information; a baseline th
 does not depend on the action taken leaves the policy gradient unbiased.
 """
 
+import copy
 import io
 import sys
 from itertools import combinations
@@ -157,6 +158,8 @@ DEFAULT_CFG = {
                           # big blind, so a freezeout's late, high-blind hands count as much as early ones
     "cross_hand": False,  # freezeout returns run across hands to the end of the match (see above)
     "record_opponent": False,  # with record_range: replies and per-hand records (train_opponent.py)
+    "record_counterfactual": False,  # with record_opponent: each opponent's reply to every action we could take
+    "pop_mixed": 0.0,  # with population: share of population bots with independently drawn parameters
 }
 DRAIN_PASSES = 200  # cross_hand: most passes spent at a call's end waiting for seats to act again
 REWARD_UNITS = ("bb", "base_bb")
@@ -546,7 +549,8 @@ class Session:
                 self.names.append(name)
             elif cfg.get("population"):
                 from field.population import PopBot
-                bot = PopBot.sample(rng, seed * 31 + s, weights=cfg.get("pop_weights"))
+                mixed = bool(cfg.get("pop_mixed")) and rng.random() < cfg["pop_mixed"]
+                bot = PopBot.sample(rng, seed * 31 + s, weights=cfg.get("pop_weights"), mixed=mixed)
                 self.agents.append(("B", bot))
                 self.names.append(f"pop_{bot.archetype}")
             elif cfg.get("phh_model") is not None and rng.random() < cfg.get("phh_share", 0.0):
@@ -745,7 +749,12 @@ def range_records(sess, o, enc, seat):
     hand's number in its session and the opponent's name (train_range.py's slice report)."""
     rows = []
     canon = canonical_combo_index(o.hole, o.board)
-    buckets = combo_buckets(enc[0])
+    if sess.record_opponent:  # the opponent model's inputs: no hole cards, board-only suit labels
+        from nlhe.opponent_model import spectator_buckets, spectator_cards
+        cards_s, hero_s, canon_s = spectator_cards(o.board, o.hole)
+        buckets = spectator_buckets(cards_s)
+    else:
+        buckets = combo_buckets(enc[0])
     for opp in opponents_in_hand(o):
         hole = sess.hand.hole[opp]
         flags, target = target_inputs(o, opp)
@@ -762,7 +771,123 @@ def range_records(sess, o, enc, seat):
             # `sess.names` ("L", "pool", "pop_<archetype>", an agent-bot module, ...).
             "hand_number": sess.hand_number, "opp_name": sess.names[opp],
         })
+        if sess.record_opponent:
+            rows[-1].update(cards_s=cards_s.astype(np.int8), hero_s=hero_s.astype(np.int8),
+                            combo_s=int(canon_s[C.COMBO_INDEX[hole[0], hole[1]]]))
     return rows
+
+
+SHARED_BOT_ATTRS = ("S", "depths", "_values")  # read-only blueprints and pure caches, never mutated per hand
+
+
+def clone_bot(bot):
+    """A deep copy of a rule bot that shares its large read-only data (blueprints, tables,
+    the population bots' board-value cache), so asking the copy for a decision leaves the
+    original untouched."""
+    memo = {}
+    for name in SHARED_BOT_ATTRS:
+        v = getattr(bot, name, None)
+        if v is not None:
+            memo[id(v)] = v
+
+    def share(x, depth):
+        if isinstance(x, np.ndarray):
+            if x.nbytes > 65536:
+                memo[id(x)] = x
+        elif depth > 0:
+            if isinstance(x, dict):
+                items = x.values()
+            elif isinstance(x, (list, tuple)):
+                items = x
+            elif hasattr(x, "__dict__") and not isinstance(x, type):
+                items = vars(x).values()
+            else:
+                return
+            for v in items:
+                share(v, depth - 1)
+
+    share(bot, 4)
+    return copy.deepcopy(bot, memo)
+
+
+class CounterfactualModels:
+    """What `counterfactual_replies` needs to ask a policy seat for its action mix."""
+
+    def __init__(self, learner, pool, pool_range, range_model, rng):
+        self.learner, self.pool, self.pool_range, self.range_model, self.rng = (
+            learner, pool, pool_range, range_model, rng)
+
+
+def counterfactual_replies(sess, o, mask, seat, target, cf):
+    """(7, 7) float32: for each action the learner at `seat` could take (rows), opponent
+    `target`'s reply on the same street (columns, in `ranges.observed_action` classes).
+    A policy seat gives its action probabilities; a rule bot gives one sampled reply from
+    a copy (`clone_bot`). Rows stay zero when the action is illegal or the target does not
+    act next on this street. The live hand, bots, calibrators and random streams are not
+    touched (equity and reads use `cf.rng`)."""
+    out = np.zeros((A.N_ACTIONS, A.N_ACTIONS), dtype=np.float32)
+    hand = sess.hand
+    states = []
+    for a in np.flatnonzero(mask):
+        name, amount = A.to_chipzen(o, int(a))
+        h = copy.deepcopy(hand)
+        try:
+            h.act(seat, name, amount)
+        except Exception:  # noqa: BLE001
+            continue
+        if h.done or h.actor != target or h.street != hand.street:
+            continue
+        gs = GameState.from_turn_request(h.request(target), your_seat=target, dealer_seat=h.dealer)
+        states.append((int(a), h, gs, observe(gs, sess.bb)))
+    if not states:
+        return out
+    kind, ref = sess.agents[target]
+    if kind == "B":
+        for a, h, gs, view in states:
+            bot = clone_bot(ref)
+            try:
+                act = bot.decide(gs)
+                name, amount = act.action, act.amount
+            except Exception:  # noqa: BLE001
+                name, amount = "fold", 0
+            try:
+                h.act(target, name, amount)
+            except Exception:  # noqa: BLE001
+                continue
+            entry = h.history[-1]
+            if entry["seat"] == target:
+                out[a, observed_action(view, entry)] = 1.0
+        return out
+    model = cf.learner if kind == "L" else cf.pool[ref % len(cf.pool)]
+    views = [st[3] for st in states]
+    eq = F.equity_batch([F.equity_request(v) for v in views], tables(), cf.rng)
+    lv = [learner_view(sess.tracker, v, sess.views.get(target)) for v in views]
+    enc = [F.encode(v, e[0], e[1], x[0], seats=x[1]) for v, e, x in zip(views, eq, lv)]
+    model_r = cf.range_model if kind == "L" else cf.pool_range[ref % len(cf.pool)]
+    if model_r is not None and sess.memory is not None:
+        cal = copy.deepcopy(sess.calibrators[target]) if target in sess.calibrators else ReadCalibrator()
+        results = read_batch(model_r, [(v, e, sess.memory.tokens, cal) for v, e in zip(views, enc)], cf.rng)
+        for v, e, (ranges, read) in zip(views, enc, results):
+            if read is not None:
+                F.set_read(e[1], e[1][27], read)
+                F.set_seat_ranges(e[1], v, ranges, tables().preflop[:, 0])
+    if isinstance(model, QueryModel):
+        built = [query_inputs(v, e, q, x[0]) for v, e, q, x in zip(views, enc, eq, lv)]
+        inputs = [np.stack([b[0][k] for b in built]) for k in range(6)]
+        masks = np.stack([b[1] for b in built])
+        eq_hu = inputs[5][:, 1]
+    else:
+        inputs = [np.stack([e[k] for e in enc]) for k in range(4)]
+        masks = np.stack([e[4] for e in enc])
+        eq_hu = inputs[1][:, 27]
+    masks = allin_rule_masks(model, views, masks)
+    logits = model.forward(*inputs)[0]
+    if kind == "P" and target in sess.tilts:
+        logits = apply_tilt(logits, eq_hu, sess.tilts[target])
+    probs = masked_softmax(logits, masks)
+    for (a, *_), p in zip(states, probs):
+        out[a, :len(p)] = p
+    return out
 
 
 def act_recording(sess, store, seat, name, amount, view=None, gs=None):
@@ -847,6 +972,8 @@ def rollout(job):
     priv_rng = np.random.default_rng([seed, 7])  # its own stream: the games match an ordinary run's
     store = Store()
     sessions = []
+    cf_models = (CounterfactualModels(learner, pool, pool_range, range_model, np.random.default_rng([seed, 11]))
+                 if cfg.get("record_counterfactual") else None)
 
     def fresh(i):
         sess = Session(rng, cfg, len(pool), seed * 1000 + i)
@@ -983,6 +1110,9 @@ def rollout(job):
                         if sess.record_opponent:
                             for row, t in zip(rows, opponents_in_hand(o)):
                                 row.update(observer=seat, target_seat=t, our_action=a, response=-1)
+                                if cf_models is not None:
+                                    row["cf_reply"] = counterfactual_replies(
+                                        sess, o, masks[r], seat, t, cf_models).astype(np.float16)
                         for row in rows:
                             store.add_range(enc[j], o.street, row)
                             if sess.record_opponent:

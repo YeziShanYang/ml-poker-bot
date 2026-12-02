@@ -180,3 +180,132 @@ def test_rollout_records_replies_and_hand_records():
     assert len(hands["session"]) > 0 and hands["shown"].any() and not hands["shown"].all()
     G = Groups(rows, hands)
     np.testing.assert_array_equal(G.prior, rows["hand_number"] - 1)  # every earlier hand has a record
+
+
+def test_spectator_inputs_hide_our_cards_and_mask_them():
+    from nlhe.opponent_model import mask_logits, spectator_buckets, spectator_cards
+    from nlhe.features import canonical, suit_map
+    rng = np.random.default_rng(4)
+    for _ in range(20):
+        cards = rng.choice(52, 9, replace=False)
+        hole, board, opp = list(cards[:2]), list(cards[2:2 + int(rng.choice([0, 3, 4, 5]))]), cards[7:9]
+        s_cards, hero, canon = spectator_cards(board, hole)
+        assert (s_cards[:2] == NO_CARD).all()
+        mapping = suit_map((), board)
+        assert [int(c) for c in s_cards[2:2 + len(board)]] == [canonical(c, mapping) for c in board]
+        assert sorted(hero.tolist()) == sorted(canonical(c, mapping) for c in hole)
+        y = canon[C.COMBO_INDEX[opp[0], opp[1]]]
+        assert sorted(C.COMBOS[y].tolist()) == sorted(canonical(int(c), mapping) for c in opp)
+        masked = mask_logits(np.zeros(C.N_COMBOS), s_cards, hero)
+        used = [int(c) for c in list(s_cards) + list(hero) if c < 52]
+        assert np.isinf(masked[C.blocked_mask(used)]).all() and np.isfinite(masked[~C.blocked_mask(used)]).all()
+        assert np.isfinite(masked[y])
+        b = spectator_buckets(s_cards)
+        if len(board) >= 3:
+            assert (b[C.blocked_mask([int(c) for c in s_cards[2:] if c < 52])] == 255).all()
+            assert (b[~C.blocked_mask([int(c) for c in s_cards[2:] if c < 52])] < 7).all()
+        else:
+            assert (b == 255).all()
+
+
+def test_mixed_population_bots_draw_each_parameter_from_some_archetype():
+    from field.population import RANGES, PopBot, sample_mixed_params
+    rng = np.random.default_rng(5)
+    for _ in range(50):
+        p = sample_mixed_params(rng)
+        for name, value in vars(p).items():
+            specs = [RANGES[a][name] for a in RANGES]
+            if isinstance(value, bool):
+                continue
+            assert any(lo - 1e-9 <= value <= hi + 1e-9 for lo, hi in specs), name
+    assert PopBot.sample(rng, 1, mixed=True).archetype == "mixed"
+
+
+def test_counterfactual_replies_leave_the_games_unchanged():
+    from training import selfplay as SP
+    base = {"tables": 6, "p_self": 0.5, "p_pool": 0.0, "p_heads_up": 1.0, "record_range": True,
+            "record_opponent": True, "population": True, "pop_mixed": 0.5, "agent_bots": ["ehs_bot", "sim_bot"],
+            "agent_share": 0.3, "range_model": (MODELS / "range.npz").read_bytes()}
+    plain, _ = SP.rollout(((MODELS / "policy.npz").read_bytes(), [], 9, 300, base))
+    with_cf, _ = SP.rollout(((MODELS / "policy.npz").read_bytes(), [], 9, 300, dict(base, record_counterfactual=True)))
+    a, b = plain["range"], with_cf["range"]
+    for k in ("our_action", "response", "opp_combo", "combo_s", "hand_number"):
+        np.testing.assert_array_equal(a[k], b[k])
+    cf = b["cf_reply"].astype(np.float32)
+    sums = cf.sum(-1)
+    assert np.all((np.abs(sums - 1) < 1e-2) | (sums == 0))
+    assert (sums[:, 0] == 0).all()  # nothing answers a fold
+    has = (b["response"] >= 0)
+    rows = np.nonzero(has)[0]
+    assert (sums[rows, b["our_action"][rows]] > 0).mean() > 0.95  # the action taken has a counterfactual too
+    bets = np.isin(b["our_action"], [2, 3, 4, 5, 6])
+    assert (sums[bets][:, [2, 3, 4]] > 0).any()
+
+
+def _replay_json(hands):
+    """Engine hands as Chipzen replay JSON (amounts are chips added; cards shown at showdown)."""
+    out = []
+    for h in hands:
+        streets, bets, phase = [], {}, None
+        for e in h.history:
+            if e["phase"] != phase:
+                phase = e["phase"]
+                streets.append({"street": phase, "actions": []})
+                bets = {}
+            amount = int(e["amount"])
+            if e["action"] == "raise":
+                added = amount - bets.get(e["seat"], 0)
+            else:
+                added = amount
+            if e["action"] in ("post_small_blind", "post_big_blind", "call", "raise"):
+                bets[e["seat"]] = bets.get(e["seat"], 0) + added
+            streets[-1]["actions"].append({"seat": e["seat"], "action_type": e["action"], "amount": added})
+        sd = h.result["showdown"]
+        out.append({"hand_number": h.hand_number, "community_cards": [C.name(c) for c in h.board],
+                    "hole_cards": {str(e["seat"]): list(e["hole_cards"]) for e in sd} if sd else {},
+                    "hole_cards_hidden": True, "showdown": [dict(e) for e in sd] if sd else None,
+                    "streets": streets, "blinds": {"small_blind": h.sb, "big_blind": h.bb},
+                    "starting_stacks": [{"seat": s, "starting_stack": h.start_stacks[s]} for s in range(2)],
+                    "stacks_after": {str(s): h.stacks[s] for s in range(2)}})
+    return {"metadata": {"players": [{"seat": 0, "name": "a"}, {"seat": 1, "name": "b"}]}, "hands": out}
+
+
+def test_real_parser_replays_and_labels_hands(tmp_path):
+    import gzip
+    import json
+    from training.chipzen_real import parse_match
+    rng = np.random.default_rng(6)
+    stacks, hands = [1000, 1000], []
+    scripts = [[("raise", 30), ("call", 0), ("check", 0), ("raise", 40), ("fold", 0)],
+               [("call", 0), ("check", 0)] + [("check", 0)] * 6,
+               [("raise", 25), ("raise", 80), ("call", 0), ("raise", 60), ("call", 0), ("check", 0), ("check", 0),
+                ("check", 0), ("check", 0)]]
+    for i, script in enumerate(scripts):
+        h = Hand(stacks, i % 2, 5, 10, 0, list(rng.permutation(52)), i + 1)
+        for action, amount in script:
+            h.act(h.actor, action, amount)
+        assert h.done
+        hands.append(h)
+        stacks = list(h.stacks)
+    data = _replay_json(hands)
+    path = tmp_path / "m.json.gz"
+    path.write_bytes(gzip.compress(json.dumps(data).encode()))
+    rows, recs, counts = parse_match((str(path), 0, {1: (3, "b")}, 0))
+    assert counts["hands"] == 3 and counts["dropped"] == 0
+    assert len(recs) == 3 and [r["shown"] for r in recs] == [False, True, True]
+    assert all(r["target_seat"] == 1 and r["observer"] == 0 for r in rows)
+    first = [r for r in rows if r["hand_number"] == 1]
+    assert first[0]["our_action"] != -1 and first[0]["response"] == 1  # the raise was called
+    assert all(r["combo_s"] == -1 for r in first)  # folded: cards never shown
+    from nlhe.features import canonical, suit_map
+    shown_rows = [r for r in rows if r["hand_number"] == 2]
+    assert shown_rows
+    for r in shown_rows:  # the label is the target's real hand in the row's board-only labelling
+        n = int((r["cards_s"][2:] < 52).sum())
+        mapping = suit_map((), hands[1].board[:n])
+        assert sorted(C.COMBOS[r["combo_s"]].tolist()) == sorted(canonical(c, mapping) for c in hands[1].hole[1])
+    # a hand whose record disagrees with the engine is dropped
+    data["hands"][0]["streets"][0]["actions"][2]["seat"] = 1
+    path.write_bytes(gzip.compress(json.dumps(data).encode()))
+    _, _, counts = parse_match((str(path), 0, {1: (3, "b")}, 0))
+    assert counts["dropped"] == 1 and counts["out_of_turn"] == 1

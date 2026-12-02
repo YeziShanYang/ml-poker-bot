@@ -140,6 +140,22 @@ def sample_params(rng, archetype):
     return Params(**out)
 
 
+def sample_mixed_params(rng, weights=None):
+    """Parameters drawn one at a time, each from the range of an archetype picked
+    independently for that parameter (by the sampling weights). The bot is not any one
+    archetype: it can open like a nit, call like a station and size like an overbettor."""
+    out = {}
+    for name in RANGES["reg"]:
+        spec = RANGES[sample_archetype(rng, weights)][name]
+        if isinstance(spec, float):
+            out[name] = bool(rng.random() < spec)
+        elif name in LOG_UNIFORM and spec[0] > 0:
+            out[name] = float(np.exp(rng.uniform(np.log(spec[0]), np.log(spec[1]))))
+        else:
+            out[name] = float(rng.uniform(*spec))
+    return Params(**out)
+
+
 def sample_archetype(rng, weights=None):
     w = dict(DEFAULT_WEIGHTS, **(weights or {}))
     names = [a for a in ARCHETYPES if w.get(a, 0) > 0]
@@ -291,7 +307,11 @@ class PopBot(Bot):
         self._pushfold = None
 
     @classmethod
-    def sample(cls, rng, seed, archetype=None, weights=None):
+    def sample(cls, rng, seed, archetype=None, weights=None, mixed=False):
+        """One bot of `archetype` (drawn by `weights` when None), or with `mixed` one whose
+        parameters come from independently drawn archetypes (`sample_mixed_params`)."""
+        if mixed:
+            return cls(sample_mixed_params(rng, weights), seed=seed, archetype="mixed")
         archetype = archetype or sample_archetype(rng, weights)
         return cls(sample_params(rng, archetype), seed=seed, archetype=archetype)
 

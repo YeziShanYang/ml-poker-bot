@@ -158,16 +158,17 @@ def main():
             pf, pe = [], []
             for k in range(0, len(m), 64):
                 r = m[k:k + 64]
-                args_ = (rows["cards"][r].astype(np.int64), rows["numeric"][r].astype(np.float32),
+                args_ = (rows["cards_s"][r].astype(np.int64), rows["numeric"][r].astype(np.float32),
                          rows["actions"][r].astype(np.float32), rows["action_valid"][r], rows["target_flags"][r],
                          rows["target"][r].astype(np.float32))
-                feats = combo_features(rows["cards"][r], rows["buckets"][r], strength)
+                feats = combo_features(rows["cards_s"][r], rows["buckets"][r], strength)
                 cand = candidate_block(rows["numeric"][r].astype(np.float32))
                 for st, acc in ((S[r], pf), (np.zeros_like(S[r]), pe)):
                     logits, z = model.forward(*args_, st, feats)
                     blocked = np.zeros_like(logits, dtype=bool)
-                    for s in range(7):
-                        c = args_[0][:, s]
+                    used = np.concatenate([args_[0], rows["hero_s"][r].astype(np.int64)], axis=1)
+                    for s in range(used.shape[1]):
+                        c = used[:, s]
                         ok = c < 52
                         blocked[ok] |= C.CARD_IN_COMBO[c[ok]]
                     lg = np.where(blocked, -np.inf, logits)
