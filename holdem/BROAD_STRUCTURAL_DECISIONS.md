@@ -166,9 +166,14 @@ unchanged architecture keep the zero-initialized widening in
   20 hands. On Chipzen's levels, cfr_bot against cfr_bot averaged 45.6 hands per match and
   played 40% of hands at 40 bb or less. v3 against the rival at fixed blinds averaged 66.7
   hands and played 14% there. Score heads-up candidates on Chipzen's levels as well.
-- [ ] A larger CFR blueprint. Train the current abstraction far longer on 32 cores to see
-  whether it is undertrained, then add an overbet size, a small size and more buckets. Score
-  every CFR bot against v6 and the cross-hand policy, not only v3.
+- [ ] A larger CFR blueprint: add an overbet size, a small size and more buckets. The current
+  abstraction is not undertrained. Resuming the 100 bb blueprint from 11,639 to 18,197
+  iterations (9 hours on 28 workers, 2026-12-01) left it even with the old one: 50.0 ± 1.8% of
+  1,000 freezeout pairs at 5/10. On Chipzen's levels the depth bot with the retrained 100 bb
+  tree beat the 100 bb-only bot in 54.1 ± 1.9% of 1,000 pairs, the same as with the old tree
+  (54.4 ± 1.9%). Against the depth bot, on Chipzen's levels with 600 pairs each, v3 won 53.2%,
+  the v6 heads-up policy 55.8%, the cross-hand arm 52.2% and the cover arm's checkpoint 300
+  52.3% (± 2.4).
 - [ ] Six-max opponents fitted to recorded Chipzen play. Chipzen serves every match publicly
   (`/api/matches/?page=N&page_size=100` lists them, `?bot_id=` filters by bot,
   `/api/matches/<id>/replay` has every action and the hole cards shown at showdown). Fit one
@@ -192,15 +197,32 @@ unchanged architecture keep the zero-initialized widening in
   Motivation: in match 16a966cd the 6-max bot held 79% of the chips three-handed at hand 61
   and busted second. In hands 63, 65, 78, 84 and 101, which cost it about 52,000 of the 60,000
   chips in play, its read gave it 13 to 69% equity where the cards held gave it 0 to 30%.
-- [ ] Short-handed 6-max held-out test. In match 16a966cd, 105 of the bot's 106 hands were
-  dealt three- or four-handed, because two bots busted on hand 1. Six-max training starts 70%
-  of sessions with six seats, and the held-out Chipzen 6-max test seats six. Add three- and
-  four-seat lineups of the held-out field bots, and consider a larger short-handed share in
-  training.
-- [ ] The all-in check (`nlhe.tournament.review`) compares committing the stack with folding,
-  valued as giving up the pot, even when checking is free. On a river checked to the bot it
-  cannot catch a shove where checking down is better. Value the free check at showdown
-  equity instead.
+  The held-out field bots do not reproduce this: the same bot won 64.5% and 60.5% of three-
+  and four-seat matches against them (below).
+- [x] Short-handed 6-max held-out test (2026-12-02). In match 16a966cd, 105 of the bot's 106
+  hands were dealt three- or four-handed, because two bots busted on hand 1. `sim/chipzen6.py`
+  now has lineup C (the bot, `zstation`, `zreg`) and lineup D (adds `znit`). First place in
+  2,000 matches each (seed 6000), for the 6-max image (v6 with v3 heads-up):
+  - C: 64.5 ± 2.1% (even share 33%), v6 minus v3 +2.9 ± 2.5 points paired. `zstation` often
+    busts early, which leaves a heads-up match against `zreg` that v3 plays in both arms.
+  - D: 60.5 ± 2.1% (even share 25%), v6 minus v3 +15.3 ± 2.8 points.
+
+  The 6-max policy is not weaker short-handed against these bots, so the test gives no reason
+  yet for a larger short-handed share in training.
+- [x] The all-in check (`nlhe.tournament.review`) compared committing the stack with folding,
+  valued as giving up the pot, even when checking was free (2026-12-02). With a free check it
+  now compares with checking down, valued at showdown equity against the read range
+  (`TransformerBot(tournament_check=...)`, on by default; `--tournament-vs-fold` restores the
+  old comparison). New minus old, first place, paired by seed: C +1.1 ± 1.2 points, D
+  +1.7 ± 1.2, A +1.6 ± 1.4, B −0.1 ± 1.4, pooled +1.1 ± 0.6. Heads-up, v3 against the rival
+  on Chipzen's levels (500 pairs): −0.1 ± 0.8, with 25.2 vetoes per 100 matches against 15.8.
+  Deployed images keep the old comparison until rebuilt.
+- [ ] Which policy the 6-max image plays heads-up. It uses v3. On Chipzen's levels (2026-12-02,
+  luck-adjusted, paired by seed) the v6 heads-up policy minus v3 was +1.7 ± 2.9 points against
+  the depth `cfr_bot`, +2.2 ± 3.2 against the 100 bb-only bot (600 pairs each) and +3.3 ± 3.5
+  against the rival (400 pairs). Earlier rival freezeouts at fixed blinds ranged from −1.5 ± 3.9
+  to +5.6 ± 3.9 across seed sets. Settle it with a larger test on Chipzen's levels on one
+  machine (rival, PHH and the depth `cfr_bot`), then evaluate the assembled image at C and D.
 
 ## Open questions
 
