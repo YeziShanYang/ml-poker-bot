@@ -13,8 +13,8 @@ sessions.
 3. Train the per-hand encoder and the range transformer together. A step draws whole
    (session, observer, target) groups, encodes every hand record of those groups, and
    builds each row's opponent state as the mean over the group's hands before the row's
-   hand. 15% of hand records are dropped from a step's means and 20% of rows see an empty
-   state. Loss: combo cross-entropy + 0.3 x made-hand-class cross-entropy + response
+   hand. 15% of hand records are dropped from a step's means, 20% of rows see an empty
+   state and 30% see only the session's first k earlier hands (k uniform). Loss: combo cross-entropy + 0.3 x made-hand-class cross-entropy + response
    cross-entropy (the reply given the opponent's real combo and our action).
 4. Evaluate on the test and held-out rows: combo cross-entropy against uniform, against
    the same model with an empty opponent state and against the shipped heads-up range
@@ -44,7 +44,7 @@ for _p in (HOLDEM / "bot", HOLDEM):
 from nlhe import cards as C  # noqa: E402
 from nlhe.calibration import PRIOR, TEMPERATURES  # noqa: E402
 from nlhe.features import CAND_START, F_CAND  # noqa: E402
-from nlhe.opponent_model import N_ACTIONS, N_BUCKET_FEATS  # noqa: E402
+from nlhe.opponent_model import N_ACTIONS  # noqa: E402
 from nlhe.range_model import RangeModel  # noqa: E402
 from nlhe.reads import UNIFORM_SHARE  # noqa: E402
 from training.opponent_torch import OpponentNet, export_opponent_npz  # noqa: E402
@@ -159,6 +159,7 @@ class Batcher:
         self.G, self.device = groups, device
         self.cic = _t(np.vstack([C.CARD_IN_COMBO, np.zeros((1, C.N_COMBOS), bool)]), device)
         self.strength = _t(preflop_strength.astype(np.float32), device)
+        self.combo_cards = _t(C.COMBOS.astype(np.int64), device)
 
     def hand_tensors(self, rec):
         h = self.G.hands
@@ -166,9 +167,11 @@ class Batcher:
         return (_t(h["cards"][rec].astype(np.int64), d), _t(h["numeric"][rec], d, torch.float32),
                 _t(h["actions"][rec], d, torch.float32), _t(h["valid"][rec], d))
 
-    def build(self, groups, rng=None, rows_per_group=None, hand_drop=0.0, hide=0.0):
-        """Hand records and rows for `groups`: (hand inputs, keep (M,), row indices,
-        start (R,), end (R,), hide (R,))."""
+    def build(self, groups, rng=None, rows_per_group=None, hand_drop=0.0, hide=0.0, truncate=0.0):
+        """Hand records and rows for `groups`: (hand indices, keep (M,), row indices,
+        start (R,), end (R,), hide (R,)). With `truncate`, that share of rows sees only the
+        session's first k earlier hands, k uniform from 0 to all of them (the state the
+        row would have had earlier in the session), so short histories get more training."""
         G = self.G
         recs, rows, starts, ends = [], [], [], []
         off = 0
@@ -184,9 +187,14 @@ class Batcher:
             off += len(rec)
         rec = np.concatenate(recs) if recs else np.zeros(0, np.int64)
         rows = np.concatenate(rows)
+        starts, ends = np.concatenate(starts), np.concatenate(ends)
+        if truncate:
+            cut = rng.random(len(rows)) < truncate
+            k = np.floor(rng.random(len(rows)) * (ends - starts + 1)).astype(np.int64)
+            ends = np.where(cut, starts + k, ends)
         keep = np.ones(len(rec), np.float32) if not hand_drop else (rng.random(len(rec)) >= hand_drop).astype(np.float32)
         hid = np.zeros(len(rows), bool) if not hide else rng.random(len(rows)) < hide
-        return rec, keep, rows, np.concatenate(starts), np.concatenate(ends), hid
+        return rec, keep, rows, starts, ends, hid
 
     def states(self, model, rec, keep, start, end, hid):
         d = self.device
@@ -219,13 +227,23 @@ class Batcher:
                 "a": _t(r["our_action"][rows].astype(np.int64), d),
                 "resp": _t(r["response"][rows].astype(np.int64), d)}
 
-    def bucket_feats(self, buckets, combos=None):
-        """(B,K) bucket features for combos (B,K) or all (B,1326)."""
-        b = buckets if combos is None else torch.gather(buckets, 1, combos)
-        idx = torch.where(b == 255, torch.full_like(b, 7), b.clamp(max=6))
+    def combo_feats(self, cards, buckets):
+        """`nlhe.opponent_model.combo_features` in torch: (B, 1326, F_COMBO)."""
+        B = cards.shape[0]
+        idx = torch.where(buckets == 255, torch.full_like(buckets, 7), buckets.clamp(max=6))
         f = Fn.one_hot(idx, 8).float()
-        s = self.strength[None].expand(b.shape[0], -1) if combos is None else self.strength[combos]
-        return torch.cat([f, s[..., None]], dim=-1)
+        s = self.strength[None].expand(B, -1)
+        board = cards[:, 2:7]
+        valid = board < 52
+        counts = (Fn.one_hot(board % 4, 4) * valid[..., None]).sum(1)
+        top_n, top = counts.max(1)
+        n_board = valid.sum(1)
+        cc = self.combo_cards
+        match = (cc[None, :, 0] % 4 == top[:, None]).long() + (cc[None, :, 1] % 4 == top[:, None]).long()
+        flop_on = (n_board >= 3)[:, None]
+        suit = Fn.one_hot(match, 3).float() * flop_on[..., None]
+        draw = (((top_n[:, None] + match) == 4) & flop_on & (n_board < 5)[:, None]).float()
+        return torch.cat([f, s[..., None], suit, draw[..., None]], dim=-1)
 
 
 def combo_losses(logits, b, cic):
@@ -245,12 +263,13 @@ def combo_losses(logits, b, cic):
     return logp, combo_ce, bucket_ce, has, uniform
 
 
-def response_cond(model, z, b, batcher, numeric):
+def response_cond(model, z, b, cf, numeric):
     """-log P(reply | real combo, our action) for rows with a reply, and the mask."""
     has = b["resp"] >= 0
     cand = numeric[:, CAND_START:CAND_START + N_ACTIONS * F_CAND].reshape(-1, N_ACTIONS, F_CAND)
     combos = b["y"][:, None]
-    logits = model.response(z, cand, batcher.bucket_feats(b["buckets"], combos), combos, b["a"][:, None])[:, 0]
+    feats = torch.gather(cf, 1, combos[..., None].expand(-1, -1, cf.shape[-1]))
+    logits = model.response(z, cand, feats, combos, b["a"][:, None])[:, 0]
     ce = Fn.cross_entropy(logits, b["resp"].clamp(min=0), reduction="none")
     return ce, has
 
@@ -276,13 +295,14 @@ def train(G, splits, device, args, preflop_strength):
         tot = np.zeros(3)
         for _ in range(steps):
             gs = rng.choice(train_g, args.groups, replace=False, p=weights)
-            rec, keep, rows, start, end, hid = batcher.build(gs, rng, args.rows_per_group, 0.15, 0.2)
+            rec, keep, rows, start, end, hid = batcher.build(gs, rng, args.rows_per_group, 0.15, 0.2, args.truncate)
             state, _ = batcher.states(model, rec, keep, start, end, hid)
             b = batcher.row_tensors(rows)
+            cf = batcher.combo_feats(b["cards"], b["buckets"])
             logits, z = model(b["cards"], b["numeric"], b["actions"], b["action_valid"], b["target_flags"],
-                              b["target"], state)
+                              b["target"], state, cf)
             _, combo_ce, bucket_ce, has, _ = combo_losses(logits, b, batcher.cic)
-            rce, rhas = response_cond(model, z, b, batcher, b["numeric"])
+            rce, rhas = response_cond(model, z, b, cf, b["numeric"])
             l_combo = combo_ce.mean()
             l_bucket = (bucket_ce * has).sum() / has.sum().clamp(min=1)
             l_resp = (rce * rhas).sum() / rhas.sum().clamp(min=1)
@@ -355,10 +375,11 @@ def evaluate(model, G, groups, batcher, empty_state=True, response_marginal=True
 
 
 def _eval_rows(model, b, state, batcher, response_marginal):
+    cf = batcher.combo_feats(b["cards"], b["buckets"])
     logits, z = model(b["cards"], b["numeric"], b["actions"], b["action_valid"], b["target_flags"],
-                      b["target"], state)
+                      b["target"], state, cf)
     logp, combo_ce, _, _, uniform = combo_losses(logits, b, batcher.cic)
-    rce, rhas = response_cond(model, z, b, batcher, b["numeric"])
+    rce, rhas = response_cond(model, z, b, cf, b["numeric"])
     nan = torch.full_like(combo_ce, float("nan"))
     marg, pfold = nan.clone(), nan.clone()
     if response_marginal and rhas.any():
@@ -369,7 +390,7 @@ def _eval_rows(model, b, state, batcher, response_marginal):
         acts = b["a"][idx, None].expand(-1, C.N_COMBOS)
         for k in range(0, len(idx), 128):
             s = slice(k, k + 128)
-            lg = model.response(z[idx[s]], cand[s], batcher.bucket_feats(b["buckets"][idx[s]]), allc[s], acts[s])
+            lg = model.response(z[idx[s]], cand[s], cf[idx[s]], allc[s], acts[s])
             pr = (p[s][..., None] * lg.softmax(-1)).sum(1).clamp(min=1e-9)
             pr = pr / pr.sum(1, keepdim=True)
             marg[idx[s]] = -torch.log(pr.gather(1, b["resp"][idx[s], None])[:, 0])
@@ -699,9 +720,11 @@ def main():
     ap.add_argument("--groups", type=int, default=24)
     ap.add_argument("--rows-per-group", type=int, default=48)
     ap.add_argument("--lr", type=float, default=3e-4)
-    ap.add_argument("--weight-decay", type=float, default=0.05)
+    ap.add_argument("--weight-decay", type=float, default=0.1)
+    ap.add_argument("--truncate", type=float, default=0.3, help="share of training rows with a shortened history")
     ap.add_argument("--response-weight", type=float, default=1.0)
     ap.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cpu")
+    ap.add_argument("--generate-only", action="store_true", help="write the data files and stop")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -731,6 +754,9 @@ def main():
                                 "seconds": time.time() - t1}
         print(f"held-out data: {meta['heldout_data']}", flush=True)
 
+    if args.generate_only:
+        (out / "data_meta.json").write_text(json.dumps(meta, indent=1, default=float))
+        return
     from training.selfplay import tables
     strength = tables().preflop[C.COMBO_CLASS.astype(np.int64), 0]
     G = Groups(rows, hands)

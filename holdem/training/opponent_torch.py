@@ -12,9 +12,9 @@ HOLDEM = Path(__file__).resolve().parents[1]
 if str(HOLDEM / "bot") not in sys.path:
     sys.path.insert(0, str(HOLDEM / "bot"))
 
-from nlhe.cards import COMBOS, N_COMBOS  # noqa: E402
+from nlhe.cards import COMBO_CLASS, COMBOS  # noqa: E402
 from nlhe.features import ACTION_SLOT_START, F_CAND, MAX_ACTIONS, NO_CARD  # noqa: E402
-from nlhe.opponent_model import (F_ACT, F_HAND, F_STATE_IN, HAND_KINDS, N_ACTIONS, N_BUCKET_FEATS,  # noqa: E402
+from nlhe.opponent_model import (F_ACT, F_COMBO, F_HAND, F_STATE_IN, HAND_KINDS, N_ACTIONS,  # noqa: E402
                                  RANGE_KINDS, STATE_IDX)
 from training.model_torch import Block  # noqa: E402
 
@@ -25,7 +25,7 @@ def _neg(valid):
 
 class OpponentNet(nn.Module):
     def __init__(self, d=64, heads=4, layers=2, hand_layers=1, ff=128, head=256, d_state=64, d_resp=64,
-                 dropout=0.1, combo_dropout=0.2):
+                 dropout=0.1, combo_dropout=0.1):
         super().__init__()
         self.cfg = {"d": d, "heads": heads, "layers": layers, "hand_layers": hand_layers, "ff": ff,
                     "head": head, "d_state": d_state, "d_resp": d_resp}
@@ -50,12 +50,17 @@ class OpponentNet(nn.Module):
         self.lnf = nn.LayerNorm(d)
         self.head = nn.Linear(d + F_STATE_IN + d_state + 1, head)
         self.combo_drop = nn.Dropout(combo_dropout)
-        self.combo = nn.Linear(head, N_COMBOS)
-        nn.init.zeros_(self.combo.bias)
+        # combo head: factored base plus a shared per-combo network
+        self.base = nn.Linear(head, 52 + 169)
+        nn.init.zeros_(self.base.bias)
+        self.cz = nn.Linear(head, d_resp)
+        self.c1 = nn.Linear(d_resp, d_resp)
+        self.c2 = nn.Linear(d_resp, 1)
+        # per-combo inputs shared by both heads
+        self.rcard = nn.Embedding(52, d_resp)
+        self.rf = nn.Linear(F_COMBO, d_resp)
         # response head
         self.rz = nn.Linear(head, d_resp)
-        self.rcard = nn.Embedding(52, d_resp)
-        self.rf = nn.Linear(N_BUCKET_FEATS, d_resp)
         self.ra = nn.Linear(F_CAND + N_ACTIONS, d_resp)
         self.r1 = nn.Linear(d_resp, d_resp)
         self.r2 = nn.Linear(d_resp, N_ACTIONS)
@@ -65,6 +70,7 @@ class OpponentNet(nn.Module):
         self.register_buffer("range_kinds", torch.as_tensor(RANGE_KINDS), persistent=False)
         self.register_buffer("state_idx", torch.as_tensor(STATE_IDX), persistent=False)
         self.register_buffer("combo_cards", torch.as_tensor(COMBOS.astype(np.int64)), persistent=False)
+        self.register_buffer("combo_cls", torch.as_tensor(COMBO_CLASS.astype(np.int64) + 52), persistent=False)
         self.register_buffer("eye", torch.eye(N_ACTIONS), persistent=False)
 
     def encode_hands(self, cards, numeric, actions, valid):
@@ -80,7 +86,7 @@ class OpponentNet(nn.Module):
             x = b(x, neg)
         return self.h_out(self.h_lnf(x[:, 0]))
 
-    def forward(self, cards, numeric, actions, action_valid, target_flags, target, opp_state):
+    def forward(self, cards, numeric, actions, action_valid, target_flags, target, opp_state, combo_feats):
         B = cards.shape[0]
         num = torch.cat([numeric[:, self.state_idx], target], dim=1)
         used = max(1, int(action_valid.sum(dim=1).max())) if B else 1
@@ -96,16 +102,23 @@ class OpponentNet(nn.Module):
             x = b(x, neg)
         s = self.lnf(x[:, 0])
         z = F.gelu(self.head(torch.cat([s, num, opp_state], dim=-1)), approximate="tanh")
-        return self.combo(self.combo_drop(z)), z
+        zd = self.combo_drop(z)
+        base = self.base(zd)
+        cc = self.combo_cards
+        logits = base[:, cc[:, 0]] + base[:, cc[:, 1]] + base[:, self.combo_cls]
+        ec = self.rcard(cc[:, 0]) + self.rcard(cc[:, 1])
+        h = F.gelu(self.cz(zd)[:, None] + ec[None] + self.rf(combo_feats), approximate="tanh")
+        h = F.gelu(self.c1(h), approximate="tanh")
+        return logits + self.c2(h)[..., 0], z
 
-    def response(self, z, cand, bucket_feats, combos, actions):
+    def response(self, z, cand, combo_feats, combos, actions):
         """Logits over the target's reply for combo `combos[b, k]` and our action
-        `actions[b, k]`: z (B, head), cand (B, N_ACTIONS, F_CAND), bucket_feats (B, K, 9)
+        `actions[b, k]`: z (B, head), cand (B, N_ACTIONS, F_CAND), combo_feats (B, K, F_COMBO)
         for those combos, combos and actions (B, K) -> (B, K, N_ACTIONS)."""
         cc = self.combo_cards[combos]
         zr = self.rz(z)[:, None]
         ec = self.rcard(cc[..., 0]) + self.rcard(cc[..., 1])
-        fc = self.rf(bucket_feats)
+        fc = self.rf(combo_feats)
         rows = torch.gather(cand, 1, actions[..., None].expand(-1, -1, cand.shape[-1]))
         fa = self.ra(torch.cat([rows, self.eye[actions]], dim=-1))
         h = F.gelu(zr + ec + fc + fa, approximate="tanh")
@@ -133,7 +146,8 @@ def export_opponent_npz(m, path):
          "r_state_w": m.state_in.weight, "r_state_b": m.state_in.bias, "r_opp_w": m.opp_in.weight,
          "r_opp_b": m.opp_in.bias, "r_act_w": m.act_in.weight, "r_act_b": m.act_in.bias,
          "r_lnf_w": m.lnf.weight, "r_lnf_b": m.lnf.bias, "r_head_w": m.head.weight, "r_head_b": m.head.bias,
-         "r_combo_w": m.combo.weight, "r_combo_b": m.combo.bias,
+         "r_base_w": m.base.weight, "r_base_b": m.base.bias, "r_cz_w": m.cz.weight, "r_cz_b": m.cz.bias,
+         "r_c1_w": m.c1.weight, "r_c1_b": m.c1.bias, "r_c2_w": m.c2.weight, "r_c2_b": m.c2.bias,
          "r_rz_w": m.rz.weight, "r_rz_b": m.rz.bias, "r_rcard_emb": m.rcard.weight,
          "r_rf_w": m.rf.weight, "r_rf_b": m.rf.bias, "r_ra_w": m.ra.weight, "r_ra_b": m.ra.bias,
          "r_r1_w": m.r1.weight, "r_r1_b": m.r1.bias, "r_r2_w": m.r2.weight, "r_r2_b": m.r2.bias}

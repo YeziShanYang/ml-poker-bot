@@ -20,15 +20,21 @@ it is zeros. A decision in hand t uses only hands before t.
 Range transformer. Tokens: a state token (the decision's situation and table features,
 without the tracked tendencies, the old range-read features or the per-seat blocks,
 plus 8 facts about the target now), an opponent-state token, the decision's 7 card
-slots and its action tokens with the target flag. Heads:
+slots and its action tokens with the target flag. The encoding z then scores combos
+through a shared per-combo network: each combo c gets an embedding of its two cards and
+a projection of its features on this board (`combo_features`: made-hand bucket, preflop
+strength, how many of its cards share the board's main suit, flush draw). Heads:
 
-- combo: one logit per combo in the decision's canonical suit labelling (1,326);
+- combo: one logit per combo in the decision's canonical suit labelling (1,326): a
+  factored base (a score per card plus a score per starting-hand class, from z) plus a
+  per-combo score from two GELU layers over (projection of z + c's embedding + c's
+  features). The per-combo network lets suits, blockers and board-relative strength
+  interact without a free parameter per combo, which memorized its training sessions;
 - response: for a combo c and our candidate action a, logits over the target's reply in
   the same seven-action abstraction (fold, check/call, raise 0.33 / 0.75 / 1.25 pot,
-  all in, raise 2x pot). It adds a projection of the decision encoding, an embedding of
-  c's two cards, c's made-hand bucket on this board and preflop strength, and a
-  projection of a's chip effects (`features.candidate_rows`) and identity, then applies
-  two GELU layers.
+  all in, raise 2x pot), from two GELU layers over (another projection of z + c's
+  embedding + c's features + a projection of a's chip effects
+  (`features.candidate_rows`) and identity).
 """
 
 import math
@@ -52,7 +58,7 @@ N_HAND_TOKENS = 1 + 7 + MAX_ACTIONS
 HAND_KINDS = np.array([0] + [1] * 5 + [2] * 2 + [3] * MAX_ACTIONS, dtype=np.int64)
 # range-transformer tokens: [STATE] [OPPONENT] 7 card slots, actions
 RANGE_KINDS = np.array([0, 1, 2, 2, 3, 3, 3, 4, 5] + [6] * MAX_ACTIONS, dtype=np.int64)
-N_BUCKET_FEATS = 9  # made-hand bucket one-hot (7), "no bucket" (preflop or blocked), preflop strength
+F_COMBO = 13  # bucket one-hot (7) and "no bucket", preflop strength, cards in the board's main suit (3), flush draw
 
 
 def _signed_log(x, scale=5.0):
@@ -124,13 +130,28 @@ def hand_record(history, start_stacks, dealer, bb, board, observer, target, show
     return cards, v, actions, valid
 
 
-def bucket_features(buckets, preflop_strength):
-    """(..., 1326) made-hand buckets (255 = none) -> (..., 1326, N_BUCKET_FEATS)."""
+def combo_features(cards, buckets, preflop_strength):
+    """Per-combo features on each decision's board: cards (B,7) canonical, buckets (B,1326)
+    made-hand buckets (255 = none), preflop_strength (1326,) -> (B, 1326, F_COMBO)."""
+    cards = np.asarray(cards).astype(np.int64)
     b = np.asarray(buckets).astype(np.int64)
-    out = np.zeros(b.shape + (N_BUCKET_FEATS,), dtype=np.float32)
+    B = len(cards)
+    out = np.zeros((B, C.N_COMBOS, F_COMBO), dtype=np.float32)
     idx = np.where(b == 255, 7, np.minimum(b, 6))
     np.put_along_axis(out, idx[..., None], 1.0, axis=-1)
     out[..., 8] = preflop_strength
+    board = cards[:, 2:7]
+    valid = board < 52
+    counts = np.stack([((board & 3) == s) & valid for s in range(4)], axis=1).sum(-1)
+    top = counts.argmax(1)
+    top_n = counts.max(1)
+    n_board = valid.sum(1)
+    combos = C.COMBOS.astype(np.int64)
+    match = ((combos[None, :, 0] & 3) == top[:, None]).astype(np.int64) + ((combos[None, :, 1] & 3) == top[:, None])
+    flop_on = (n_board >= 3)[:, None]
+    np.put_along_axis(out[..., 9:12], match[..., None], 1.0, axis=-1)
+    out[..., 9:12] *= flop_on[..., None]
+    out[..., 12] = (((top_n[:, None] + match) == 4) & flop_on & (n_board < 5)[:, None]).astype(np.float32)
     return out
 
 
@@ -175,9 +196,9 @@ class OpponentModel:
         return out
 
     # range transformer
-    def forward(self, cards, numeric, actions, action_valid, target_flags, target, opp_state):
-        """Policy-format decision inputs plus target facts and opponent state ->
-        (canonical combo logits (B,1326), decision encoding z (B, head))."""
+    def forward(self, cards, numeric, actions, action_valid, target_flags, target, opp_state, combo_feats):
+        """Policy-format decision inputs plus target facts, opponent state and
+        `combo_features` -> (canonical combo logits (B,1326), decision encoding z (B, head))."""
         w = self.wr
         B = cards.shape[0]
         num = np.concatenate([numeric[:, STATE_IDX], target], axis=1).astype(np.float32)
@@ -192,19 +213,27 @@ class OpponentModel:
         x = encoder(w, x, mask, self.layers, self.heads, self.d)
         s = _layer_norm(x[:, 0], w["lnf_w"], w["lnf_b"])
         z = _gelu(np.concatenate([s, num, opp_state], axis=-1) @ w["head_w"].T + w["head_b"])
-        return z @ w["combo_w"].T + w["combo_b"], z
+        base = z @ w["base_w"].T + w["base_b"]
+        cc = self.combo_cards
+        logits = base[:, cc[:, 0]] + base[:, cc[:, 1]] + base[:, 52 + C.COMBO_CLASS.astype(np.int64)]
+        ec = w["rcard_emb"][cc[:, 0]] + w["rcard_emb"][cc[:, 1]]
+        fc = combo_feats @ w["rf_w"].T + w["rf_b"]
+        h = _gelu((z @ w["cz_w"].T + w["cz_b"])[:, None] + ec[None] + fc)
+        h = _gelu(h @ w["c1_w"].T + w["c1_b"])
+        return logits + (h @ w["c2_w"].T + w["c2_b"])[..., 0], z
 
-    def response(self, z, cand, bucket_feats, combos=None):
+    def response(self, z, cand, combo_feats, combos=None):
         """Response logits (B, K, N_ACTIONS ours, N_ACTIONS theirs) for combos `combos`
         (indices into the canonical 1,326; default all) and every candidate action.
 
-        `cand`: (B, N_ACTIONS, F_CAND) candidate rows; `bucket_feats`: (B, K, N_BUCKET_FEATS)."""
+        `cand`: (B, N_ACTIONS, F_CAND) candidate rows; `combo_feats`: (B, K, F_COMBO) for
+        those combos."""
         w = self.wr
         combos = np.arange(C.N_COMBOS) if combos is None else np.asarray(combos)
         cc = self.combo_cards[combos]
         zr = z @ w["rz_w"].T + w["rz_b"]
         ec = w["rcard_emb"][cc[:, 0]] + w["rcard_emb"][cc[:, 1]]
-        fc = bucket_feats @ w["rf_w"].T + w["rf_b"]
+        fc = combo_feats @ w["rf_w"].T + w["rf_b"]
         onehot = np.broadcast_to(np.eye(N_ACTIONS, dtype=np.float32), (cand.shape[0], N_ACTIONS, N_ACTIONS))
         fa = np.concatenate([cand, onehot], axis=-1) @ w["ra_w"].T + w["ra_b"]
         h = _gelu(zr[:, None, None] + ec[None, :, None] + fc[:, :, None] + fa[:, None, :])

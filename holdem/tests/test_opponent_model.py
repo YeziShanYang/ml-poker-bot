@@ -18,8 +18,8 @@ torch = pytest.importorskip("torch")
 from nlhe import cards as C  # noqa: E402
 from nlhe.engine import Hand  # noqa: E402
 from nlhe.features import F_ACTION, F_STATE, MAX_ACTIONS, NO_CARD  # noqa: E402
-from nlhe.opponent_model import (F_ACT, F_HAND, N_ACTIONS, OpponentModel, bucket_features,  # noqa: E402
-                                 candidate_block, hand_record)
+from nlhe.opponent_model import (F_ACT, F_HAND, N_ACTIONS, OpponentModel, candidate_block,  # noqa: E402
+                                 combo_features, hand_record)
 from training.opponent_torch import OpponentNet, export_opponent_npz  # noqa: E402
 from training.train_opponent import Batcher, Groups  # noqa: E402
 
@@ -68,16 +68,22 @@ def test_numpy_matches_torch(tmp_path):
     np.testing.assert_allclose(model.encode_hands(hc, hn, ha, hv), ref, atol=2e-4)
     cards, numeric, actions, valid, flags, target = random_decisions(rng, 4)
     state = np.concatenate([model.encode_hands(hc, hn, ha, hv)[:4], rng.random((4, 1)).astype(np.float32)], 1)
+    buckets = rng.choice([0, 1, 2, 3, 255], size=(4, C.N_COMBOS))
+    strength = rng.random(C.N_COMBOS)
+    cf = combo_features(cards, buckets, strength)
+    batcher = Batcher.__new__(Batcher)
+    batcher.strength = torch.as_tensor(strength.astype(np.float32))
+    batcher.combo_cards = torch.as_tensor(C.COMBOS.astype(np.int64))
+    np.testing.assert_allclose(batcher.combo_feats(torch.as_tensor(cards), torch.as_tensor(buckets)).numpy(), cf)
     with torch.no_grad():
         logits_t, z_t = net(torch.as_tensor(cards), torch.as_tensor(numeric), torch.as_tensor(actions),
                             torch.as_tensor(valid), torch.as_tensor(flags), torch.as_tensor(target),
-                            torch.as_tensor(state))
-    logits, z = model.forward(cards, numeric, actions, valid, flags, target, state)
-    np.testing.assert_allclose(logits, logits_t.numpy(), atol=2e-4)
+                            torch.as_tensor(state), torch.as_tensor(cf))
+    logits, z = model.forward(cards, numeric, actions, valid, flags, target, state, cf)
+    np.testing.assert_allclose(logits, logits_t.numpy(), atol=3e-4)
     np.testing.assert_allclose(z, z_t.numpy(), atol=2e-4)
     combos = np.array([0, 17, 500, 1325])
-    buckets = rng.choice([0, 1, 2, 3, 255], size=(4, C.N_COMBOS))
-    feats = bucket_features(buckets[:, combos], rng.random(len(combos)))
+    feats = cf[:, combos]
     cand = candidate_block(numeric)
     out = model.response(z, cand, feats, combos)
     assert out.shape == (4, len(combos), N_ACTIONS, N_ACTIONS)
