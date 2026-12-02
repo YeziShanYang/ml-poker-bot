@@ -17,8 +17,12 @@ checked against the real field. A match stops once the bot under test is out.
 
 Lineups `A` and `B` copy two Chipzen 6-max matches. A has four very tight bots and
 one loose caller, and B mixes two raise-or-fold regulars with a tight bot and a loose
-caller. Runs with the same seed, match count and lineup deal identical cards, seats
-and buttons, so `--compare` pairs two runs match by match.
+caller. `C` (three seats: a loose caller and a regular) and `D` (four seats: those two
+and a tight bot) test short-handed play. Chipzen 6-max tables are often down to three
+or four players early: in match 16a966cd two bots were out on the first hand, and the
+bot played 105 of its 106 hands three- or four-handed. Runs with the same seed, match
+count and lineup deal identical cards, seats and buttons, so `--compare` pairs two
+runs match by match.
 
     python holdem/sim/chipzen6.py --lineup A --matches 300 --out a.json
     python holdem/sim/chipzen6.py --lineup B --models runs/x/cand_models --out b.json
@@ -48,7 +52,8 @@ from sim.match_risk import OVERBET  # noqa: E402
 
 MODELS = HOLDEM / "bot" / "models"
 STARTING_STACK, SMALL_BLIND, BIG_BLIND = 10_000, 50, 100
-LINEUPS = {"A": "znit,znit,znit,znit,zstation", "B": "zstation,zreg,znit,zreg,znit"}
+LINEUPS = {"A": "znit,znit,znit,znit,zstation", "B": "zstation,zreg,znit,zreg,znit",
+           "C": "zstation,zreg", "D": "zstation,zreg,znit"}
 BLINDS = ("post_small_blind", "post_big_blind", "post_ante")
 COUNTERS = ("hands", "vpip", "pfr", "limp", "vs_raise", "vs_raise_fold", "faced_bet", "fold_bet",
             "faced_allin", "fold_allin", "faced_overbet", "fold_overbet", "allins", "overbet_allins")
@@ -239,7 +244,8 @@ def compare(path_a, path_b):
 def hero_spec(args):
     return {"kind": "transformer", "policy": args.policy, "solver": False, "fixed_work": True,
             "tournament": args.tournament or None, "tournament_model": args.tournament_model,
-            "tournament_table": args.tournament_table, "guards": args.guards,
+            "tournament_table": args.tournament_table, "tournament_check": not getattr(args, "tournament_vs_fold", False),
+            "guards": args.guards,
             "raise_prior": not args.no_raise_prior, "equity_samples": args.equity_samples, "models": args.models, "hu_models": args.hu_models,
             "allin_rule": args.allin_rule}
 
@@ -252,7 +258,7 @@ def main():
         field_stats(sys.argv[2:])
         return
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--lineup", default="A", help="A, B, or comma-separated opponent names")
+    ap.add_argument("--lineup", default="A", help="A, B, C, D, or comma-separated opponent names")
     ap.add_argument("--matches", type=int, default=300)
     ap.add_argument("--max-hands", type=int, default=400)
     ap.add_argument("--models", default=None, help="model directory for the bot under test (default: bot/models)")
@@ -262,6 +268,8 @@ def main():
     ap.add_argument("--tournament", type=float, default=0.02, help="all-in veto margin (0: off); shipped 0.02")
     ap.add_argument("--tournament-model", default=str(MODELS / "tournament.npz"))
     ap.add_argument("--tournament-table", default=str(MODELS / "tournament_table.npz"))
+    ap.add_argument("--tournament-vs-fold", action="store_true",
+                    help="the veto compares all-ins with folding even when checking is free (before 2026-12-02)")
     ap.add_argument("--guards", action="store_true", help="decision-layer guards (nlhe.guards); off in the shipped bot")
     ap.add_argument("--no-raise-prior", action="store_true")
     ap.add_argument("--equity-samples", type=int, default=8000)
