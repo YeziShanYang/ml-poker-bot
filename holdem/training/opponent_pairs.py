@@ -1,8 +1,11 @@
 """Paired-opponent test for the opponent model (`training/train_opponent.py`).
 
 Two population players share every parameter except `read`, how much our bet size
-narrows their read of our range: the size reader (read 1.0) folds more to large bets
-than to small ones, the size-blind player (read 0.0) answers every size alike. The
+narrows their read of our range, and the calling margin: the size reader (read 1.0)
+folds far more to large bets than to small ones; the size-blind player (read 0.0) needs
+more equity to call (margin 0.22 against 0.01), which matches its overall fold-to-bet
+rate and other tracked statistics to the size reader's, but folds to every size at
+similar rates. The
 learner (v6 heads-up) plays heads-up sessions against each. For decisions after n
 hands against the opponent, a logistic regression tells the two apart from (a) the
 tracked statistics the policy reads today (the averaged tendency row and the opponent's
@@ -36,7 +39,8 @@ from training.train_range import build_cfg  # noqa: E402
 BASE = dict(open_scale=1.0, limp=0.02, open_bb=2.5, defend_scale=1.0, threebet_scale=1.0, allin_call=0.16,
             pushfold=True, push_bb=12.0, push=0.38, read=0.5, margin=0.01, value=0.62, raise_value=0.82,
             bluff=0.9, cbet=0.55, trap=0.15, size=0.6, polar=0.45, adapt=0.0)
-PAIRS = {"size_reader": dict(read=1.0), "size_blind": dict(read=0.0)}
+# margin 0.22 brings the size-blind player's tracked fold-to-bet rate to the size reader's (0.41)
+PAIRS = {"size_reader": dict(read=1.0), "size_blind": dict(read=0.0, margin=0.22)}
 
 
 def register(name, changes):
@@ -91,18 +95,28 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--decisions", type=int, default=15000)
     ap.add_argument("--seed", type=int, default=5100)
+    ap.add_argument("--data", default=None, help="data file: reused if it exists, else written")
+    ap.add_argument("--generate-only", action="store_true")
     args = ap.parse_args()
     from training.selfplay import tables
+    from training.train_opponent import load, save
+    if args.data and Path(args.data).exists():
+        rows, hands = load(args.data)
+    else:
+        parts = []
+        for i, name in enumerate(PAIRS):
+            rows, hands = generate(name, args.decisions, args.seed + i)
+            hands["session"] = hands["session"] * 2 + i
+            rows["session"] = rows["session"] * 2 + i
+            parts.append((rows, hands))
+        rows = {k: np.concatenate([p[0][k] for p in parts]) for k in parts[0][0]}
+        hands = {k: np.concatenate([p[1][k] for p in parts]) for k in parts[0][1]}
+        if args.data:
+            save(args.data, rows, hands)
+    if args.generate_only:
+        return
     model = OpponentModel(args.model)
     strength = tables().preflop[C.COMBO_CLASS.astype(np.int64), 0]
-    parts = []
-    for i, name in enumerate(PAIRS):
-        rows, hands = generate(name, args.decisions, args.seed + i)
-        hands["session"] = hands["session"] * 2 + i
-        rows["session"] = rows["session"] * 2 + i
-        parts.append((rows, hands))
-    rows = {k: np.concatenate([p[0][k] for p in parts]) for k in parts[0][0]}
-    hands = {k: np.concatenate([p[1][k] for p in parts]) for k in parts[0][1]}
     G = Groups(rows, hands)
     y = (rows["session"] % 2).astype(float)  # 1 = size_blind
     S = states(model, G)
@@ -112,11 +126,13 @@ def main():
     rng = np.random.default_rng(0)
     test_s = set(rng.choice(sessions, len(sessions) // 3, replace=False).tolist())
     is_test = np.array([s in test_s for s in rows["session"]])
-    lines = ["Paired opponents: identical parameters except read (size_reader 1.0, size_blind 0.0)", ""]
+    lines = ["Paired opponents: identical parameters except read and margin (size_reader 1.0 / 0.01, "
+             "size_blind 0.0 / 0.22)", ""]
     for name, i in zip(PAIRS, range(2)):
         m = (rows["session"] % 2) == i
         hm = (hands["session"] % 2) == i
-        lines.append(f"{name}: {m.sum()} rows, {hm.sum()} hands, tracked statistics after 20+ hands (mean): "
+        lines.append(f"{name}: {m.sum()} rows, {hm.sum()} hands, tracked VPIP, PFR, re-raise, aggression, "
+                     "fold to bet after 20+ hands: "
                      + ", ".join(f"{v:.3f}" for v in tracked[m & (G.prior >= 20)].mean(0)[:5]))
     lines.append("")
     lines.append("Accuracy telling them apart on held-out sessions, rows after at least n hands:")
