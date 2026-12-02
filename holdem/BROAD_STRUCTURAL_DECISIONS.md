@@ -138,9 +138,29 @@ unchanged architecture keep the zero-initialized widening in
   all-in stays allowed. Tested as the `coverrule` arm: it halved all-ins and was not worse
   than the same run without it, but that run lost to v3. Retest with an opponent mix that
   does not degrade the policy.
-- [ ] `cfr_bot` preflop at short stacks. It plays the 100 bb blueprint's preflop root at every
-  depth. Measure its calling range against 10 to 20 bb shoves, and give it a short-stack
-  preflop strategy before it trains a policy again.
+- [x] `cfr_bot` preflop at short stacks (2026-12-01). The 100 bb-only bot called a small-blind
+  shove with 10.9% of hands at every depth, losing 0.55, 0.44 and 0.31 bb per hand at 10, 15
+  and 20 bb to a jammer that best-responds (`sim/cfr_shortstack.py`). Blueprints now train at
+  any depth (`cfr_train.py --stack`), and the bot plays the one nearest in log space to the
+  hand's starting effective stack. Depths 7, 10, 15, 25, 40 and 60 bb trained for 2 hours each,
+  six at once on one 32-core node (27,103 down to 4,606 iterations,
+  `field/train_depths.sh`). Calling share against a shove, and the push/fold reference:
+  - 10 bb: 36.6% (37.5%)
+  - 15 bb: 28.8% (28.8%)
+  - 20 bb: 24.9% (21.9%)
+  - 30 bb: 24.9% (14.8%)
+
+  The jammer's gain fell to 0.005, 0.033 and 0.018 bb per hand at 10, 15 and 20 bb. At 30 bb
+  it rose from 0.063 to 0.091, because 20 and 30 bb both play the 25 bb tree; a tree near
+  30 bb would cover that gap. In 1,000 duplicate freezeout pairs on Chipzen's blind levels
+  (seed 33400), the depth bot beat the 100 bb-only bot in 54.4 ± 1.9% of matches (55.2 ±
+  1.8% luck-adjusted). It gained most at short stacks: 788, 475 and 353 chips per 100 hands
+  below 10, 10 to 20 and 20 to 40 bb, and 8 above 40 bb, where both play the same blueprint.
+- [ ] Held-out freezeouts use fixed blinds. `sim/match_risk.py` plays 5/10 for the whole
+  match unless `--levels chipzen`, while training sessions and Chipzen raise the blinds every
+  20 hands. On Chipzen's levels, cfr_bot against cfr_bot averaged 45.6 hands per match and
+  played 40% of hands at 40 bb or less. v3 against the rival at fixed blinds averaged 66.7
+  hands and played 14% there. Score heads-up candidates on Chipzen's levels as well.
 - [ ] A larger CFR blueprint. Train the current abstraction far longer on 32 cores to see
   whether it is undertrained, then add an overbet size, a small size and more buckets. Score
   every CFR bot against v6 and the cross-hand policy, not only v3.
