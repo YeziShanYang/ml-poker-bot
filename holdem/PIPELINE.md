@@ -4,75 +4,125 @@ How data moves through the bot when it plays, how each model is trained, where e
 limited, and where the proposed changes in [PLAN.md](PLAN.md) attach. Sizes are those of the
 v6.1 image.
 
-```
-TRAINING                                              PLAY (one decision)
+Play, one decision:
 
-opponent bots ─┐                                      Chipzen game state
-past policies ─┼─► simulated sessions                    │
-cfr_bot ───────┘   (all cards known)                  1 observe
-                     │                                2 opponent statistics
-                     ├─► range rows ─► range model ───► 3 match memory
-                     │                                4 range read
-                     ├─► PPO rollouts ─► policy ──┐   5 equity against the reads
-                     │                            │   6 features
-                     └─► freezeout results        └──► 7 policy
-                           └─► match-win model ──────► 8 all-in check
-                                                      9 action to Chipzen
-CFR trainer ─► blueprints ─► cfr_bot
-human hand histories ─► PHH predictor ─► PHH bot (evaluation only)
-Chipzen replays ─► analysis and the z-bots' settings (no training yet)
+```
+DATA IN                      KEPT BETWEEN HANDS             MODELS AND DECISION
+
+each hand's end ───────────► tracker: counts per opponent
+ (actions, shown cards)      memory: last 24 hands each
+                             calibrator: read accuracy
+
+each decision ─────────────► hand encoding
+ (our cards, board,          (cards, actions, spot)
+  stacks, actions so far)          │
+                                   ├──────────────► RANGE TRANSFORMER, once per opponent
+                                   │                  + that opponent's memory
+                                   │                  out: probability of each of 1,326 combos
+                                   │                  (calibrator flattens it if contradicted)
+                                   │                          │
+                                   │                equity against the reads,
+                                   │                12 numbers per opponent
+                                   │                          │
+                                   └──────────────► POLICY TRANSFORMER
+                                                      + tracker counts per opponent
+                                                      out: 7 action probabilities
+                                                              │ sample one
+                                                    ALL-IN CHECK
+                                                      read, tracked fold rate, match-win model
+                                                      may check or fold instead
+                                                              │
+                                                    action to Chipzen
+```
+
+Training:
+
+```
+opponent bots, past policies, cfr_bot ──► simulated sessions, every seat's cards known
+   ├─► rows of (decision, the opponent's real cards) ──► range transformer   (supervised)
+   ├─► rollouts of (decision, action, chips won) ──────► policy transformer  (PPO)
+   └─► freezeout results ──────────────────────────────► match-win model     (fitted)
+CFR trainer ──► blueprints ──► cfr_bot
+human hand histories ──► PHH bot, evaluation only
+Chipzen replays ──► analysis only, nothing trains on them yet
 ```
 
 ## Playing a decision
 
-`TransformerBot.decide` in `bot/bot.py`. Steps 4, 7 and 8 use trained models.
+### Data the bot takes in
 
-1. Observe. The Chipzen SDK's `GameState` is rebuilt into bets, contributions, positions and
-   the hand's action history (`nlhe/obs.py`).
-2. Opponent statistics (`nlhe/opponents.py`). Counts over the whole match, including hands we
-   folded: preflop entry, raises, re-raises, postflop aggression and folds to bets. Output: 6
-   numbers averaged over the opponents in the hand, and 8 per opponent seat (five rates and
-   three sample-size confidences).
-3. Match memory (`nlhe/memory.py`). Each opponent's last 24 hands, 25 numbers per hand:
-   entry and raising, aggression and folds per street, the largest bet relative to the pot,
-   and hand strength when the cards were shown.
-4. Range read (`models/range.npz`, a transformer of about 170,000 weights,
-   `nlhe/range_model.py`). Input: the hand's tokens, flags on the opponent's own actions, 8
-   facts about the opponent now (position, stack, bet, share of the pot, betting lead) and
-   their memory tokens. Output: 52 card scores and 169 hand-class scores, added into a
-   probability for each of the 1,326 combos. Combos that use our cards or the board are
-   removed (`nlhe/reads.py`), a tighter prior is blended in after a deep preflop 4-bet
-   (`nlhe/raise_prior.py`), and a per-opponent calibrator flattens reads that their showdowns
-   have contradicted (`nlhe/calibration.py`). It runs once per opponent in the hand. Hands
-   dealt heads-up use `models/hu/range.npz`.
-5. Equity. Our share of the pot against all the reads together, exact heads-up on the river
-   and otherwise from 8,000 sampled deals.
-6. Features (`nlhe/features.py`). Up to 45 tokens: one state token, 7 card slots, up to 32
-   action tokens and 5 opponent-seat tokens. An action token has 27 numbers: who acted, the
-   street, the action, its size against the pot and in big blinds, the stack left and an
-   all-in flag. The state vector has 259 numbers:
-   - 55 about the spot: street, pot, price, stacks, stack-to-pot ratio, position, equity
-     against random hands and against the reads, made-hand class, board texture and the 6
-     averaged statistics
-   - 8 about the table: players left to act, callers since the last raise, players all in,
-     the shortest and deepest stacks
-   - 16 per opponent seat (5 seats): whether they are in the hand or all in, their chips, bet
-     and contribution, their position, and their 8 statistics
-   - 12 per opponent seat: a summary of their read (made-hand classes, the shares ahead of and
-     tied with our hand, the near-nut share, and how concentrated it is)
-   - 8 per action (7 actions): the chips it adds against the pot and against our stack, the
-     price it offers, the stack-to-pot ratio after a call, whether it is all in or clamped,
-     and how many opponents it covers
-7. Policy (`models/policy.npz`, or `models/hu/policy.npz` for hands dealt heads-up). A
-   transformer of width 64 with 4 heads and 2 layers, about 150,000 weights. Output: a
-   probability for each of 7 actions (fold, check or call, raise 0.33, 0.75 or 1.25 pot, raise
-   2x pot, all in) and a value. Actions under 3% are dropped and one is sampled.
-8. All-in check (`nlhe/tournament.py`, with `models/tournament.npz` heads-up and
-   `models/tournament_table.npz` at three or more players). When the action puts a stack at
-   risk against one opponent, it estimates the chance of winning the match after committing,
-   and after checking (when checking is free) or folding. It replaces the all-in when the
-   alternative is better by more than 2 percentage points.
-9. Send. The action is mapped to a legal Chipzen action. Any error checks or folds.
+The bot receives data at three points. Everything else is computed from it.
+
+- Match start: seats, starting stacks and blinds. The opponent tracker, match memory and read
+  calibrator start empty.
+- Each decision (the server's turn request): our two hole cards, the board, stacks, the pot,
+  the hand's actions so far and the legal actions.
+- Each hand's end (the round result): the hand's full action history, any cards shown at
+  showdown and the new stacks. The tracker adds to each opponent's counts of preflop entry,
+  raises, re-raises, postflop aggression and folds to bets (`nlhe/opponents.py`). The memory
+  adds a 25-number summary of the hand for each opponent and keeps their last 24
+  (`nlhe/memory.py`). The calibrator scores its earlier reads of each player against the cards
+  they showed (`nlhe/calibration.py`).
+
+### Range transformer: what each opponent holds
+
+`models/range.npz`, about 170,000 weights (`nlhe/range_model.py`). It runs once for each
+opponent still in the hand.
+
+- In: our hole cards and the board as card tokens. One token per action this hand, with a flag
+  on that opponent's actions. A state token built from 52 numbers about the spot and 8 about
+  that opponent (position, stack, bet, share of the pot, betting lead). Up to 24 memory
+  tokens, one per earlier hand of that opponent.
+- Out: 52 card scores and 169 hand-class scores. A combo's probability comes from its two card
+  scores plus its class score, which gives a distribution over the 1,326 combos.
+- Fixed adjustments after it: combos that use our cards or the board are removed, a little
+  uniform is mixed in, a tighter prior is blended in after a deep preflop 4-bet, and the
+  calibrator flattens the read toward uniform when this opponent's showdowns have contradicted
+  earlier reads.
+
+The read then becomes numbers for the policy, by plain computation:
+
+- our equity against all the reads together (8,000 sampled deals, exact heads-up on the river)
+- how concentrated the reads are
+- 12 numbers per opponent: the share of their range in each made-hand class, the shares ahead
+  of and tied with our hand, the near-nut share and the concentration
+
+### Policy transformer: which action
+
+`models/policy.npz`, about 150,000 weights (`nlhe/transformer.py`).
+
+- In: a state token built from 259 numbers. 55 describe the spot (street, pot, price, stacks,
+  stack-to-pot ratio, position, equity against random hands and against the reads, made-hand
+  class, board texture, the table's average statistics). 8 describe the table. Each of 5
+  opponent seats gets 16 (chips, bet, contribution, position, whether still in or all in, and
+  their 8 tracked statistics) and 12 from the read. Each of the 7 actions gets 8 describing what
+  it would do in chips. Then 7 card tokens (our cards and the board), up to 32 action tokens of
+  27 numbers (who acted, street, action, size against the pot and in big blinds, stack left,
+  all in), and 5 seat tokens, each built from one opponent's 16 + 12 numbers.
+- Inside: two attention layers over those tokens. The state token's output is joined with the
+  259 numbers again before the output heads.
+- Out: one score per action (fold, check or call, raise 0.33, 0.75 or 1.25 pot, raise 2x pot,
+  all in), plus an extra score per action computed from that action's 8 chip numbers (the
+  candidate head). Illegal actions are masked and a softmax turns the scores into
+  probabilities. A value output (expected chips) is used only in training.
+
+### From probabilities to the action sent
+
+1. Actions under 3% are dropped, and one action is sampled from the rest.
+2. A raise becomes chips: the current bet plus its fraction of the pot after calling, clamped
+   to the legal range.
+3. All-in check (`nlhe/tournament.py`, not a transformer). If the action puts a stack at risk
+   against one opponent, it takes our equity against that opponent's read (against the part of
+   it that would call, for a shove), their tracked fold rate, the stacks and the match-win model
+   (`models/tournament.npz`, or `tournament_table.npz` with three or more players left). It
+   compares the chance of winning the match after committing with the chance after checking
+   (when free) or folding, and checks or folds instead when that is better by more than 2
+   percentage points.
+4. The action goes to the server. Any error checks or folds.
+
+Hands dealt heads-up use `models/hu/` for both transformers. The range transformer never
+picks an action: it shapes the decision through the policy's inputs and through the all-in
+check. The policy's sampled action is the decision unless the all-in check replaces it.
 
 Present in the code and off: the decision-layer guards, the push/fold table and the river
 solver. The hand-query network (`models/query.npz`) loads but only the river solver uses it.
@@ -153,11 +203,11 @@ No model trains on them yet.
 - Opponents (training step 2). Every training opponent is simulated, and the policy and the
   range model learn those opponents' habits. Results against unseen opponents are the weak
   point: the v4 and coverage runs gained in training and lost on held-out tests.
-- Range model (training step 3, play step 4). Its labels come only from simulated cards. Its
+- Range model (training step 3, the range transformer). Its labels come only from simulated cards. Its
   output is limited to 221 card and class scores. Validation loss is only about 0.2 nats below
   a uniform guess, and slightly worse than uniform against the station and maniac bots. The
   match memory adds almost nothing.
-- Policy inputs (play step 6). The read reaches the policy as an equity number and 12 summary
+- Policy inputs. The read reaches the policy as an equity number and 12 summary
   numbers per opponent. No input says how an opponent answers a given bet size, so PPO has to
   learn that from the training opponents alone.
 - Reward (training step 5). Chips per hand, while Chipzen ranks match wins. The all-in check
@@ -175,16 +225,17 @@ No model trains on them yet.
 
 ## Where the proposals attach
 
-- Range output head: training step 3 and play step 4. Trained and compared offline on the same
+- Range output head: training step 3 and the range transformer's output. Trained and compared offline on the same
   rows. The policy needs retraining only if the new head wins.
-- Opponent-response model: a new model beside the range read (play step 4), trained on the
+- Opponent-response model: a new model beside the range transformer, trained on the
   simulated rows of training step 3 with the opponent's next action after our bet as the label.
-  Its predictions feed the per-action rows of play step 6, which needs distillation and PPO, and
-  the all-in check's fold estimate in play step 8, which does not.
-- Read check on real 6-max hands: scores play step 4 against real hands.
-- Cross-hand memory: play step 3 and the range model's inputs, after a test with paired
+  Its predictions feed the policy's per-action numbers, which needs distillation and PPO, and
+  the all-in check's fold estimate, which does not.
+- Read check on real 6-max hands: scores the range transformer against real hands.
+- Cross-hand memory: the match memory and the range transformer's inputs, after a test with paired
   opponents.
-- Range embedding: a new input in play step 6. Needs distillation and PPO.
+- Range embedding: a new policy input in place of or beside the 12 read numbers per opponent.
+  Needs distillation and PPO.
 - Corrected control run: training steps 2, 5 and 6, and the three training-play differences.
 - Fitted Chipzen opponents: seats in training step 2, complete hands for training step 3, and
   held-out fits for evaluation.
