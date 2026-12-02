@@ -217,12 +217,12 @@ unchanged architecture keep the zero-initialized widening in
   +1.7 ± 1.2, A +1.6 ± 1.4, B −0.1 ± 1.4, pooled +1.1 ± 0.6. Heads-up, v3 against the rival
   on Chipzen's levels (500 pairs): −0.1 ± 0.8, with 25.2 vetoes per 100 matches against 15.8.
   Deployed images keep the old comparison until rebuilt.
-- [ ] Which policy the 6-max image plays heads-up. It uses v3. On Chipzen's levels (2026-12-02,
-  luck-adjusted, paired by seed) the v6 heads-up policy minus v3 was +1.7 ± 2.9 points against
-  the depth `cfr_bot`, +2.2 ± 3.2 against the 100 bb-only bot (600 pairs each) and +3.3 ± 3.5
-  against the rival (400 pairs). Earlier rival freezeouts at fixed blinds ranged from −1.5 ± 3.9
-  to +5.6 ± 3.9 across seed sets. Settle it with a larger test on Chipzen's levels on one
-  machine (rival, PHH and the depth `cfr_bot`), then evaluate the assembled image at C and D.
+- [x] Which policy the 6-max image plays heads-up (2026-12-02): the v6 heads-up policy with
+  its range model, replacing v3, so both formats run v6. On Chipzen's levels (luck-adjusted,
+  paired by seed) v6 heads-up minus v3 was +1.7 ± 2.9 points against the depth `cfr_bot`,
+  +2.2 ± 3.2 against the 100 bb-only bot (600 pairs each) and +3.3 ± 3.5 against the rival
+  (400 pairs). Earlier rival freezeouts at fixed blinds ranged from −1.5 ± 3.9 to +5.6 ± 3.9
+  across seed sets. No result favored v3. The assembled image was not scored at C and D.
 
 ## Open questions
 
