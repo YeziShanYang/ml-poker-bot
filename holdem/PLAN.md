@@ -55,6 +55,20 @@ Reads and opponent modeling
     statistics and different behavior in particular spots, then distill and train the policy.
   - Realistic, varied training opponents decide whether the state learns real opponent
     modeling or only tells the training archetypes apart.
+  - Phase 1, heads-up, offline (2026-12-02, `training/train_opponent.py`, run
+    `opponent_v1`): a fully free combo head memorized again, so the combo head is a factored
+    base plus a shared per-combo network. Against opponents from the training mix it reads
+    better than the shipped model with its calibrator, mostly through the current-hand read.
+    Against held-out opponents it is only even with the shipped model's raw reads, and the
+    opponent state adds almost nothing there. The state reads nits within a few hands and
+    stations and loose players within about ten, never reads `cfr_bot` or copies of the
+    policy, and slightly hurts after a single hand. It fails the paired test: it recognizes
+    the training archetypes rather than conditional behavior.
+  - Next, before any policy work: reply labels for every candidate action (ask each simulated
+    opponent how it would answer each of our actions, since large bets are rarely labeled
+    now), population parameters drawn independently instead of as archetype bundles, the
+    depth CFR blueprints, and more data. Gate: held-out reads at least as good as the shipped
+    model with its calibrator, and the paired test passing.
 - [ ] Read check on real 6-max hands. Download the rated Chipzen 6-max replays (about 50
   matches, about 10 MB) and measure how well the reads predict the hands shown at showdown,
   allowing for the fact that only some hands are shown.
