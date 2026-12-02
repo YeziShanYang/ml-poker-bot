@@ -67,7 +67,7 @@ WARM_BUDGET_S = 0.6      # flop and turn: scoring the betting ahead of the river
 SOLVER_MAX_OFFSET = 1.0
 # The river solver is off by default: with it on, the bot lost 36 bb/100 to its own
 # policy playing alone and 58-103 bb/100 against four field bots, paired on the same
-# cards, and it won fewer freezeouts (see README, Evaluation).
+# cards, and it won fewer freezeouts (PLAN.md, Rules after the policy).
 SOLVER = False
 PUSHFOLD_MAX_BB = 0  # effective stack (bb) at or below which the jam/fold table decides; 0 is off
 PUSHFOLD_SPOTS = ("jam", "call")  # button first to act, big blind facing an all-in
@@ -78,7 +78,7 @@ TOURNAMENT_TABLE = True  # the same veto with three or more players left (models
 TOURNAMENT_CHECK = True  # when checking is free, compare the all-in with checking down, not with folding
 # nlhe.guards: raises that commit most of the stack go all in; no folds at a clear price.
 # Off: on the same seeds, turning them off placed first more often at the Chipzen-like
-# 6-max tables and left heads-up match wins unchanged (README, Decision-layer guards).
+# 6-max tables and left heads-up match wins unchanged (PLAN.md, Rules after the policy).
 GUARDS = False
 RAISE_PRIOR = True  # nlhe.raise_prior: blend a tight prior into the read of a deep preflop 4-bet or more
 # Monte Carlo deals for the postflop equity features and the read's pot share. Training uses 64

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Heads-up opponent-coverage run (holdem/BROAD_STRUCTURAL_DECISIONS.md, to-do items "Heads-up
-# opponent coverage" and "An all-in rule in the action set"). One arm per job; the two arms
+# Heads-up opponent-coverage run (holdem/PLAN.md, Tried: broader heads-up coverage, and the
+# all-in rule retest under To do). One arm per job; the two arms
 # differ only in the all-in rule:
 #
 #   ARM=cover      the opponent mix below, with rewards per starting big blind and returns

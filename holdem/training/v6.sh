@@ -3,7 +3,7 @@
 # starting policy. Run MODE=hu and MODE=6max as two jobs; the bot routes hands dealt
 # heads-up to the heads-up policy (bot.TransformerBot hu_models, or models/hu/).
 #
-# Changes from v5 (see holdem/BROAD_STRUCTURAL_DECISIONS.md):
+# Changes from v5 (see holdem/PLAN.md):
 #   - One format per job. hu: every session heads-up, starting from v3 (no v5 checkpoint
 #     beat it heads-up). 6max: 3-6 seat sessions that end when two players are left,
 #     starting from v5 (+50 and +15 first-place points at the Chipzen-like tables).

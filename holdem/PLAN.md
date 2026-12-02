@@ -1,0 +1,195 @@
+# Plan
+
+What the bot runs now, what is left to try, and what has been tried. How data moves through
+the bot and its training is in [PIPELINE.md](PIPELINE.md). Per-run numbers are in each run's
+`training/runs/<run>/report.md`, and the longer write-ups of earlier runs are in git history
+(this file was `BROAD_STRUCTURAL_DECISIONS.md` up to commit 7b5afc0, and the README carried
+the run histories until then).
+
+## Current setup
+
+- 6-max policy: v6, trained on tables of three to six players.
+- Heads-up policy: v6 heads-up, used for every hand dealt heads-up.
+- Range models: one per format, retrained in v6.
+- After the policy: the all-in check against a match-win model, which compares an all-in
+  with checking when checking is free and with folding otherwise. The guards, the
+  push/fold table and the river solver are off.
+- Chipzen image: v6.1.
+- CFR opponent: `cfr_bot`, with blueprints at 7, 10, 15, 25, 40, 60 and 100 big blinds.
+
+## Standing decisions
+
+- Separate heads-up and 6-max policies, chosen by the number of players dealt into the hand.
+- A new architecture starts by distillation from the best existing policy for its format.
+- PPO is the learning method. CFR supplies opponents.
+- Behavior changes go through training (action set, opponents, reward, inputs) rather than
+  new rules that override the policy.
+- Only opponents held out of training decide what ships: the rival, the Chipzen-like bots,
+  the PHH bot, Slumbot and live Chipzen.
+
+## To do
+
+Ordered by expected effect on the deployed bot.
+
+Reads and opponent modeling
+
+- [ ] Range output head. The range model gives each card a score and each starting-hand
+  class a score and adds them. That cannot express which suits a hand holds within its class
+  (two hearts against one heart on a heart-heavy board) or exact blockers. Train a version that
+  scores all 1,326 combos directly, or scores card pairs with a shared network, on the same
+  data, and compare overall and on big bets, passive raises and unfamiliar opponents. An early
+  free per-combo head memorized its training sessions on less data, so the new one needs the
+  same regularization. Offline, no policy training.
+- [ ] Opponent-response model. Predict how an opponent answers each of our candidate actions
+  (fold, call or raise) from the hand so far, that opponent's history and the bet size. In
+  simulation the opponent's cards are known. In play the prediction is averaged over the read
+  range. Score it first on held-out opponents and on real Chipzen actions. Then give its
+  predictions to the policy as per-action inputs, and to the all-in check as its fold estimate.
+- [ ] Read check on real 6-max hands. Download the rated Chipzen 6-max replays (about 50
+  matches, about 10 MB) and measure how well the reads predict the hands shown at showdown,
+  allowing for the fact that only some hands are shown.
+- [ ] Cross-hand memory test. Build pairs of opponents with the same overall statistics and
+  different behavior in particular spots (loose against big bets but raising only strong
+  hands, for example) and check whether the reads tell them apart. The memory of each
+  opponent's last 24 hands adds almost nothing to the reads now. If the pairs look the same,
+  encode each past hand's actions and let the decision attend to them.
+- [ ] Range embedding as a policy input. The policy sees each opponent's range through 12
+  summary numbers. Add a compact learned summary of the whole range and test it with the
+  range model held fixed. After the range-head test.
+
+Training setup
+
+- [ ] Corrected heads-up control run: depth-aware CFR opponents, Chipzen's blind levels in
+  the evaluation, the same read inputs in training and play (equity deals and the 4-bet
+  prior), and no `exploit_bot`. It is the baseline for testing new inputs.
+- [ ] Six-max opponents fitted to recorded Chipzen play. One fitted opponent per real bot,
+  weighted so that bots playing thousands of matches among themselves do not dominate. The
+  fits supply realistic tendencies, and complete hands for range training, not strength.
+- [ ] All-in rule retest. Training with the all-in offered only near the largest regular size
+  or at short stacks halved all-ins without hurting results, but the run it was tested in lost
+  to v3 for other reasons. Retest inside a run that does not degrade.
+- [ ] Width 128 against 64 with two layers, after the control run.
+
+Stronger opponents
+
+- [ ] A larger CFR abstraction: an overbet size, a small size and more card buckets. More
+  training on the current abstraction no longer helps.
+- [ ] A CFR blueprint near 30 big blinds. Hands at 20 and 30 big blinds share the 25 bb tree.
+- [ ] Play Chipzen's leading bot and study the replays.
+
+Search
+
+- [ ] Heads-up river search done correctly. Fix how both players' ranges are rebuilt and
+  handled, show that it improves complete hands, then distill the solved river strategies into
+  the policy so play improves without searching at decision time.
+- [ ] Turn search with learned continuation values, after river search works.
+- [ ] Six-max search, later.
+
+## Tried
+
+Each line says what was tried and what came of it.
+
+### Training opponents
+
+- Style bots that call whenever their equity against random hands beats the price. They
+  taught the policy to limp, then shove for many times the pot against tight players, because
+  a tight style bot pays off huge shoves. v3's live 6-max losses came from this. v5 replaced
+  them with a population of bots that track ranges and read bet sizes, in seven archetypes.
+- A bot built from human hand histories (the PHH bot) as a training opponent (v4). It almost
+  never folded to big bets, because folded hands are rarely shown in the data. The policy
+  learned to overbet it and lost to every held-out opponent. It is an evaluation opponent only.
+- Bots built on other methods: effective hand strength, simulation, a frequency exploiter and
+  CFR. Only `cfr_bot` tests the policy. The policy beats the exploiter by over 1,000 bb/100,
+  which teaches it little.
+- Self-play against a pool of past policies, some given exaggerated styles. Until 2026-11-30
+  pool seats played below their real strength because they lacked the per-seat inputs. Fixed.
+- Broader heads-up coverage: less self-play, styled CFR opponents, and fading the bots the
+  policy beats easily. The policy got worse as it trained and learned to over-shove short
+  stacks, probably because the CFR bots then played every stack depth as if it were 100 big
+  blinds. Depth blueprints fixed those bots. The run has not been repeated.
+- An exploiter league, alternating exploiters trained against the policy with policy training
+  against every exploiter so far. Exploiter margins swung from round to round, and continuing
+  the best round did not help.
+
+### Sessions, reward and objective
+
+- Training tables used to be rebuilt every iteration, so almost every decision came from a
+  match's first 20 hands. Persistent tables and freezeouts on Chipzen's blind schedule (v5)
+  fixed that.
+- Reward counted in the match's starting big blind instead of the current one: no better.
+  Carrying returns across hands to the end of the match recovered what that lost, and the next
+  heads-up run keeps it. Neither beat v3.
+- All-in luck removed from rewards and evaluation: the expected result of the runout replaces
+  the dealt one. In use.
+- A value head that sees the opponents' cards, used only in training. Learning was steadier
+  and results were mixed.
+- A match-win model after the policy that stops all-ins which lower the chance of winning the
+  match. It helps freezeouts. On 2026-12-02 it was corrected to compare with checking when
+  checking is free, for a small gain at 6-max.
+
+### Training method
+
+- PPO stops improving after about 100 to 150 iterations. Longer runs, more entropy and
+  averaged weights did not reliably help. v5's entropy collapsed late in training and its
+  heads-up play got worse. v6 holds entropy at a target.
+- Warm start against random initialization: the fresh run reached v3's level in about 1.5
+  hours and stayed there. The starting weights are not what limits heads-up strength.
+- Distillation into a new architecture keeps play nearly identical.
+- One shared policy for both formats (v5) fixed the 6-max leak and lost heads-up strength.
+  v6 trains separate policies.
+- Early checkpoints that led on one set of seeds usually fell back on another. Small
+  differences need pooled seed sets.
+
+### Inputs and architecture
+
+- Opponent statistics averaged over the table blurred a nit and a maniac together. v5 gives the
+  policy one row per opponent seat, and v6 one token per seat.
+- Holding the opponent statistics at their defaults made v3 much better at tight 6-max tables,
+  which showed they were being misused. v5 trains with them sometimes hidden or perturbed.
+- v6 added a summary of each opponent's predicted range and, for each action, a description of
+  what it would do in chips (the candidate-action head).
+- A 2x-pot raise joined the action set in v4, making seven actions.
+- The hand-query network encodes the public state once and scores every possible hand against
+  it. It reproduces the policy and makes range estimation fast. Deciding with it gained nothing.
+- Width 64 and two layers throughout (about 150,000 weights in v6). Larger models are untested.
+
+### Reads
+
+- The range model scores cards and hand classes rather than each combo, because a free
+  per-combo version memorized its training sessions.
+- Match memory (each opponent's last 24 hands) adds almost nothing to the reads.
+- A calibrator flattens an opponent's reads toward uniform when their showdowns contradict
+  them. Before it, reads were worse than a uniform guess against stations and maniacs.
+- Real hands in range training (v4) improved the reads of real 4-bets.
+- A tighter prior is blended into the read of a deep preflop 4-bet. Kept.
+- Range models retrained on each format's own tables (v6) account for most of v6's heads-up
+  gain over v3.
+- Reads by Bayes over our own policy beat the range model against copies of the policy and
+  lose to it against opponents neither has seen.
+- The live bot estimates equity from 8,000 deals instead of training's 64. Slightly better,
+  but training and play now see different inputs.
+
+### Rules after the policy
+
+- Guards that turn big raises into all-ins and overrule folds at a good price. They patched
+  v3 at first and later cost results at 6-max. Off.
+- A push/fold chart at short stacks did not help. Off.
+- A river CFR re-solve lost to the policy playing alone. Off. Its range reconstruction and
+  lack of subgame safety were never fixed.
+
+### CFR opponents
+
+- `cfr_bot` plays a 100 bb blueprint (128 card buckets per street, three raise sizes) with
+  river search, at about v3's strength.
+- Blueprints at 7 to 60 big blinds fixed its short-stack calling and made it stronger on
+  Chipzen's blind levels. Nine more hours on the 100 bb blueprint changed nothing.
+
+### Evaluation
+
+- Results against training opponents do not predict held-out results. v4 looked healthy in
+  training and lost every held-out test.
+- Comparisons on the style bots favor v3, which trained against them. The rival is the
+  cleanest heads-up test.
+- Fixed blinds hide short-stack play. Chipzen's blind levels are now the main heads-up test.
+- Three- and four-seat lineups showed v6 is not weaker short-handed against the held-out bots.
+- Slumbot plays 200 big blind cash hands, a depth outside most training. v3 lost to it.
