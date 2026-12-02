@@ -309,3 +309,33 @@ def test_real_parser_replays_and_labels_hands(tmp_path):
     path.write_bytes(gzip.compress(json.dumps(data).encode()))
     _, _, counts = parse_match((str(path), 0, {1: (3, "b")}, 0))
     assert counts["dropped"] == 1 and counts["out_of_turn"] == 1
+
+
+def test_real_parser_uses_every_card_from_a_full_record(tmp_path):
+    import gzip
+    import json
+    from training.chipzen_real import parse_match
+    rng = np.random.default_rng(7)
+    stacks, hands = [1000, 1000], []
+    for i, script in enumerate([[("raise", 30), ("fold", 0)], [("call", 0), ("check", 0)] + [("check", 0)] * 6]):
+        h = Hand(stacks, i % 2, 5, 10, 0, list(rng.permutation(52)), i + 1)
+        for action, amount in script:
+            h.act(h.actor, action, amount)
+        hands.append(h)
+        stacks = list(h.stacks)
+    data = _replay_json(hands)
+    for hj, h in zip(data["hands"], hands):  # a logged-in record: every seat's cards
+        hj["hole_cards"] = {str(s): [C.name(c) for c in h.hole[s]] for s in range(2)}
+        hj["hole_cards_hidden"] = False
+    for drop_showdown in (False, True):
+        if drop_showdown:
+            for hj in data["hands"]:
+                hj.pop("showdown", None)
+        path = tmp_path / "m.json.gz"
+        path.write_bytes(gzip.compress(json.dumps(data).encode()))
+        rows, recs, counts = parse_match((str(path), 0, {0: (1, "a"), 1: (2, "b")}, 0))
+        assert counts["dropped"] == 0 and rows
+        assert all(r["direct"] and r["combo_s"] >= 0 and r["hero_known"] for r in rows)
+        assert {r["hand_number"]: r["shown_public"] for r in rows} == {1: False, 2: True}
+        assert [r["shown"] for r in recs if r["hand_number"] == 1] == [False, False]  # folded: not seen live
+        assert all(r["shown"] for r in recs if r["hand_number"] == 2)

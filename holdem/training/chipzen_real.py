@@ -93,8 +93,6 @@ def parse_match(job):
         counts["hands"] += 1
         try:
             deck, shown = _deck(hj, 2, rng)  # every known card (all seats' with a logged-in fetch)
-            public = {int(e["seat"]): [C.parse(c) for c in e["hole_cards"]]
-                      for e in (hj.get("showdown") or []) if e.get("hole_cards")}
             full = hj.get("hole_cards_hidden") is False and len(shown) == 2
             dealer = _dealer(hj, [0, 1])
             hand = Hand(stacks, dealer, int(hj["blinds"]["small_blind"]), int(hj["blinds"]["big_blind"]), 0,
@@ -120,7 +118,7 @@ def parse_match(job):
                 row = _row(view, s, t, hand, shown, memory, tracker, rng, mi, target_seats[t]) \
                     if t in target_seats else None
                 if row is not None:
-                    row["direct"], row["shown_public"] = full, t in public
+                    row["direct"] = full
                 usable = hand.act(s, kind, amount)
                 entry = hand.history[-1]
                 if not usable:
@@ -155,8 +153,15 @@ def parse_match(job):
             counts[problem] += 1
             continue
         actual = [int(after.get(str(i), after.get(i, hand.stacks[i]))) for i in (0, 1)] if after else list(hand.stacks)
+        # cards a player saw live: the record's showdown entries, or, when a record lists every
+        # seat's cards without them, the cards of the players still in at a showdown
+        public = {int(e["seat"]): [C.parse(c) for c in e["hole_cards"]]
+                  for e in (hj.get("showdown") or []) if e.get("hole_cards")}
+        if not public and len(hand._active()) >= 2:
+            public = {s: shown[s] for s in hand._active() if s in shown}
         for r in rows:
             t = r["target_seat"]
+            r["shown_public"] = t in public
             r.pop("_phase", None)
             r.pop("_index", None)
             if t in shown:

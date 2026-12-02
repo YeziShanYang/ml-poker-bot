@@ -1023,6 +1023,20 @@ def real_summary(RG, info, evs, old, base, base_bot):
             d["baseline_bot_history"] = float(np.nanmean(b_bot[m]))
         by_bot[names[int(b_)]] = d
     out["by_bot"] = by_bot
+    # the same by hands seen for the bots with the most replies, in coarse bins
+    coarse = ((0, 5), (5, 20), (20, 50), (50, 10**6))
+    seen_n = evb["seen"].astype(int)
+    top = sorted(by_bot, key=lambda k: -by_bot[k]["reply_rows"])[:4]
+    out["by_bot_seen"] = {}
+    for name in top:
+        b_ = names.index(name)
+        row = {}
+        for lo, hi in coarse:
+            m = (bots == b_) & resp & (seen_n >= lo) & (seen_n < hi)
+            if m.sum() >= 20:
+                row[f"{lo}-{hi - 1}" if hi < 10**6 else f"{lo}+"] = {
+                    "rows": int(m.sum()), "reply_gain": float(np.nanmean(evb["resp_marg_empty"][m] - evb["resp_marg"][m]))}
+        out["by_bot_seen"][name] = row
     return out
 
 
@@ -1047,6 +1061,9 @@ def format_real(name, s):
         rg = f"{v['reply_gain']:+.3f}" if v["reply_gain"] is not None else "  -  "
         cg = f"{v['combo_gain']:+.3f}" if v["combo_gain"] is not None else "  -  "
         lines.append(f"   {k:>8s}: {rg} / {cg} / {v['kl']:.3f} (n={v['rows']})")
+    lines.append("-- reply gain from the opponent state by hands seen, bots with the most replies")
+    for k, row in s.get("by_bot_seen", {}).items():
+        lines.append(f"   {k:24s} " + "  ".join(f"{b}: {v['reply_gain']:+.3f} (n={v['rows']})" for b, v in row.items()))
     lines.append("-- by bot (reply log loss)")
     for k, v in sorted(s["by_bot"].items(), key=lambda kv: -kv[1]["reply_rows"]):
         lines.append(f"   {k:24s} " + ", ".join(f"{a} {b:.4f}" if isinstance(b, float) else f"{a} {b}"
