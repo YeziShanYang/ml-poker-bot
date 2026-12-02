@@ -112,6 +112,38 @@ unchanged architecture keep the zero-initialized widening in
   ranges, with a common payoff convention. The policy's scalar value head is not a
   substitute for per-hand blueprint counterfactual values: it uses different conditioning
   and a hand-level reward baseline. Do not use a direct scalar comparison as a safety test.
+  Once it works, distill solved river strategies into the policy offline, so play improves
+  without running search at decision time (the approach of ReBeL and Student of Games).
+- [ ] Range output head. `range_model.py` builds each combo's logit as a score per card plus
+  a score per starting-hand class (52 + 169 outputs). The class term covers rank pairs and
+  suitedness, but the model cannot express suit composition within a class, such as two
+  hearts against one heart on a heart-heavy board, or combo-level blocker structure.
+  On the v6 heads-up validation sessions the combo loss is 6.84 nats against 7.02 for a
+  uniform guess over the unblocked combos (6.66 against 6.90 on the river), and it is worse
+  than uniform against the population station (7.02 against 7.00) and maniac (7.06 against
+  7.04). Train a direct 1,326-logit head (or a shared network that scores card pairs) on the
+  same sessions and compare overall and on the slices for large bets, passive raises and
+  unfamiliar opponents. Offline; no policy training needed.
+- [ ] A learned range embedding as policy input. The policy sees each opponent's range only
+  through 12 summary features (`features.seat_range_rows`), which drop most blocker and draw
+  structure. Feed a compact learned embedding of the weighted combos alongside them. Test
+  after the range-head comparison, with the predicted ranges held fixed.
+- [ ] Opponent-response model. The range model predicts what an opponent holds, not how they
+  respond to a given bet. Train a model that predicts fold, call or raise for each candidate
+  action from the public state, the betting history, that opponent's match memory and the
+  candidate size, conditioned on the opponent's cards in simulation and integrated over the
+  read range in play. Score it first on held-out opponent families (z-bots, rival, PHH bot,
+  styles), and on real Chipzen actions, where hidden cards have to be summed out. Then add
+  its predictions to the candidate-action rows (`features.candidate_rows`, which describe
+  each action's size but not the response) and test in a policy run. It would also replace
+  the all-in check's fold estimate (the tracked fold rate, capped at 0.8).
+- [ ] Cross-hand memory test. The range model sees each opponent's last 24 hands as 25
+  summary features each, and on the v6 heads-up validation sessions removing that memory
+  raises the combo loss only from 6.839 to 6.844 nats. Pair opponents with the same aggregate statistics but different
+  conditional behavior (for example, loose against large bets but raising only strong hands)
+  and check whether the reads separate them. If they do not, try encoding each past hand's
+  action sequence and letting the decision attend to that opponent's history (hierarchical
+  history encoding, as in the AlphaExploitem preprint, which tested only Kuhn and Leduc).
 - [ ] Turn search with learned continuation values, after river search works.
 - [ ] Six-max search, after the 6-max policy and population work settle.
 - [ ] Take `exploit_bot` out of training in the next run. v5 beat it by about 1,100 bb/100,
@@ -158,9 +190,11 @@ unchanged architecture keep the zero-initialized widening in
   below 10, 10 to 20 and 20 to 40 bb, and 8 above 40 bb, where both play the same blueprint.
 - [ ] A `cfr_bot` blueprint near 30 bb. Hands at 20 and 30 bb both play the 25 bb tree, and the
   best-responding jammer's gain at 30 bb rose from 0.063 to 0.091 bb per hand.
-- [ ] Rerun the heads-up coverage arms with the depth blueprints. The first runs trained
-  against CFR bots that called short shoves with 10.9% of hands at every depth, and the cover
-  arm learned to shove 10 to 20 bb stacks almost three times as often as v3.
+- [ ] A corrected heads-up control run before testing new inputs: depth-aware CFR opponents,
+  Chipzen's blind levels as the primary evaluation, the same read features in training and
+  play, and no `exploit_bot`. The coverage runs trained against CFR bots that called short
+  shoves with 10.9% of hands at every depth, and the cover arm learned to shove 10 to 20 bb
+  stacks almost three times as often as v3. Adding more styled opponents did not help.
 - [ ] Held-out freezeouts use fixed blinds. `sim/match_risk.py` plays 5/10 for the whole
   match unless `--levels chipzen`, while training sessions and Chipzen raise the blinds every
   20 hands. On Chipzen's levels, cfr_bot against cfr_bot averaged 45.6 hands per match and
