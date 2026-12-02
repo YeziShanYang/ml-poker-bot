@@ -156,6 +156,11 @@ unchanged architecture keep the zero-initialized widening in
   (seed 33400), the depth bot beat the 100 bb-only bot in 54.4 ± 1.9% of matches (55.2 ±
   1.8% luck-adjusted). It gained most at short stacks: 788, 475 and 353 chips per 100 hands
   below 10, 10 to 20 and 20 to 40 bb, and 8 above 40 bb, where both play the same blueprint.
+- [ ] A `cfr_bot` blueprint near 30 bb. Hands at 20 and 30 bb both play the 25 bb tree, and the
+  best-responding jammer's gain at 30 bb rose from 0.063 to 0.091 bb per hand.
+- [ ] Rerun the heads-up coverage arms with the depth blueprints. The first runs trained
+  against CFR bots that called short shoves with 10.9% of hands at every depth, and the cover
+  arm learned to shove 10 to 20 bb stacks almost three times as often as v3.
 - [ ] Held-out freezeouts use fixed blinds. `sim/match_risk.py` plays 5/10 for the whole
   match unless `--levels chipzen`, while training sessions and Chipzen raise the blinds every
   20 hands. On Chipzen's levels, cfr_bot against cfr_bot averaged 45.6 hands per match and
