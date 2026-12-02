@@ -549,6 +549,8 @@ def main():
     ap.add_argument("--tournament-model", default=None, help="heads-up tournament model (default: the shipped one)")
     ap.add_argument("--tournament-table", default=None,
                     help="table model for the veto with 3+ players left (default: off)")
+    ap.add_argument("--tournament-vs-fold", action="store_true",
+                    help="the veto compares all-ins with folding even when checking is free (before 2026-12-02)")
     ap.add_argument("--guards", action="store_true",
                     help="decision-layer guards (nlhe.guards: commit to all-in, no folds at a clear price)")
     ap.add_argument("--raise-prior", action="store_true",
@@ -582,6 +584,7 @@ def main():
                 "query_ranges": None if args.query_ranges == "none" else args.query_ranges,
                 "tournament": args.tournament or None,
                 "tournament_model": args.tournament_model, "tournament_table": args.tournament_table,
+                "tournament_check": not args.tournament_vs_fold,
                 "guards": args.guards, "raise_prior": args.raise_prior,
                 "equity_samples": args.equity_samples or None, "models": args.models,
                 "tendency_inputs": not args.default_tendencies, "allin_rule": args.allin_rule}
@@ -601,6 +604,7 @@ def main():
                     "tournament": args.tournament,
                     "tournament_model": args.tournament_model,
                     "tournament_table": args.tournament_table,
+                    "tournament_vs_fold": args.tournament_vs_fold,
                     "guards": args.guards, "raise_prior": args.raise_prior,
                     "equity_samples": args.equity_samples,
                     "models": args.models,

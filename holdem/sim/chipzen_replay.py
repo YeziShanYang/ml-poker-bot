@@ -174,7 +174,8 @@ def _inspect(hand, me, seat, bot, shown, names, rng, kind, amount, show):
         show(line)
     t = last.get("tournament")
     if t:
-        show(f"         tournament check: commit {t['commit']:.3f}, fold {t['fold']:.3f}, veto {t['veto']}")
+        alt = f"check {t['check']:.3f}" if t.get("check") is not None else f"fold {t['fold']:.3f}"
+        show(f"         tournament check: commit {t['commit']:.3f}, {alt}, veto {t['veto']}")
     if last.get("solver"):
         show(f"         river solver: {last['solver']}")
 

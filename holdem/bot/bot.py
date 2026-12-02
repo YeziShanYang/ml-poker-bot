@@ -19,7 +19,8 @@ Decision flow (`TransformerBot.decide`):
    our equity against the read range beats the price.
 4. Optionally (`TOURNAMENT`), heads-up, an action that would put a whole stack in
    the middle is checked against `nlhe.tournament`: when folding gives a better chance
-   of winning the match than committing, the bot folds (or checks if that is free).
+   of winning the match than committing, the bot folds, or checks when that is free (a free
+   check is valued at showdown equity against the read, `TOURNAMENT_CHECK`).
    `TOURNAMENT_TABLE` does the same with three or more players left, when one
    opponent remains in the hand, using the chance of finishing first.
 5. A legality layer turns the choice into an action in `valid_actions`; any
@@ -74,6 +75,7 @@ FIXED_SOLVER_ITERATIONS = 200  # fixed-work (reproducible) evaluation mode
 TOURNAMENT = True  # heads-up veto on stack-risking all-ins that lower the chance of winning the match
 TOURNAMENT_MARGIN = 0.02  # veto only when folding is better by more than this in match-win probability
 TOURNAMENT_TABLE = True  # the same veto with three or more players left (models/tournament_table.npz)
+TOURNAMENT_CHECK = True  # when checking is free, compare the all-in with checking down, not with folding
 # nlhe.guards: raises that commit most of the stack go all in; no folds at a clear price.
 # Off: on the same seeds, turning them off placed first more often at the Chipzen-like
 # 6-max tables and left heads-up match wins unchanged (README, Decision-layer guards).
@@ -116,6 +118,7 @@ class TransformerBot(Bot):
                  range_model=True, query=True, query_policy=False, fixed_work=False,
                  pushfold_bb=PUSHFOLD_MAX_BB, pushfold_spots=PUSHFOLD_SPOTS,
                  tournament=TOURNAMENT, tournament_margin=TOURNAMENT_MARGIN, tournament_table=TOURNAMENT_TABLE,
+                 tournament_check=TOURNAMENT_CHECK,
                  guards=GUARDS, raise_prior=RAISE_PRIOR, equity_samples=EQUITY_SAMPLES, seeded_features=True,
                  tendency_inputs=True, hu_models=None, allin_rule=None):
         models = Path(models) if models else HERE / "models"
@@ -146,6 +149,7 @@ class TransformerBot(Bot):
         # `tournament` may be True (models/tournament.npz) or a path to a model file.
         self.tournament = None
         self.tournament_margin = float(tournament_margin)
+        self.tournament_check = bool(tournament_check)
         if tournament:
             path = Path(tournament) if isinstance(tournament, (str, Path)) else models / "tournament.npz"
             if path.exists():
@@ -478,7 +482,8 @@ class TransformerBot(Bot):
         # The table model was fitted on tendencies averaged over the live opponents.
         tendencies = self.tracker.features([opp] if heads_up else [s for s in o.live if s != o.seat])
         info = review(o, name, amount, model, tendencies, self.tracker.rates(opp),
-                      opponent_range, self.policy.tables, self.tournament_rng, self.tournament_margin)
+                      opponent_range, self.policy.tables, self.tournament_rng, self.tournament_margin,
+                      check_alternative=self.tournament_check)
         if info is None:
             return name, amount
         self.stats["tournament_checked"] += 1

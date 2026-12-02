@@ -42,9 +42,12 @@ def _tournament_args(spec):
 
     "tournament": a heads-up model path, a veto margin, or off (missing or 0: off, whatever
     the bot's default); "tournament_model": a heads-up model path to use with that margin;
-    "tournament_table": a table model path, True for the shipped file, or off."""
+    "tournament_table": a table model path, True for the shipped file, or off;
+    "tournament_check": False compares all-ins with folding even when checking is free."""
     value, model = spec.get("tournament"), spec.get("tournament_model")
     out = {"tournament_table": (spec.get("tournament_table") or False) if value else False}
+    if "tournament_check" in spec:
+        out["tournament_check"] = bool(spec["tournament_check"])
     if not value:
         return dict(out, tournament=False)
     if isinstance(value, str):

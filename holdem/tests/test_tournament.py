@@ -160,3 +160,61 @@ def test_review_at_a_table_counts_all_chips_and_dead_money(tmp_path):
     assert abs(r["fold"] - 990 / 4000) < 1e-9
     want = r["equity"] * 2005 / 4000
     assert abs(r["commit"] - want) < 1e-9
+
+
+def _river_checked_to(hole, board):
+    """Heads-up, 300 each at 5/10: the button (seat 0, holding `hole`) raises to 100 and the big
+    blind calls, then both check flop and turn. On the river the big blind checks and the button
+    decides, with 200 in the pot and 200 behind each."""
+    used = list(hole) + list(board)
+    rest = [c for c in range(52) if c not in used]
+    deck = list(hole) + rest[:2] + list(board) + rest[2:]
+    hand = Hand([300, 300], 0, 5, 10, 0, deck, 1)
+    assert hand.act(0, "raise", 100) and hand.act(1, "call")
+    for _ in range(3):
+        assert hand.act(1, "check")
+        if hand.street < 3:
+            assert hand.act(0, "check")
+    msg = hand.request(0, request_id="t")
+    return observe(GameState.from_turn_request(msg, your_seat=0, dealer_seat=0), 10)
+
+
+def test_free_check_is_the_alternative_on_a_checked_river(tmp_path):
+    """Tens moving in on K-J-4-7-6 when checked to: against folding (giving up the pot) the all-in
+    passes, against checking down it does not. The straight still moves in."""
+    _, tm = _model(tmp_path, k=0.5)
+    tracker = Tracker()
+    board = [C.parse(c) for c in ("Kc", "Js", "4h", "7h", "6c")]
+    o = _river_checked_to((C.parse("Ts"), C.parse("Tc")), board)
+    assert o.street == 3 and o.to_call == 0 and "check" in o.valid
+    assert commit_kind(o, "raise", o.max_raise) == "shove"
+    args = (o, "raise", o.max_raise, tm, tracker.features([1]), tracker.rates(1), None, TABLES)
+    old = review(*args, np.random.default_rng(4), 0.02, check_alternative=False)
+    new = review(*args, np.random.default_rng(4), 0.02)
+    assert old["check"] is None and old["alternative"] == old["fold"] and not old["veto"]
+    assert new["check"] is not None and new["check"] > new["fold"] and new["veto"]
+    assert abs(new["commit"] - old["commit"]) < 1e-12  # the all-in's value is unchanged
+    assert new["showdown_equity"] > new["equity"]  # the whole range is weaker than the part that calls
+    o = _river_checked_to((C.parse("8d"), C.parse("5s")), board)  # 4-5-6-7-8 straight
+    strong = review(o, "raise", o.max_raise, tm, tracker.features([1]), tracker.rates(1), None, TABLES,
+                    np.random.default_rng(4), 0.02)
+    assert strong["check"] is not None and not strong["veto"]
+
+
+def test_check_alternative_needs_a_free_check(tmp_path):
+    """Facing a bet there is no free check, so the alternative stays folding."""
+    _, tm = _model(tmp_path, k=1.0)
+    tracker = Tracker()
+    o = _facing_shove((C.parse("7c"), C.parse("2d")))
+    r = review(o, "call", 0, tm, tracker.features([0]), tracker.rates(0), None, TABLES, np.random.default_rng(5),
+               0.02)
+    assert r["check"] is None and r["alternative"] == r["fold"]
+
+
+def test_bot_passes_the_check_setting():
+    from bot import TransformerBot
+    assert TransformerBot(summary=False, seed=0).tournament_check
+    assert not TransformerBot(summary=False, seed=0, tournament_check=False).tournament_check
+    from sim.evaluate import _tournament_args
+    assert _tournament_args({"tournament": 0.02, "tournament_check": False})["tournament_check"] is False
+    assert "tournament_check" not in _tournament_args({"tournament": 0.02})

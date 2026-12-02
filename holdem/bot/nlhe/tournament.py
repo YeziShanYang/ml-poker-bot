@@ -13,7 +13,7 @@ k > 0 when the opponent's tendencies mark them as weaker: W is then concave, and
 all-in that is a small favourite in chips can still lower the chance of winning the
 match. `review` checks a heads-up decision that would put either player's whole
 stack in the middle (calling an all-in, or moving in) and compares the expected W
-of committing with the W of folding:
+of committing with the W of not committing:
 
 - calling: equity against the opponent's predicted range;
 - moving in: the opponent folds with an estimated probability (their postflop
@@ -22,8 +22,13 @@ of committing with the W of folding:
   of their range (preflop by equity against a random hand, after the flop by current
   hand value).
 
-The bot folds (or checks, when that is free) when folding beats committing by more
-than `margin` in match-win probability. It never forces a commit.
+The alternative to committing is folding, valued as giving up the chips already in the
+pot. When checking is free it is checking instead, valued at showdown: the W of winning
+the current pot weighted by our equity against the opponent's whole predicted range,
+plus the W of losing what we put in weighted by the rest. Before the river this treats
+the hand as checked down, and out of position it ignores a bet after our check. The bot
+folds or checks when the alternative beats committing by more than `margin` in
+match-win probability. It never forces a commit.
 """
 
 import numpy as np
@@ -123,8 +128,10 @@ def fold_probability(o, opp, rates):
     return 0.0 if raised else float(min(MAX_FOLD, 1.0 - rates[0]))
 
 
-def review(o, name, amount, model, tendencies, rates, opp_range, tables, rng, margin):
-    """None, or a dict describing the check (with 'veto': True when folding is better).
+def review(o, name, amount, model, tendencies, rates, opp_range, tables, rng, margin, check_alternative=True):
+    """None, or a dict describing the check ('veto': True when not committing is better by more
+    than `margin`; 'alternative' is the W of folding, or of a free check unless `check_alternative`
+    is False).
 
     Heads-up `tendencies` are the opponent's; with more players left (a table model)
     they are averaged over the live opponents. Chips that players who folded put in
@@ -153,6 +160,13 @@ def review(o, name, amount, model, tendencies, rates, opp_range, tables, rng, ma
         called = calling_range(opp_range, 1.0 - fold_p, o.board, tables) if fold_p > 0 else opp_range
         eq = equity_vs_ranges(o.hole, o.board, [called], rng, DECISION_SAMPLES)
     commit = fold_p * w_steal + (1 - fold_p) * (eq * w_win + (1 - eq) * w_lose)
+    alternative, check, showdown_eq = float(w_fold), None, None
+    if check_alternative and o.to_call == 0 and "check" in o.valid:
+        # checking keeps our share of the pot: won at showdown with our equity against the whole range
+        showdown_eq = eq if fold_p == 0 else equity_vs_ranges(o.hole, o.board, [opp_range], rng, DECISION_SAMPLES)
+        check = float(showdown_eq * w_steal + (1 - showdown_eq) * w_fold)
+        alternative = check
     return {"kind": kind, "equity": eq, "fold_p": fold_p, "commit": float(commit), "fold": float(w_fold),
+            "check": check, "showdown_equity": showdown_eq, "alternative": alternative,
             "k": model.edge(tendencies, total_bb, players), "players": players,
-            "veto": bool(w_fold - commit > margin)}
+            "veto": bool(alternative - commit > margin)}
