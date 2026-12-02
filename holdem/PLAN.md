@@ -33,29 +33,31 @@ Ordered by expected effect on the deployed bot.
 
 Reads and opponent modeling
 
-- [ ] Range output head. The range model gives each card a score and each starting-hand
-  class a score and adds them. That cannot express which suits a hand holds within its class
-  (two hearts against one heart on a heart-heavy board) or exact blockers. Train a version that
-  scores all 1,326 combos directly, or scores card pairs with a shared network, on the same
-  data, and compare overall and on big bets, passive raises and unfamiliar opponents. An early
-  free per-combo head memorized its training sessions on less data, so the new one needs the
-  same regularization. Offline, no policy training.
-- [ ] Opponent-response model. Predict how an opponent answers each of our candidate actions
-  (fold, call or raise) from the hand so far, that opponent's history and the bet size. In
-  simulation the opponent's cards are known. In play the prediction is averaged over the read
-  range. Score it first on held-out opponents and on real Chipzen actions. Then give its
-  predictions to the policy as per-action inputs, and to the all-in check as its fold estimate.
+- [ ] Opponent model redesign, replacing the tracker, the match memory, the calibrator and the
+  4-bet prior:
+  - After each hand, a small network encodes each opponent's play in it (actions, sizes,
+    position, and their cards only if shown) into a vector. An opponent's state is the average
+    of those vectors over every hand so far, each hand weighted equally, plus the hand count.
+  - The range transformer reads the current hand and that state and outputs a probability for
+    each of the 1,326 combos, with no factored head. An early free per-combo head memorized
+    its training sessions on much less data, so it needs regularization.
+  - For each of our candidate actions, it also predicts the opponent's response (fold, call or
+    raise) for each combo they could hold. The range weighted by the call probability is the
+    calling range, so "only stronger hands call" is explicit.
+  - The policy gets, per action: the fold, call and raise probabilities and our equity against
+    the calling range. It also gets our equity against the whole range (the value of checking
+    down), each opponent's state, chips and bets, and the actions' chip effects. A learned
+    summary of the full range is a later test.
+  - The all-in check takes its fold probability and calling range from the same outputs.
+  - Order: train the encoder and range transformer together on simulated sessions (labels: the
+    opponent's real cards and their next actions), compare with the current reads on held-out
+    opponents and as hands accumulate, test pairs of opponents with the same overall
+    statistics and different behavior in particular spots, then distill and train the policy.
+  - Realistic, varied training opponents decide whether the state learns real opponent
+    modeling or only tells the training archetypes apart.
 - [ ] Read check on real 6-max hands. Download the rated Chipzen 6-max replays (about 50
   matches, about 10 MB) and measure how well the reads predict the hands shown at showdown,
   allowing for the fact that only some hands are shown.
-- [ ] Cross-hand memory test. Build pairs of opponents with the same overall statistics and
-  different behavior in particular spots (loose against big bets but raising only strong
-  hands, for example) and check whether the reads tell them apart. The memory of each
-  opponent's last 24 hands adds almost nothing to the reads now. If the pairs look the same,
-  encode each past hand's actions and let the decision attend to them.
-- [ ] Range embedding as a policy input. The policy sees each opponent's range through 12
-  summary numbers. Add a compact learned summary of the whole range and test it with the
-  range model held fixed. After the range-head test.
 
 Training setup
 
