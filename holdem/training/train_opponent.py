@@ -1071,6 +1071,166 @@ def format_real(name, s):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- known-bot prefill
+
+def name_family(name):
+    """A bot name without version marks (case, separators, leading or trailing version
+    numbers), so a renamed or newer version of the same bot shares the key."""
+    import re
+    key = re.sub(r"[^a-z0-9]", "", name.lower())
+    for _ in range(3):
+        key = re.sub(r"(v?\d+[a-z]?)$", "", key)
+        key = re.sub(r"^(v\d+)", "", key)
+    return key or name.lower()
+
+
+@torch.no_grad()
+def prefill_eval(model, RG, rsplits, info, batcher, caps=(50, 200, None), stale_cap=200):
+    """The live bot learns each opponent's display name at match start, so it could open a
+    match with that bot's earlier hands already in the opponent state. On known bots'
+    later matches, compare the empty start with a state prefilled from the bot's most
+    recent `cap` hands in earlier (training and validation) matches, encoded as live play
+    sees them (cards only when shown at showdown), and, for bots with another version in
+    the data (same `name_family`, different bot id), a prefill from that other version.
+    Equal weight per hand throughout. Returns per-row results by setting."""
+    model.eval()
+    R, H = RG.rows, RG.hands
+    d = batcher.device
+    gbot = np.array([R["bot"][RG.rows_of[g][0]] if len(RG.rows_of[g]) else -1 for g in range(RG.n)])
+    gtime = np.array([R["time"][RG.rows_of[g][0]] if len(RG.rows_of[g]) else "" for g in range(RG.n)])
+    vec = np.concatenate([model.encode_hands(*batcher.hand_tensors(np.arange(k, min(k + 4096, len(H["session"])))))
+                          .cpu().numpy() for k in range(0, len(H["session"]), 4096)]) if len(H["session"]) else None
+    # each bot's hand records in earlier matches, oldest first
+    earlier = {}
+    for g in np.concatenate([rsplits["train"], rsplits["val"]]):
+        rec = RG.hand_order[RG.g_start[g]:RG.g_end[g]]
+        earlier.setdefault(int(gbot[g]), []).append((gtime[g], rec))
+    every = {}
+    for g in range(RG.n):
+        rec = RG.hand_order[RG.g_start[g]:RG.g_end[g]]
+        every.setdefault(int(gbot[g]), []).append((gtime[g], rec))
+
+    def history(table, b_):
+        parts = sorted(table.get(b_, []), key=lambda x: x[0])
+        return np.concatenate([p[1] for p in parts]) if parts else np.zeros(0, np.int64)
+
+    names = info["bots"]
+    family = {}
+    for b_, nm in enumerate(names):
+        family.setdefault(name_family(nm), []).append(b_)
+    siblings = {b_: [o for o in family[name_family(nm)] if o != b_] for b_, nm in enumerate(names)}
+    settings = ["empty"] + [f"prefill_{c if c else 'all'}" for c in caps] + ["own_200_where_sibling", "sibling_200"]
+    out = {k: {"combo": [], "reply": [], "rows": [], "seen": [], "prefill_n": []} for k in settings}
+    for g in rsplits["later"]:
+        rows = RG.rows_of[g]
+        if not len(rows):
+            continue
+        b_ = int(gbot[g])
+        rec = RG.hand_order[RG.g_start[g]:RG.g_end[g]]
+        cur = np.concatenate([np.zeros((1, vec.shape[1])), np.cumsum(vec[rec], 0)]) if len(rec) else np.zeros((1, vec.shape[1]))
+        prior = RG.prior[rows]
+        own = history(earlier, b_)
+        sib = np.concatenate([history(every, o) for o in siblings[b_]]) if siblings[b_] else np.zeros(0, np.int64)
+        prefills = {"empty": np.zeros(0, np.int64)}
+        for c in caps:
+            prefills[f"prefill_{c if c else 'all'}"] = own[-c:] if c else own
+        if len(sib):
+            prefills["own_200_where_sibling"] = own[-stale_cap:]
+            prefills["sibling_200"] = sib[-stale_cap:]
+        b = batcher.row_tensors(rows)
+        for name, pre in prefills.items():
+            pre_sum = vec[pre].sum(0) if len(pre) else np.zeros(vec.shape[1])
+            n_tot = prior + len(pre)
+            total = cur[prior] + pre_sum[None]
+            mean = np.where(n_tot[:, None] > 0, total / np.maximum(n_tot, 1)[:, None], 0.0)
+            state = np.concatenate([mean, (np.log1p(n_tot) / 5.0)[:, None]], axis=1).astype(np.float32)
+            res = _eval_rows(model, b, _t(state, d), batcher, True)
+            out[name]["combo"].append(res["combo"].cpu().numpy())
+            out[name]["reply"].append(res["resp_marg"].cpu().numpy())
+            out[name]["rows"].append(rows)
+            out[name]["seen"].append(prior)
+            out[name]["prefill_n"].append(np.full(len(rows), len(pre)))
+    return {k: {kk: np.concatenate(vv) if vv else np.zeros(0) for kk, vv in v.items()} for k, v in out.items()}
+
+
+def prefill_summary(RG, info, res):
+    R = RG.rows
+    names = info["bots"]
+    coarse = ((0, 1), (1, 5), (5, 20), (20, 50), (50, 10**6))
+
+    def cell(r, m):
+        c, y = r["combo"][m], r["reply"][m]
+        return {"rows": int(m.sum()), "combo": float(np.nanmean(c)) if np.isfinite(c).any() else None,
+                "reply": float(np.nanmean(y)) if np.isfinite(y).any() else None}
+
+    out = {}
+    main = [k for k in res if not k.startswith(("own_200", "sibling"))]
+    base = res["empty"]
+    if not len(base["rows"]):
+        return out
+    out["overall"] = {k: cell(res[k], np.ones(len(res[k]["rows"]), bool)) for k in main}
+    out["by_seen"] = {}
+    for lo, hi in coarse:
+        label = f"{lo}" if hi == lo + 1 else (f"{lo}-{hi - 1}" if hi < 10**6 else f"{lo}+")
+        out["by_seen"][label] = {k: cell(res[k], (res[k]["seen"] >= lo) & (res[k]["seen"] < hi)) for k in main}
+    bots = R["bot"][base["rows"]]
+    replies = R["response"][base["rows"]] >= 0
+    top = [b_ for b_, _ in sorted(((b_, int((replies & (bots == b_)).sum())) for b_ in np.unique(bots)),
+                                  key=lambda x: -x[1])[:4]]
+    out["by_bot"] = {}
+    for b_ in top:
+        row = {}
+        for k in main:
+            kb = R["bot"][res[k]["rows"]] == b_
+            row[k] = cell(res[k], kb)
+        row["earlier_hands_available"] = int(res["prefill_all"]["prefill_n"][R["bot"][res["prefill_all"]["rows"]] == b_].max())
+        out["by_bot"][names[int(b_)]] = row
+    if len(res["sibling_200"]["rows"]):
+        sib_rows = res["sibling_200"]["rows"]
+        m_e = np.isin(base["rows"], sib_rows)
+        out["stale_profile"] = {"rows": int(len(sib_rows)),
+                                "bots": sorted({names[int(b_)] for b_ in np.unique(R["bot"][sib_rows])}),
+                                "empty": cell(base, m_e),
+                                "own_200": cell(res["own_200_where_sibling"], np.ones(len(sib_rows), bool)),
+                                "other_version_200": cell(res["sibling_200"], np.ones(len(sib_rows), bool))}
+        early = {}
+        for k, r in (("empty", base), ("own_200", res["own_200_where_sibling"]), ("other_version_200", res["sibling_200"])):
+            m = (np.isin(r["rows"], sib_rows) if k == "empty" else np.ones(len(r["rows"]), bool)) & (r["seen"] < 5)
+            early[k] = cell(r, m)
+        out["stale_profile"]["first_5_hands"] = early
+    return out
+
+
+def format_prefill(s):
+    if not s:
+        return "== known-bot prefill: no rows"
+    lines = ["== known-bot prefill on known bots' later matches: combo cross-entropy / reply log loss (summed over "
+             "hidden cards), nats"]
+
+    def fmt(c):
+        cs = f"{c['combo']:.4f}" if c["combo"] is not None else "-"
+        rs = f"{c['reply']:.4f}" if c["reply"] is not None else "-"
+        return f"{cs} / {rs} (n={c['rows']})"
+
+    lines.append("-- overall: " + "; ".join(f"{k} {fmt(v)}" for k, v in s["overall"].items()))
+    lines.append("-- by hands into the current match")
+    for b, row in s["by_seen"].items():
+        lines.append(f"   {b:>6s}: " + "; ".join(f"{k} {fmt(v)}" for k, v in row.items()))
+    lines.append("-- bots with the most data")
+    for name, row in s["by_bot"].items():
+        avail = row.get("earlier_hands_available")
+        lines.append(f"   {name} (earlier hands available {avail}): " + "; ".join(
+            f"{k} {fmt(v)}" for k, v in row.items() if isinstance(v, dict)))
+    if "stale_profile" in s:
+        st = s["stale_profile"]
+        lines.append(f"-- stale profile (prefill from another version of the bot), {st['rows']} rows, bots {st['bots']}")
+        lines.append("   all hands: " + "; ".join(f"{k} {fmt(st[k])}" for k in ("empty", "own_200", "other_version_200")))
+        lines.append("   first 5 hands: " + "; ".join(f"{k} {fmt(v)}" for k, v in st["first_5_hands"].items()))
+    else:
+        lines.append("-- stale profile: no bot in the later matches has another version in the data")
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- main
 
 def main():
@@ -1226,6 +1386,11 @@ def main():
             s["eval_seconds"] = time.time() - t5
             meta[name] = s
             reports.append(format_real(name, s))
+        t6 = time.time()
+        pre = prefill_summary(RG, info, prefill_eval(model, RG, rsplits, info, rb))
+        pre["eval_seconds"] = time.time() - t6
+        meta["known-bot prefill"] = pre
+        reports.append(format_prefill(pre))
     text = "\n\n".join(reports)
     (out / "report.txt").write_text(text + "\n")
     (out / "metrics.json").write_text(json.dumps(meta, indent=1, default=float))
