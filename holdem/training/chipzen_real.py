@@ -7,9 +7,9 @@ after the hand ended, an action the engine does not accept as sent, a different 
 or (when the cards that decided the pot are known) different stacks afterwards.
 
 Replays fetched without a login list hole cards only for the seats shown at showdown
-(`hole_cards_hidden`); a logged-in fetch lists every seat's. Cards a player could have seen
-live (the `showdown` entries) go into the hand records and match memory; every known card
-labels the rows. A row is `direct` when its hand came with every seat's cards: the target's
+(`hole_cards_hidden`); a logged-in fetch lists every seat's. Only cards a player could have
+seen live (those of the players still in when the replay reaches a showdown) go into the
+hand records and match memory; every known card labels the rows. A row is `direct` when its hand came with every seat's cards: the target's
 combo is known at each of its decisions however the hand ended, so training can score the
 reply given the true combo. Otherwise only showdown hands carry a combo (`shown_public`),
 and training sums the reply over the hidden cards.
@@ -153,12 +153,14 @@ def parse_match(job):
             counts[problem] += 1
             continue
         actual = [int(after.get(str(i), after.get(i, hand.stacks[i]))) for i in (0, 1)] if after else list(hand.stacks)
-        # cards a player saw live: the record's showdown entries, or, when a record lists every
-        # seat's cards without them, the cards of the players still in at a showdown
-        public = {int(e["seat"]): [C.parse(c) for c in e["hole_cards"]]
-                  for e in (hj.get("showdown") or []) if e.get("hole_cards")}
-        if not public and len(hand._active()) >= 2:
-            public = {s: shown[s] for s in hand._active() if s in shown}
+        # cards a player saw live: only those of the players still in when the replay reached a
+        # showdown. A logged-in record also lists the remaining player's cards after a fold in
+        # `showdown` (with no hand rank), which nobody saw at the table. Where the record ranks
+        # the showdown hands, a seat it does not rank (mucked) is left out.
+        public = {}
+        if len(hand._active()) >= 2:
+            ranked = {int(e["seat"]) for e in (hj.get("showdown") or []) if e.get("best_hand") or e.get("hand_rank")}
+            public = {s: shown[s] for s in hand._active() if s in shown and (not ranked or s in ranked)}
         for r in rows:
             t = r["target_seat"]
             r["shown_public"] = t in public

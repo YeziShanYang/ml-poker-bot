@@ -327,6 +327,10 @@ def test_real_parser_uses_every_card_from_a_full_record(tmp_path):
     for hj, h in zip(data["hands"], hands):  # a logged-in record: every seat's cards
         hj["hole_cards"] = {str(s): [C.name(c) for c in h.hole[s]] for s in range(2)}
         hj["hole_cards_hidden"] = False
+        if not hj["showdown"]:  # it lists the remaining player's cards after a fold, unranked
+            w = h.result["winner_seats"][0]
+            hj["showdown"] = [{"seat": w, "hole_cards": [C.name(c) for c in h.hole[w]], "hand_rank": "",
+                               "best_hand": []}]
     for drop_showdown in (False, True):
         if drop_showdown:
             for hj in data["hands"]:
