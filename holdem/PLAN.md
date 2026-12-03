@@ -78,10 +78,21 @@ Reads and opponent modeling
     hands helps early in a match; starting from all its hands, or from another version of the
     bot, hurts. It still fails the paired test: the averaged state does not pick up folding
     that depends on bet size.
-  - Next, before any policy work: train the state directly by predicting each simulated
-    opponent's own parameters from it (fold rate by bet size, how well it reads, its margins,
-    its bluffing) as an extra loss, and train on longer histories so a 200-hand start is in
-    range. Gate: the paired test.
+  - Phase 1c (2026-12-03, run `opp1c`): an extra loss trains the state to predict each
+    simulated opponent's own parameters, sessions run to 450 hands, and attention over past
+    hands (no order information, so every hand is judged by the same rule) was compared with
+    the average. The average stays: attention was slightly worse everywhere. The extra loss
+    left reads and replies where they were. The state now tells the paired opponents apart
+    better than the tracked statistics, but still predicts the same fold rate to large bets
+    for both, and barely recovers how much an opponent reads bet size. At 20 to 50 hands an
+    opponent faces only a few large bets, so even an ideal estimator could show only part of
+    the observed gap; the gate asks more than the data allows at that point. On held-out real
+    bots, reply predictions still trail a running count of each bot's replies, because the
+    model stays close to the simulated population for bots unlike it.
+  - Next: add copies of recorded Chipzen bots to the simulated opponents, asked for replies to
+    every one of our actions like the other simulated bots, keeping the held-out real bots'
+    copies out. Restate the paired gate against what an ideal estimator could reach at each
+    hand count, and add replies on held-out real bots against the running count as a gate.
 - [ ] Read check on real 6-max hands. The recorded top-bot set has about 300 6-max matches
   with every hole card, so the shipped 6-max reads can be scored exactly against the cards
   each player held, without a new download.
