@@ -655,7 +655,7 @@ def best_clones(out, n, need_rating=None):
 
 def play(args):
     out = Path(args.out)
-    keys = best_clones(out, args.clones)
+    keys = best_clones(out, args.clones) + [POPULATION]  # the population copy: a generic recorded bot
     hero = hero_spec(args.models)
     jobs = [(str(out / "clone.npz"), hero, k, args.seed + 7919 * i) for k in keys for i in range(args.pairs)]
     with mp.get_context("spawn").Pool(args.workers) as pool:
@@ -740,6 +740,7 @@ def report(args):
     for v in manifest["matches"].values():
         for _s, bid, name, _n in v["players"]:
             names.setdefault(bid, name)
+    names[POPULATION] = "(population copy)"
     nm = lambda k: (names.get(k) or k[:8])[:22]  # noqa: E731
     d, info = load_data(out)
     fid = json.loads((out / "fidelity.json").read_text())
