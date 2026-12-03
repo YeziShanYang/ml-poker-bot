@@ -200,6 +200,15 @@ def main():
                 ds = [pts(*diff(conf[t][n], conf["v6"][n])[:2]) if conf[t].get(n) else "-" for t in others]
                 md.append(f"| {n} | " + " | ".join(cells) + " | " + " | ".join(ds) + " |")
             md.append("")
+    errors = [0, 0, 0]
+    for f in sorted(e.glob("*.json")):
+        for _, pair in (load(f) or {}).get("results", []):
+            for g in pair:
+                for i, n in enumerate(g.get("decision_errors", (0, 0))):
+                    errors[i] += n
+                errors[2] += g.get("bot_stats", {}).get("errors", 0)
+    md.append(f"Decision errors over every evaluation match: policies {errors[0]} at the table and {errors[2]} caught "
+              f"inside the bot, opponents {errors[1]}.\n")
     md.append("Win rates are luck-adjusted duplicate freezeout match wins on Chipzen's blind levels; v6 plays at "
               "its deployment settings, the new checkpoints at the read settings they trained with. Intervals are "
               "95% and cover evaluation noise only.")

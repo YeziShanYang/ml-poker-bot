@@ -63,7 +63,8 @@ JOB_END=${JOB_END:-}               # epoch seconds; training stops early enough 
 EVAL_RESERVE=${EVAL_RESERVE:-9000}
 PPO_SAMPLES=${PPO_SAMPLES:-4000}
 PPO_TABLES=${PPO_TABLES:-$(( (160 * PPO_SAMPLES + 6000) / 12000 ))}
-TRAIN_EQ=${TRAIN_EQ:-8000}         # equity deals in training and when scoring new checkpoints
+TRAIN_EQ=${TRAIN_EQ:-2000}         # equity deals in training and when scoring new checkpoints: 8000 made
+                                   # rollouts about four times slower, 2000 about 1.5 times
 DEPLOY_EQ=8000                     # v6 at its deployment settings
 POP_WEIGHTS=reg=0.35,lag=0.25,overbettor=0.15,maniac=0.10,nit=0.075,limper=0.075,station=0
 CFR_BOTS=cfr_bot,cfr_grinder,cfr_punisher,cfr_value,cfr_bluff,sim_bot=0.5

@@ -342,12 +342,13 @@ def run_pair(job):
         m = play_match(bots, seed=seed, starting_stack=STARTING_STACK, max_hands=1000, first_dealer=0, record=True,
                        **blinds)
         out.append(match_summary(m, hero_seat))
+        out[-1]["decision_errors"] = [int(m["errors"][hero_seat]), int(m["errors"][1 - hero_seat])]  # [bot, opponent]
         out[-1]["depth"] = depth_summary(m, hero_seat, marks, veto_counts(hero_bot))
         if opponent.get("stats"):
             out[-1]["opp_style"] = opponent_style(m, 1 - hero_seat)
             out[-1]["opp_errors"] = m["errors"][1 - hero_seat]
         stats = getattr(hero_bot, "stats", {})
-        out[-1]["bot_stats"] = {k: stats.get(k, 0) for k in ("decisions", "tournament_checked", "tournament_vetoes",
+        out[-1]["bot_stats"] = {k: stats.get(k, 0) for k in ("decisions", "errors", "tournament_checked", "tournament_vetoes",
                                                               "commit_allin", "price_calls", "raise_prior",
                                                               "solver_eligible", "solver_used",
                                                               "solver_skipped_unbalanced", "solver_changed")}
