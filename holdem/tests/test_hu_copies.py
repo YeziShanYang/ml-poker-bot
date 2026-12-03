@@ -81,3 +81,41 @@ def test_split_holds_out_forced_bots_and_half_the_best(tmp_path):
     assert sum(k in held for k in best) == 5
     assert out["forced_not_usable"] == ["nonusable"]
     json.dumps(out)
+
+
+def _mr_file(path, rates, seeds):
+    """A match_risk-style file: for each opponent, pairs whose luck-adjusted wins equal `rates[opponent][i]`."""
+    results, all_seeds = [], []
+    for name, values in rates.items():
+        for sd, v in zip(seeds, values):
+            results.append([name, [{"won": v, "luck": 0.0}, {"won": v, "luck": 0.0}]])
+            all_seeds.append(sd)
+    path.write_text(json.dumps({"results": results, "seeds": all_seeds}))
+
+
+def test_report_scores_held_out_copies_against_v6(tmp_path, monkeypatch):
+    from sim import hu_copies_report as R
+    run = tmp_path
+    (run / "eval").mkdir()
+    (run / "split.json").write_text(json.dumps({"heldout": ["a", "b"], "train": ["c"],
+                                                "names": {"a": "A", "b": "B", "c": "C"}}))
+    (run / "primary.json").write_text(json.dumps({"primary": "ck0010", "last": "ck0010", "reached": "0010"}))
+    seeds = [1, 2, 3, 4]
+    for tag, base in (("v6", 0.5), ("ck0010", 0.8)):
+        _mr_file(run / "eval" / f"dev_{tag}_copies.json", {"clone:a": [base] * 4, "clone:b": [base] * 4}, seeds)
+        _mr_file(run / "eval" / f"dev_{tag}_ref.json", {"rival": [0.5] * 4}, seeds)
+        _mr_file(run / "eval" / f"conf_{tag}_heldout.json",
+                 {"clone:a": [base, base, base, base], "clone:b": [base - 0.1] * 4, "clone:pop": [base] * 4}, seeds)
+        _mr_file(run / "eval" / f"conf_{tag}_train.json", {"clone:c": [base] * 4}, seeds)
+        _mr_file(run / "eval" / f"conf_{tag}_ref.json", {"rival": [0.55] * 4, "phh": [0.6] * 4}, seeds)
+    pp = R.merged([run / "eval" / "dev_ck0010_copies.json", run / "eval" / "dev_ck0010_ref.json"])
+    assert abs(R.selection_score(pp, ["clone:a", "clone:b"]) - (0.8 + 0.8 + 0.5) / 3) < 1e-9
+    monkeypatch.setattr("sys.argv", ["x", str(run), "--out", str(run / "report.md"), "--thresholds", "60,75"])
+    R.main()
+    text = (run / "report.md").read_text()
+    assert "| A |" in text and "(population copy)" in text and "| C |" in text
+    assert "held-out copies above 75%" in text
+    row = next(line for line in text.splitlines() if line.startswith("| held-out copies above 75%"))
+    assert row.split("|")[2].strip() == "0" and row.split("|")[3].strip() == "1"  # v6 none, ck0010 one (A at 80%)
+    mean = next(line for line in text.splitlines() if line.startswith("| **mean, held-out copies**"))
+    assert "+30.0" in mean
