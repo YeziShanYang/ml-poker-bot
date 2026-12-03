@@ -64,23 +64,40 @@ Reads and opponent modeling
     stations and loose players within about ten, never reads `cfr_bot` or copies of the
     policy, and slightly hurts after a single hand. It fails the paired test: it recognizes
     the training archetypes rather than conditional behavior.
-  - Next, before any policy work: reply labels for every candidate action (ask each simulated
-    opponent how it would answer each of our actions, since large bets are rarely labeled
-    now), population parameters drawn independently instead of as archetype bundles, the
-    depth CFR blueprints, and more data. Gate: held-out reads at least as good as the shipped
-    model with its calibrator, and the paired test passing.
-- [ ] Read check on real 6-max hands. Download the rated Chipzen 6-max replays (about 50
-  matches, about 10 MB) and measure how well the reads predict the hands shown at showdown,
-  allowing for the fact that only some hands are shown.
+  - Phase 1b (2026-12-02, run `opponent_v2`): the model no longer sees our hole cards, which
+    only remove blocked combos at the end. Each simulated opponent is asked how it would
+    answer every one of our actions, most population bots draw each parameter independently,
+    and recorded heads-up Chipzen matches with every hole card join the training data. Cards
+    count as seen live only at a showdown the replay reaches; every known card is a label.
+    Reads now beat the shipped model with its calibrator on held-out simulated opponents and
+    on held-out real bots, most on the river and facing big bets. Most of that gain comes from
+    the current-hand read; the opponent state adds a little more after about five hands, and
+    its value for predicting replies grows past 50 hands. On held-out real bots the reply
+    predictions trail a plain running count of each bot's replies, though they beat it on
+    later matches of bots seen in training. Starting the state from a known bot's last 200
+    hands helps early in a match; starting from all its hands, or from another version of the
+    bot, hurts. It still fails the paired test: the averaged state does not pick up folding
+    that depends on bet size.
+  - Next, before any policy work: train the state directly by predicting each simulated
+    opponent's own parameters from it (fold rate by bet size, how well it reads, its margins,
+    its bluffing) as an extra loss, and train on longer histories so a 200-hand start is in
+    range. Gate: the paired test.
+- [ ] Read check on real 6-max hands. The recorded top-bot set has about 300 6-max matches
+  with every hole card, so the shipped 6-max reads can be scored exactly against the cards
+  each player held, without a new download.
 
 Training setup
 
 - [ ] Corrected heads-up control run: depth-aware CFR opponents, Chipzen's blind levels in
   the evaluation, the same read inputs in training and play (equity deals and the 4-bet
   prior), and no `exploit_bot`. It is the baseline for testing new inputs.
-- [ ] Six-max opponents fitted to recorded Chipzen play. One fitted opponent per real bot,
-  weighted so that bots playing thousands of matches among themselves do not dominate. The
-  fits supply realistic tendencies, and complete hands for range training, not strength.
+- [ ] Opponents fitted to recorded Chipzen play, heads-up first. The recorded top-bot matches
+  show every hole card, so each bot's decisions can be fitted directly: one network
+  conditioned on a per-bot vector, trained to predict each bot's action from its cards and
+  the situation, with some bots held out for scoring. Weight bots so that those playing
+  thousands of matches among themselves do not dominate. The fits supply realistic
+  tendencies for training and a held-out test closer to the live field; strength still
+  comes from self-play and CFR.
 - [ ] All-in rule retest. Training with the all-in offered only near the largest regular size
   or at short stacks halved all-ins without hurting results, but the run it was tested in lost
   to v3 for other reasons. Retest inside a run that does not degrade.
