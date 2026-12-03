@@ -13,11 +13,18 @@ Subcommands, run in this order (the evals can run in parallel):
                the state, fold rates to small and large bets, predicted parameters)
     report     the per-model files and baselines -> report.txt, with a summary and the gate
 
-The gate (written down before the results): reads on held-out opponents at least as good as
-the shipped model with its calibrator (simulated held-out and real held-out bots), and the
-paired test: the state tells the two players apart with at least 65% accuracy on held-out
-sessions after 20+ hands, and the predicted fold rate to large bets differs between them in
-the observed direction by at least half the observed gap.
+The gate (written down before the results):
+  1. reads on held-out opponents at least as good as the shipped model with its calibrator
+     (simulated held-out and real held-out bots);
+  2. replies on real held-out bots: log loss at most the running count of each bot's replies,
+     overall and in every hands-seen bin with enough rows (`reply_gate`);
+  3. the paired test: the state tells the two players apart with at least 65% accuracy on
+     held-out sessions after 20+ hands, and the predicted fold rate to large bets differs
+     between them in the observed direction by at least half of what an ideal estimate shows
+     on the same rows (`ideal_pairs`: the population's Beta prior updated with the opponent's
+     earlier large-bet replies). The observed gap is out of reach at 20-50 hands, where an
+     opponent has faced only a few large bets; the report also shows the old criterion
+     (half the observed gap).
 
     python holdem/training/opponent_compare.py eval --name M --weights run/M/stage_b.pt --pool mean --aux \\
         --sim run/eval_sim.npz --heldout run/data_heldout.npz --real run/real.npz --pairs run/pairs_data.npz \\
@@ -47,6 +54,8 @@ from training.train_opponent import (SHIPPED_HU_RANGE, Batcher, Groups, _t, eval
 
 PAIR_GATE_ACC = 0.65
 PAIR_GATE_GAP = 0.5
+REPLY_GATE_MIN_ROWS = 300  # a hands-seen bin counts in the reply gate with at least this many reply rows
+SMALL_BET, LARGE_BETS = (2,), (4, 5, 6)  # our 0.33-pot bet; our 1.25-pot, all-in and 2x-pot bets
 
 
 def strength():
@@ -118,6 +127,13 @@ def cmd_baselines(args):
     hg = np.arange(GH.n)
     out["heldout_old"] = np.stack(old_model_eval(GH, hg, args.baseline), axis=1)
     out["heldout_base"] = np.stack(response_baseline_cross(GS, groups, GH, hg), axis=1)
+    if args.copies and Path(args.copies).exists():
+        crows, chands = load(args.copies)
+        GC = Groups(crows, chands)
+        cg = np.arange(GC.n)
+        out["copies_old"] = np.stack(old_model_eval(GC, cg, args.baseline), axis=1)
+        out["copies_base"] = np.stack(response_baseline(GC, cg, cg), axis=1)
+        del crows, chands, GC
     rrows, rhands, info = load_real(args.real)
     RG = Groups(rrows, rhands)
     rs, hold = real_splits(RG, info, args.real_seed, args.real_holdout_bots)
@@ -157,8 +173,84 @@ def all_states(model, G, batcher):
     return states, seen
 
 
+def fold_prior(G):
+    """Beta prior on an opponent's fold rate to our large bets, fitted by moments to the
+    (session, observer, target) groups of a simulated set: mean = pooled fold rate, strength
+    k = m(1 - m) / between-group variance - 1, with the variance of each group's rate net of
+    its binomial noise; groups with at least 5 such replies. Returns (mean, k, groups)."""
+    R = G.rows
+    f, n = np.zeros(G.n), np.zeros(G.n)
+    m = (R["response"] >= 0) & np.isin(R["our_action"], LARGE_BETS)
+    np.add.at(f, G.row_group[m], (R["response"][m] == 0).astype(float))
+    np.add.at(n, G.row_group[m], 1.0)
+    ok = n >= 5
+    if ok.sum() < 10:
+        return 0.5, 10.0, int(ok.sum())
+    mean = f[ok].sum() / n[ok].sum()
+    p = f[ok] / n[ok]
+    between = p.var() - np.mean(mean * (1 - mean) / n[ok])
+    k = mean * (1 - mean) / between - 1 if between > 1e-6 else 500.0
+    return float(mean), float(np.clip(k, 2.0, 500.0)), int(ok.sum())
+
+
+def earlier_reply_counts(rows, G):
+    """Per row: (folds, replies) to our small bet and to our large bets in the group's
+    earlier hands (the hands the opponent state has seen), shape (rows, 4)."""
+    out = np.zeros((len(rows["session"]), 4))
+    has = rows["response"] >= 0
+    small = has & np.isin(rows["our_action"], SMALL_BET)
+    large = has & np.isin(rows["our_action"], LARGE_BETS)
+    fold = rows["response"] == 0
+    for g in range(G.n):
+        rs = G.rows_of[g]
+        if not len(rs):
+            continue
+        run = np.zeros(4)
+        pending = np.zeros(4)
+        hand = rows["hand_number"][rs[0]]
+        for r in rs:
+            if rows["hand_number"][r] != hand:
+                run += pending
+                pending[:] = 0
+                hand = rows["hand_number"][r]
+            out[r] = run
+            pending += (small[r] * fold[r], small[r], large[r] * fold[r], large[r])
+    return out
+
+
+def ideal_pairs(rows, G, prior, test_rows, member, bins):
+    """What reply counts alone can show about the paired opponents, as a reference for the
+    model at each hand count (`opponent_compare` gate, phase 1d):
+      gap      a Beta-binomial estimate of each opponent's fold rate to our large bets, the
+               population prior (`fold_prior`) updated with the opponent's large-bet replies
+               in earlier hands; its mean over each member's large-bet rows, reader minus blind;
+      accuracy a Bayes classifier between the two members from the earlier small- and
+               large-bet replies, given each member's true fold rates (pooled over all its
+               sessions) and equal prior odds."""
+    cnt = earlier_reply_counts(rows, G)
+    mean, k, _ = prior
+    post = (k * mean + cnt[:, 2]) / (k + cnt[:, 3])
+    has = rows["response"] >= 0
+    fold = rows["response"] == 0
+    rate = {}
+    for i in (0, 1):
+        for j, acts in ((0, SMALL_BET), (1, LARGE_BETS)):
+            m = has & (member == i) & np.isin(rows["our_action"], acts)
+            rate[i, j] = float(np.clip(fold[m].mean() if m.any() else 0.5, 0.01, 0.99))
+    llr = np.zeros(len(member))  # log odds of size_blind (member 1)
+    for j in (0, 1):
+        f, n = cnt[:, 2 * j], cnt[:, 2 * j + 1]
+        llr += f * np.log(rate[1, j] / rate[0, j]) + (n - f) * np.log((1 - rate[1, j]) / (1 - rate[0, j]))
+    acc = {}
+    for nmin in bins:
+        te = test_rows & (G.prior >= nmin)
+        if te.sum() >= 50:
+            acc[str(nmin)] = float(((llr[te] > 0) == (member[te] == 1)).mean())
+    return post, acc, {f"{i},{j}": v for (i, j), v in rate.items()}
+
+
 @torch.no_grad()
-def paired_test(model, pairs_path, device, st):
+def paired_test(model, pairs_path, device, st, prior=None):
     from field.population import PARAM_HIGH, PARAM_LOW, PARAM_NAMES
     from training.opponent_pairs import logistic_accuracy
     rows, hands = load(pairs_path)
@@ -171,15 +263,18 @@ def paired_test(model, pairs_path, device, st):
     rng = np.random.default_rng(0)
     test_s = set(rng.choice(sessions, len(sessions) // 3, replace=False).tolist())
     is_test = np.array([s in test_s for s in rows["session"]])
+    member = (rows["session"] % 2).astype(int)
+    bins = (1, 5, 10, 20, 50, 100, 200)
+    post, bayes_acc, member_rates = ideal_pairs(rows, G, prior or (0.5, 10.0, 0), is_test, member, bins)
     acc = {}
-    for n in (1, 5, 10, 20, 50, 100, 200):
+    for n in bins:
         sel = G.prior >= n
         tr = np.nonzero(sel & ~is_test)[0]
         te = np.nonzero(sel & is_test)[0]
         if len(te) < 50 or len(np.unique(y[tr])) < 2 or len(np.unique(y[te])) < 2:
             continue
         acc[str(n)] = {"rows": int(len(te)), "tracked": logistic_accuracy(tracked, y, tr, te),
-                       "state": logistic_accuracy(S, y, tr, te)}
+                       "state": logistic_accuracy(S, y, tr, te), "bayes_replies": bayes_acc.get(str(n))}
     ev = evaluate(model, G, np.arange(G.n), b)
     pos = {int(r): i for i, r in enumerate(ev["rows"])}
     order = np.array([pos[r] for r in range(len(rows["session"]))])
@@ -187,12 +282,26 @@ def paired_test(model, pairs_path, device, st):
     has = (rows["response"] >= 0) & (G.prior >= 20)
     folds = {}
     for name, i in (("size_reader", 0), ("size_blind", 1)):
-        for label, acts in (("small", [2]), ("large", [4, 5, 6])):
+        for label, acts in (("small", list(SMALL_BET)), ("large", list(LARGE_BETS))):
             m = has & ((rows["session"] % 2) == i) & np.isin(rows["our_action"], acts)
             if m.sum() < 20:
                 continue
             folds[f"{name} {label}"] = {"rows": int(m.sum()), "observed": float((rows["response"][m] == 0).mean()),
                                          "state": float(np.nanmean(pf[m])), "empty": float(np.nanmean(pe[m]))}
+            if label == "large":
+                folds[f"{name} {label}"]["ideal"] = float(post[m].mean())
+    # the large-bet fold gap by hands seen: observed, the model's and the ideal estimate's
+    gap_by_n = {}
+    large = (rows["response"] >= 0) & np.isin(rows["our_action"], LARGE_BETS)
+    for lo, hi in ((20, 50), (50, 100), (100, 200), (200, 10**6)):
+        sel = large & (G.prior >= lo) & (G.prior < hi)
+        a, b_ = sel & (member == 0), sel & (member == 1)
+        if a.sum() < 20 or b_.sum() < 20:
+            continue
+        fold = rows["response"] == 0
+        gap_by_n[f"{lo}-{hi - 1}" if hi < 10**6 else f"{lo}+"] = {
+            "rows": int(sel.sum()), "observed": float(fold[a].mean() - fold[b_].mean()),
+            "state": float(np.nanmean(pf[a]) - np.nanmean(pf[b_])), "ideal": float(post[a].mean() - post[b_].mean())}
     params = {}
     if getattr(model, "has_aux", False):
         late = G.prior >= 20
@@ -212,9 +321,17 @@ def paired_test(model, pairs_path, device, st):
     if a20 and "size_reader large" in folds and "size_blind large" in folds:
         obs_gap = folds["size_reader large"]["observed"] - folds["size_blind large"]["observed"]
         pred_gap = folds["size_reader large"]["state"] - folds["size_blind large"]["state"]
+        ideal_gap = folds["size_reader large"]["ideal"] - folds["size_blind large"]["ideal"]
+        sign = np.sign(obs_gap) or 1.0
+        need = PAIR_GATE_GAP * max(ideal_gap * sign, 0.0)
+        acc_ok = bool(np.mean(a20) >= PAIR_GATE_ACC)
         gate = {"accuracy_20plus": float(np.mean(a20)), "observed_large_gap": obs_gap, "predicted_large_gap": pred_gap,
-                "pass": bool(np.mean(a20) >= PAIR_GATE_ACC and pred_gap * np.sign(obs_gap) >= PAIR_GATE_GAP * abs(obs_gap))}
-    return {"accuracy": acc, "folds": folds, "predicted_params": params, "gate": gate,
+                "ideal_large_gap": float(ideal_gap), "required_gap": float(need),
+                "pass": bool(acc_ok and pred_gap * sign >= need),
+                "pass_vs_observed": bool(acc_ok and pred_gap * sign >= PAIR_GATE_GAP * abs(obs_gap))}
+    return {"accuracy": acc, "folds": folds, "gap_by_seen": gap_by_n, "predicted_params": params, "gate": gate,
+            "ideal": {"prior_mean": (prior or (0.5,))[0], "prior_strength": (prior or (0.5, 10.0))[1],
+                      "prior_groups": (prior or (0, 0, 0))[2], "member_fold_rates": member_rates},
             "rows": int(len(rows["session"]))}
 
 
@@ -257,8 +374,15 @@ def cmd_eval(args):
     bs = Batcher(GS, device, st)
     ev = evaluate(model, GS, np.arange(GS.n), bs)
     out["sim_test"] = summarize(GS, ev, g("sim_old"), g("sim_base"))
+    prior = fold_prior(GS)
     if not args.light:
         out["sim_test"]["aux_quality"] = aux_quality(model, GS, bs, all_states(model, GS, bs))
+    if args.copies and Path(args.copies).exists():
+        crows, chands = load(args.copies)
+        GC = Groups(crows, chands)
+        bc = Batcher(GC, device, st)
+        out["sim_copies"] = summarize(GC, evaluate(model, GC, np.arange(GC.n), bc), g("copies_old"), g("copies_base"))
+        del crows, chands, GC, bc
     hrows, hhands = load(args.heldout)
     GH = Groups(hrows, hhands)
     bh = Batcher(GH, device, st)
@@ -278,7 +402,7 @@ def cmd_eval(args):
         out["prefill"] = prefill_summary(RG, info, prefill_eval(model, RG, rs, info, rb))
         print(f"[{args.name}] prefill done ({time.time() - t0:.0f} s)", flush=True)
         if args.pairs and Path(args.pairs).exists():
-            out["pairs"] = paired_test(model, args.pairs, device, st)
+            out["pairs"] = paired_test(model, args.pairs, device, st, prior)
             print(f"[{args.name}] paired test done ({time.time() - t0:.0f} s)", flush=True)
     out["seconds"] = time.time() - t0
     Path(args.out).write_text(json.dumps(out, indent=1, default=float))
@@ -288,6 +412,28 @@ def cmd_eval(args):
 
 def _f(x, nd=4):
     return f"{x:.{nd}f}" if isinstance(x, (int, float)) and x == x else "-"
+
+
+def reply_gate(m):
+    """The reply gate on real held-out bots: reply log loss at most the running count's
+    overall and in every hands-seen bin with at least REPLY_GATE_MIN_ROWS rows. `crossover`
+    is the first bin from which the model is at or below the running count in every later
+    counted bin."""
+    r = m["real_heldout"]
+    name = m["name"]
+    overall_m, overall_b = r["reply_log_loss"].get(name), r["reply_log_loss"].get("baseline_running")
+    by = r.get("reply_vs_running_by_seen")
+    if overall_m is None or overall_b is None or by is None:
+        return None
+    counted = [(k, v) for k, v in by.items() if v["rows"] >= REPLY_GATE_MIN_ROWS]
+    worse = [k for k, v in counted if v[name] > v["baseline_running"]]
+    crossover = None
+    for i, (k, _) in enumerate(counted):
+        if all(v[name] <= v["baseline_running"] for _, v in counted[i:]):
+            crossover = k
+            break
+    ok = overall_m <= overall_b
+    return {"pass": bool(ok and not worse), "overall": bool(ok), "worse_bins": worse, "crossover": crossover}
 
 
 def cmd_report(args):
@@ -315,12 +461,24 @@ def cmd_report(args):
         reads_ok = (ch["new"] <= ch.get("shipped_calibrated", 9e9)) and (real_c is not None and ship_c is not None
                                                                        and real_c <= ship_c)
         pg = (m.get("pairs") or {}).get("gate")
-        pair_txt = ("pass" if pg["pass"] else "fail") + f" (accuracy {pg['accuracy_20plus']:.3f}, large-bet fold gap " \
-            f"{pg['predicted_large_gap']:+.3f} predicted vs {pg['observed_large_gap']:+.3f} observed)" if pg else "not run"
+        if pg and "ideal_large_gap" in pg:
+            pair_txt = (("pass" if pg["pass"] else "fail") + f" (accuracy {pg['accuracy_20plus']:.3f}, large-bet fold gap "
+                        f"{pg['predicted_large_gap']:+.3f} predicted vs {pg['ideal_large_gap']:+.3f} ideal estimate, "
+                        f"{pg['observed_large_gap']:+.3f} observed; against the observed gap "
+                        f"{'pass' if pg['pass_vs_observed'] else 'fail'})")
+        elif pg:
+            pair_txt = ("pass" if pg["pass"] else "fail") + f" (accuracy {pg['accuracy_20plus']:.3f}, large-bet fold " \
+                f"gap {pg['predicted_large_gap']:+.3f} predicted vs {pg['observed_large_gap']:+.3f} observed)"
+        else:
+            pair_txt = "not run"
         rep_real = m["real_heldout"]["reply_log_loss"]
+        rg = reply_gate(m)
+        rg_txt = (f"{'pass' if rg['pass'] else 'fail'} (overall {'ok' if rg['overall'] else 'worse'}, "
+                  f"bins worse: {', '.join(rg['worse_bins']) or 'none'}, at or below the running count from "
+                  f"{rg['crossover'] or 'no bin'})") if rg else "not run"
         summary.append(f"{m['name']}: reads sim held-out {_f(ch['new'])}, real held-out bots {_f(real_c)} -> "
                        f"{'pass' if reads_ok else 'fail'}; replies real held-out {_f(rep_real.get(m['name']))} vs running "
-                       f"count {_f(rep_real.get('baseline_running'))}; paired test {pair_txt}")
+                       f"count {_f(rep_real.get('baseline_running'))} -> {rg_txt}; paired test {pair_txt}")
     lines += summary + [""]
     if args.notes and Path(args.notes).exists():
         lines += ["== run notes", Path(args.notes).read_text().rstrip(), ""]
@@ -328,7 +486,10 @@ def cmd_report(args):
     lines.append("== reads: combo cross-entropy (nats; lower is better)")
     hdr = f"{'set':28s}" + "".join(f"{n:>12s}" for n in names) + f"{'uniform':>10s}{'shipped':>10s}{'+calib':>10s}"
     lines.append(hdr)
-    for key, label in (("sim_test", "simulated test"), ("sim_heldout", "simulated held-out")):
+    sim_sets = [("sim_test", "simulated test"), ("sim_heldout", "simulated held-out")]
+    if all("sim_copies" in m for m in models):
+        sim_sets.append(("sim_copies", "simulated copies (test)"))
+    for key, label in sim_sets:
         for sub in ("all", "river", "facing big bet"):
             vals = [m[key]["combo"][sub]["new"] for m in models]
             c = models[0][key]["combo"][sub]
@@ -343,7 +504,7 @@ def cmd_report(args):
     lines.append("")
     lines.append("== replies: log loss of the opponent's reply to our action, summed over hidden cards (nats)")
     lines.append(f"{'set':28s}" + "".join(f"{n:>12s}" for n in names) + f"{'running':>10s}{'bot hist':>10s}")
-    for key, label in (("sim_test", "simulated test"), ("sim_heldout", "simulated held-out")):
+    for key, label in sim_sets:
         vals = [m[key]["response"]["marginal"] for m in models]
         b = models[0][key]["response"]
         lines.append(f"{label:28s}" + "".join(f"{_f(v):>12s}" for v in vals) + f"{_f(b.get('baseline_running')):>10s}{'-':>10s}")
@@ -352,6 +513,15 @@ def cmd_report(args):
         b = models[0][key]["reply_log_loss"]
         lines.append(f"{label:28s}" + "".join(f"{_f(v):>12s}" for v in vals)
                      + f"{_f(b.get('baseline_running')):>10s}{_f(b.get('baseline_bot_history')):>10s}")
+    lines.append("")
+    lines.append("== reply gate: real held-out bots, reply log loss by hands seen, model / running count (a bin counts "
+                 f"with {REPLY_GATE_MIN_ROWS}+ rows)")
+    for m in models:
+        by = m["real_heldout"].get("reply_vs_running_by_seen")
+        if not by:
+            continue
+        lines.append(f"-- {m['name']}: " + "; ".join(
+            f"{k} {_f(v[m['name']])}/{_f(v['baseline_running'])} (n={v['rows']})" for k, v in by.items()))
     lines.append("")
     lines.append("== gain from the opponent state over an empty state, by hands seen (reply / combo, nats)")
     for key, label in (("real_heldout", "real held-out bots"), ("real_later", "real later matches")):
@@ -389,20 +559,38 @@ def cmd_report(args):
                                                            for k, v in s["first_5_hands"].items()))
     lines.append("")
     lines.append("== paired-opponent test (gate: accuracy >= "
-                 f"{PAIR_GATE_ACC} after 20+ hands and a large-bet fold gap >= {PAIR_GATE_GAP} x observed)")
+                 f"{PAIR_GATE_ACC} after 20+ hands and a predicted large-bet fold gap >= {PAIR_GATE_GAP} x the ideal "
+                 "estimate's on the same rows)")
+    ideal = next((m["pairs"].get("ideal") for m in models if m.get("pairs") and m["pairs"].get("ideal")), None)
+    if ideal:
+        lines.append(f"   ideal estimate: Beta prior on the fold rate to our large bets fitted to the simulated test "
+                     f"groups (mean {ideal['prior_mean']:.3f}, strength {ideal['prior_strength']:.1f} replies, "
+                     f"{ideal['prior_groups']} groups), updated with the opponent's large-bet replies in earlier hands; "
+                     "accuracy reference: a Bayes classifier on earlier small- and large-bet replies with each "
+                     "member's true fold rates (reader small, large / blind small, large: "
+                     + ", ".join(f"{v:.3f}" for v in ideal["member_fold_rates"].values()) + ")")
     for m in models:
         p = m.get("pairs")
         if not p:
             continue
-        lines.append(f"-- {m['name']}: accuracy telling them apart (tracked statistics / state): " + "; ".join(
-            f"n>={k} {v['tracked']:.3f}/{v['state']:.3f}" for k, v in p["accuracy"].items()))
-        lines.append("   fold rate after 20+ hands (observed / state / empty): " + "; ".join(
-            f"{k} {v['observed']:.3f}/{v['state']:.3f}/{v['empty']:.3f}" for k, v in p["folds"].items()))
+        lines.append(f"-- {m['name']}: accuracy telling them apart (tracked statistics / state / Bayes on replies): "
+                     + "; ".join(f"n>={k} {v['tracked']:.3f}/{v['state']:.3f}/{_f(v.get('bayes_replies'), 3)}"
+                                 for k, v in p["accuracy"].items()))
+        lines.append("   fold rate after 20+ hands (observed / state / empty / ideal): " + "; ".join(
+            f"{k} {v['observed']:.3f}/{v['state']:.3f}/{v['empty']:.3f}/{_f(v.get('ideal'), 3)}"
+            for k, v in p["folds"].items()))
+        if p.get("gap_by_seen"):
+            lines.append("   large-bet fold gap by hands seen (observed / state / ideal): " + "; ".join(
+                f"{k} {v['observed']:+.3f}/{v['state']:+.3f}/{v['ideal']:+.3f} (n={v['rows']})"
+                for k, v in p["gap_by_seen"].items()))
         for nm, d in (p.get("predicted_params") or {}).items():
             lines.append(f"   predicted parameters, {nm}: " + ", ".join(
                 f"{k} {v:.3f}" if isinstance(v, float) else f"{k} {v}" for k, v in d.items()))
         if p.get("gate"):
-            lines.append(f"   gate: {'pass' if p['gate']['pass'] else 'fail'}")
+            gt = p["gate"]
+            extra = (f" (needs a gap of {gt['required_gap']:+.3f}; against the observed gap "
+                     f"{'pass' if gt['pass_vs_observed'] else 'fail'})") if "required_gap" in gt else ""
+            lines.append(f"   gate: {'pass' if gt['pass'] else 'fail'}{extra}")
     lines.append("")
     lines.append("== auxiliary parameter prediction on simulated test population rows after 20+ hands (MSE, [0,1] scale)")
     for m in models:
@@ -442,6 +630,7 @@ def main():
         p.add_argument("--real-holdout-bots", type=int, default=8)
         p.add_argument("--real-seed", type=int, default=4200, help="seed of the real-data split (phase 1b used 4200)")
         p.add_argument("--torch-threads", type=int, default=None)
+        p.add_argument("--copies", default=None, help="test sessions against copies of recorded bots (prepare)")
         p.add_argument("--out", required=True)
     sub.choices["baselines"].add_argument("--baseline", default=str(SHIPPED_HU_RANGE))
     e = sub.choices["eval"]

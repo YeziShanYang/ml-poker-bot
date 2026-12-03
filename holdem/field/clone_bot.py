@@ -130,11 +130,12 @@ def pair_kind(hole, board):
     return 0, int(first), int(second), int(weaker), 0
 
 
-def features(o, start_bb, hand_number, equity, pre_eq):
+def features(o, start_bb, hand_number, equity, pre_eq, strength=None):
     """(numeric features, starting-hand class, betting history) for the player to act in `o`.
 
     `equity`: against one random hand on this board (ignored preflop); `pre_eq`: preflop
-    equity against a random hand by class (tables.npz)."""
+    equity against a random hand by class (tables.npz); `strength`: `strength_percentile`
+    of the holding when already known (computed here otherwise)."""
     v = np.zeros(N_NUM, dtype=np.float32)
     hole, board = list(o.hole), list(o.board)
     me = o.seat
@@ -145,7 +146,7 @@ def features(o, start_bb, hand_number, equity, pre_eq):
     pe = float(pre_eq[cls])
     v[5] = pe
     if board:
-        pct, value = strength_percentile(hole, board)
+        pct, value = strength if strength is not None else strength_percentile(hole, board)
         v[EQ_COL] = equity
         v[7] = pct
         v[8 + E.category(value)] = 1  # 9 categories: 8..16
@@ -291,3 +292,80 @@ class CloneBot(Bot):
             total = int(round(o.current_bet + f * (o.pot + o.to_call)))
             return Action.raise_to(max(int(o.min_raise), min(int(o.max_raise), total)))
         return Action.check() if "check" in o.valid else Action.call()
+
+
+# ----------------------------------------------------------------------------- simulated sessions
+
+SIM_MODEL_ENV = "CLONE_BOT_MODEL"            # path of the copy network `make` loads
+SIM_POPULATION_ENV = "CLONE_BOT_POPULATION"  # share of seats that play the population vector
+SIM_POPULATION_SHARE = 0.15
+_SIM_MODELS = {}
+
+
+class SimCloneBot(CloneBot):
+    """A copy for simulated training sessions (`make`). Plays like CloneBot, except that the
+    Monte Carlo equity input comes from a random stream fixed by the seed, hole cards and
+    board, and is cached with the hand-strength input under that key. Deep copies share the
+    network and the cache: `selfplay.counterfactual_replies` asks a deep copy of the bot how
+    it would answer each action we could take, and those answers compute the equity once per
+    decision instead of once per action. Since the equity never draws from the bot's own
+    stream, asking copies leaves the live bot's choices unchanged."""
+
+    def __init__(self, model, key=None, seed=0):
+        super().__init__(model, key, seed)
+        self._cache = {}
+        self._eq_seed = int(seed) & 0x7FFFFFFF
+
+    def __deepcopy__(self, memo):
+        import copy
+        new = object.__new__(type(self))
+        memo[id(self)] = new
+        for k, v in self.__dict__.items():
+            setattr(new, k, v if k in ("model", "_cache") else copy.deepcopy(v, memo))
+        return new
+
+    def _inputs(self, o):
+        key = (tuple(o.hole), tuple(o.board))
+        hit = self._cache.get(key)
+        if hit is None:
+            if len(self._cache) > 64:
+                self._cache.clear()
+            rng = np.random.default_rng([self._eq_seed, *map(int, o.hole), *map(int, o.board)])
+            eq = E.equity_vs_random(o.hole, o.board, 1, EQUITY_SAMPLES, rng) if o.board else 0.0
+            hit = self._cache[key] = (eq, strength_percentile(list(o.hole), list(o.board)) if o.board else None)
+        return hit
+
+    def decide(self, state):
+        o = observe(state, 0)
+        eq, sp = self._inputs(o)
+        num, cls, hist = features(o, self.start_bb or o.bb, self.hand_number, eq, self.model.pre_eq, strength=sp)
+        logits = self.model.logits(num[None], [cls], hist[None], [self.bot])[0]
+        p = masked_probs(logits, legal(o))
+        return self.action(o, int(self.rng.choice(N_CLASSES, p=p)))
+
+
+def sim_model(path=None):
+    """The copy network at `path` (default $CLONE_BOT_MODEL), loaded once per process."""
+    import os
+    from pathlib import Path
+    path = str(path or os.environ.get(SIM_MODEL_ENV, ""))
+    if not path:
+        raise RuntimeError(f"set {SIM_MODEL_ENV} to a copy network (chipzen_clone.py train)")
+    if path not in _SIM_MODELS:
+        _SIM_MODELS[path] = CloneModel(path, Path(__file__).resolve().parents[1] / "bot" / "models" / "tables.npz")
+    return _SIM_MODELS[path]
+
+
+def make(seed=0):
+    """A simulated-session copy (`field.styles.make("x:clone_bot")`): a uniformly drawn bot
+    with its own vector in $CLONE_BOT_MODEL, or the population vector on a
+    $CLONE_BOT_POPULATION share of seats (default 0.15)."""
+    import os
+    model = sim_model()
+    rng = np.random.default_rng([seed, 9301])
+    share = float(os.environ.get(SIM_POPULATION_ENV, SIM_POPULATION_SHARE))
+    if not model.bots or rng.random() < share:
+        key = POPULATION
+    else:
+        key = model.bots[int(rng.integers(len(model.bots)))]
+    return SimCloneBot(model, key, seed)

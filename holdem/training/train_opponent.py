@@ -97,9 +97,17 @@ EXTRA_MIX_KEYS = ("counterfactual", "pop_mixed", "session_hands", "rebuy")
 # on Chipzen's schedule; fewer tables per worker so each runs longer within its share.
 LONG_MIX = dict(TRAIN_MIX, freezeout=0.3, tables=24, session_hands=(150, 450), rebuy=True)
 LONG_HELD_OUT_MIX = dict(HELD_OUT_MIX, freezeout=0.3, tables=24, session_hands=(150, 450), rebuy=True)
+# Copies of recorded Chipzen bots (phase 1d): every session's opponent is a copy from the
+# network at $CLONE_BOT_MODEL (`field/clone_bot.make`: a uniformly drawn copied bot, or the
+# population vector on 15% of seats), in the long-session format; the copies answer every
+# action we could take like the other rule bots. `--extra-data` mixes such data into a
+# training set at a chosen share.
+COPIES_MIX = dict(LONG_MIX, p_self=0.0, p_pool=0.0, agent_bots="clone_bot", agent_share=1.0, style_share=0.0,
+                  pop_mixed=0.0)
 N_FOLD_SIZES = 5  # our actions 2-6: raise 0.33, 0.75, 1.25 pot, all in, 2x pot
 HAND_KEYS = ("session", "observer", "target_seat", "hand_number", "cards", "numeric", "actions", "valid", "shown")
 SEEN_BINS = (0, 1, 2, 5, 10, 20, 30, 50, 100, 200)
+REPLY_GATE_BINS = ((0, 5), (5, 20), (20, 50), (50, 100), (100, 200), (200, 10**6))  # hands seen
 BUCKET_WEIGHT = 0.3
 N_BUCKETS = 7
 
@@ -151,6 +159,63 @@ def load(path):
     return rows, hands
 
 
+def split_sessions(sessions, seed, val=0.1, test=0.1):
+    """(validation sessions, test sessions) of the unique session ids `sessions`, as
+    `Groups.split` assigns them."""
+    perm = np.random.default_rng(seed).permutation(np.unique(sessions))
+    n_val, n_test = int(len(perm) * val), int(len(perm) * test)
+    return set(perm[:n_val].tolist()), set(perm[n_val:n_val + n_test].tolist())
+
+
+def drop_test_sessions(rows, hands, seed):
+    """`rows`, `hands` without the sessions `Groups(rows, hands).split(seed)` puts in test
+    (what `opponent_compare.py prepare --seed` writes as the evaluation file)."""
+    _, test = split_sessions(np.concatenate([rows["session"], hands["session"]]), seed)
+    t = np.array(sorted(test), dtype=rows["session"].dtype)
+    rk, hk = ~np.isin(rows["session"], t), ~np.isin(hands["session"], t)
+    return {k: v[rk] for k, v in rows.items()}, {k: v[hk] for k, v in hands.items()}
+
+
+def _session_subset(row_sessions, target_rows, rng):
+    """Whole sessions in random order until their rows reach `target_rows`."""
+    uniq, counts = np.unique(row_sessions, return_counts=True)
+    order = rng.permutation(len(uniq))
+    take = order[:int(np.searchsorted(np.cumsum(counts[order]), target_rows) + 1)]
+    return uniq[take]
+
+
+def merge_share(base, extra, share, seed):
+    """Base data and extra data ((rows, hands) each) mixed so the extra rows are `share` of
+    the result: all of the scarcer side and whole sessions of the other. Extra session ids
+    that collide with base ones are renumbered. Returns (rows, hands, summary)."""
+    (br, bh), (xr, xh) = base, extra
+    rng = np.random.default_rng([seed, 77])
+    nb, nx = len(br["session"]), len(xr["session"])
+    if nx / max(1, nb + nx) > share:
+        keep_x = _session_subset(xr["session"], share / (1 - share) * nb, rng)
+        xr_k, xh_k = np.isin(xr["session"], keep_x), np.isin(xh["session"], keep_x)
+        br_k, bh_k = np.ones(nb, bool), np.ones(len(bh["session"]), bool)
+    else:
+        keep_b = _session_subset(br["session"], (1 - share) / share * nx, rng)
+        br_k, bh_k = np.isin(br["session"], keep_b), np.isin(bh["session"], keep_b)
+        xr_k, xh_k = np.ones(nx, bool), np.ones(len(xh["session"]), bool)
+    xs_r, xs_h = xr["session"][xr_k].astype(np.int64), xh["session"][xh_k].astype(np.int64)
+    if np.isin(np.unique(xs_r), br["session"]).any() or np.isin(np.unique(xs_h), bh["session"]).any():
+        top = int(max(br["session"].max(), bh["session"].max())) + 1
+        uniq, inv_r = np.unique(xs_r, return_inverse=True)
+        xs_r = top + inv_r
+        xs_h = top + np.searchsorted(uniq, xs_h)
+    keys_r = [k for k in br if k in xr]
+    keys_h = [k for k in bh if k in xh]
+    dropped = sorted((set(br) ^ set(xr)) | (set(bh) ^ set(xh)))
+    rows = {k: np.concatenate([br[k][br_k], xs_r if k == "session" else xr[k][xr_k]]) for k in keys_r}
+    hands = {k: np.concatenate([bh[k][bh_k], xs_h if k == "session" else xh[k][xh_k]]) for k in keys_h}
+    summary = {"share": share, "base_rows": int(br_k.sum()), "extra_rows": int(xr_k.sum()),
+               "base_sessions": int(len(np.unique(br["session"][br_k]))),
+               "extra_sessions": int(len(np.unique(xs_r))), "dropped_keys": dropped}
+    return rows, hands, summary
+
+
 class Groups:
     """Rows and hand records indexed by (session, observer, target)."""
 
@@ -183,11 +248,8 @@ class Groups:
         self.name_of[self.row_group] = rows["opp_name"]
 
     def split(self, seed, val=0.1, test=0.1):
-        sessions = np.unique(self.session_of)
-        rng = np.random.default_rng(seed)
-        perm = rng.permutation(sessions)
-        n_val, n_test = int(len(perm) * val), int(len(perm) * test)
-        part = {"val": set(perm[:n_val]), "test": set(perm[n_val:n_val + n_test])}
+        v, t = split_sessions(self.session_of, seed, val, test)
+        part = {"val": v, "test": t}
         out = {"train": [], "val": [], "test": []}
         for g in range(self.n):
             s = self.session_of[g]
@@ -1063,6 +1125,18 @@ def real_summary(RG, info, evs, old, base, base_bot):
         m = resp & ~np.isnan(b_bot)
         rep_["baseline_bot_history"] = float(b_bot[m].mean())
     out["reply_log_loss"] = rep_
+    if b_run is not None:  # the reply gate: model against the running count, by hands seen
+        m = resp & ~np.isnan(b_run)
+        seen_n = ev0["seen"].astype(int)
+        by = {}
+        for lo, hi in REPLY_GATE_BINS:
+            mm = m & (seen_n >= lo) & (seen_n < hi)
+            if mm.sum() < 30:
+                continue
+            by[f"{lo}-{hi - 1}" if hi < 10**6 else f"{lo}+"] = {
+                "rows": int(mm.sum()), "baseline_running": float(b_run[mm].mean()),
+                **{k: float(np.nanmean(ev["resp_marg"][mm])) for k, ev in evs.items()}}
+        out["reply_vs_running_by_seen"] = by
     bet = resp & np.isin(R["our_action"][rows], [2, 3, 4, 5, 6])
     yfold = (R["response"][rows] == 0).astype(float)
     out["fold_on_our_bets"] = {"rows": int(bet.sum()), "observed": float(yfold[bet].mean()) if bet.any() else None}
@@ -1393,7 +1467,14 @@ def main():
     ap.add_argument("--pool", choices=("mean", "attn"), default="mean", help="how earlier hands form the state")
     ap.add_argument("--aux-weight", type=float, default=0.0,
                     help="weight of the auxiliary loss predicting the opponent's parameters and fold rates")
-    ap.add_argument("--mix", choices=("v1b", "long"), default="v1b", help="simulated data mix for generation")
+    ap.add_argument("--mix", choices=("v1b", "long", "copies"), default="v1b",
+                    help="simulated data mix for generation (copies: every opponent a copy, see COPIES_MIX)")
+    ap.add_argument("--drop-test", action="store_true",
+                    help="remove the test sessions of --data and --extra-data (the evaluation files of "
+                         "opponent_compare.py prepare with the same --seed) before training")
+    ap.add_argument("--extra-data", default=None, help="a second data_train.npz mixed in at --extra-share")
+    ap.add_argument("--extra-share", type=float, default=0.3, help="share of training rows from --extra-data")
+    ap.add_argument("--test-share", type=float, default=0.1, help="share of sessions in the test split")
     ap.add_argument("--deadline-a", type=float, default=None, help="unix time: stage A starts no epoch it cannot finish")
     ap.add_argument("--deadline-b", type=float, default=None, help="unix time: the same for stage B")
     ap.add_argument("--reuse-stage-b", action="store_true", help="load stage_b.pt from --out if it exists")
@@ -1404,7 +1485,8 @@ def main():
     args = ap.parse_args()
     if args.torch_threads:
         torch.set_num_threads(args.torch_threads)
-    train_mix, held_mix = (LONG_MIX, LONG_HELD_OUT_MIX) if args.mix == "long" else (TRAIN_MIX, HELD_OUT_MIX)
+    train_mix, held_mix = {"long": (LONG_MIX, LONG_HELD_OUT_MIX), "copies": (COPIES_MIX, LONG_HELD_OUT_MIX)}.get(
+        args.mix, (TRAIN_MIX, HELD_OUT_MIX))
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     meta = {"args": vars(args)}
@@ -1416,6 +1498,15 @@ def main():
         rows, hands = generate(args.policy, args.policy_range_model, POOL, args.decisions, args.workers,
                                args.seed, train_mix, args.chunks)
         save(out / "data_train.npz", rows, hands)
+    if args.drop_test:
+        rows, hands = drop_test_sessions(rows, hands, args.seed)
+    if args.extra_data:
+        xrows, xhands = load(args.extra_data)
+        if args.drop_test:
+            xrows, xhands = drop_test_sessions(xrows, xhands, args.seed)
+        rows, hands, meta["extra_data"] = merge_share((rows, hands), (xrows, xhands), args.extra_share, args.seed)
+        del xrows, xhands
+        print(f"mixed in {args.extra_data}: {meta['extra_data']}", flush=True)
     meta["train_data"] = {"rows": int(len(rows["session"])), "hand_records": int(len(hands["session"])),
                           "sessions": int(len(np.unique(rows["session"]))), "seconds": time.time() - t0}
     print(f"train data: {meta['train_data']}", flush=True)
@@ -1439,7 +1530,7 @@ def main():
     strength = tables().preflop[C.COMBO_CLASS.astype(np.int64), 0]
     device = torch.device(args.device)
     G = Groups(rows, hands)
-    splits = G.split(args.seed)
+    splits = G.split(args.seed, test=args.test_share)
     meta["splits"] = {k: {"groups": int(len(v)), "rows": int(sum(len(G.rows_of[g]) for g in v))}
                       for k, v in splits.items()}
     print(f"splits: {meta['splits']}", flush=True)
@@ -1498,7 +1589,8 @@ def main():
         return
 
     reports = []
-    for name, data_g, groups, train_groups in (("test sessions", G, splits["test"], splits["train"]),) + (
+    for name, data_g, groups, train_groups in ((("test sessions", G, splits["test"], splits["train"]),)
+                                               if len(splits["test"]) else ()) + (
             (("held-out opponents", Groups(hrows, hhands), None, None),) if hrows is not None else ()):
         if groups is None:
             groups = np.arange(data_g.n)
