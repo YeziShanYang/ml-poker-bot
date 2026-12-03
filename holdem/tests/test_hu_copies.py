@@ -110,12 +110,12 @@ def test_report_scores_held_out_copies_against_v6(tmp_path, monkeypatch):
         _mr_file(run / "eval" / f"conf_{tag}_ref.json", {"rival": [0.55] * 4, "phh": [0.6] * 4}, seeds)
     pp = R.merged([run / "eval" / "dev_ck0010_copies.json", run / "eval" / "dev_ck0010_ref.json"])
     assert abs(R.selection_score(pp, ["clone:a", "clone:b"]) - (0.8 + 0.8 + 0.5) / 3) < 1e-9
-    monkeypatch.setattr("sys.argv", ["x", str(run), "--out", str(run / "report.md"), "--thresholds", "60,75"])
+    monkeypatch.setattr("sys.argv", ["x", str(run), "--out", str(run / "report.md"), "--thresholds", "55,65"])
     R.main()
     text = (run / "report.md").read_text()
     assert "| A |" in text and "(population copy)" in text and "| C |" in text
-    assert "held-out copies above 75%" in text
-    row = next(line for line in text.splitlines() if line.startswith("| held-out copies above 75%"))
-    assert row.split("|")[2].strip() == "0" and row.split("|")[3].strip() == "1"  # v6 none, ck0010 one (A at 80%)
+    assert "held-out copies above 55%" in text
+    row = next(line for line in text.splitlines() if line.startswith("| held-out copies above 65%"))
+    assert row.split("|")[2].strip() == "0" and row.split("|")[3].strip() == "2"  # v6 none, ck0010 both
     mean = next(line for line in text.splitlines() if line.startswith("| **mean, held-out copies**"))
     assert "+30.0" in mean
