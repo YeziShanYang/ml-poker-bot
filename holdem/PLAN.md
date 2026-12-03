@@ -91,13 +91,19 @@ Training setup
 - [ ] Corrected heads-up control run: depth-aware CFR opponents, Chipzen's blind levels in
   the evaluation, the same read inputs in training and play (equity deals and the 4-bet
   prior), and no `exploit_bot`. It is the baseline for testing new inputs.
-- [ ] Opponents fitted to recorded Chipzen play, heads-up first. The recorded top-bot matches
-  show every hole card, so each bot's decisions can be fitted directly: one network
-  conditioned on a per-bot vector, trained to predict each bot's action from its cards and
-  the situation, with some bots held out for scoring. Weight bots so that those playing
-  thousands of matches among themselves do not dominate. The fits supply realistic
-  tendencies for training and a held-out test closer to the live field; strength still
-  comes from self-play and CFR.
+- [x] Heads-up copies of recorded Chipzen bots (2026-12-02, `training/chipzen_clone.py`,
+  `field/clone_bot.py`). The recorded top-bot matches show every hole card, so one network
+  with a vector per bot learns each bot's action from its cards and the situation. On each
+  bot's latest matches the copies predict decisions far better than the bot's frequency
+  table, more data still helps, and most of these bots play close to fixed rules. About
+  half the copies match every style statistic of the real bot. v6 heads-up beats all ten of
+  the best copies, and the copies keep part of the bots' relative strength.
+- [ ] Use the copies in heads-up training and as a held-out test. Weight bots so that those
+  playing thousands of matches among themselves do not dominate, and keep the copies a
+  moderate share of seats: they supply realistic tendencies, while strength still comes from
+  self-play and CFR. Score new policies against copies of bots held out of the training mix.
+- [ ] Six-max copies, once the heads-up use shows a gain. The recorded set has about 300
+  six-max matches.
 - [ ] All-in rule retest. Training with the all-in offered only near the largest regular size
   or at short stacks halved all-ins without hurting results, but the run it was tested in lost
   to v3 for other reasons. Retest inside a run that does not degrade.
