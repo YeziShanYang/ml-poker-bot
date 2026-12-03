@@ -26,6 +26,7 @@ ema is the moving average of the learner's training bb/100 against that bot; wit
 import argparse
 import json
 import multiprocessing as mp
+import os
 import sys
 import time
 from pathlib import Path
@@ -220,6 +221,15 @@ def add_rollout_args(ap):
     ap.add_argument("--end-at-heads-up", action="store_true",
                     help="3-6 seat sessions end when two players are left (6-max training: the heads-up "
                          "policy plays from there)")
+    ap.add_argument("--equity-samples", type=int, default=0,
+                    help="Monte Carlo deals behind policy seats' equity features and range read (0: 64, "
+                         "nlhe.features.EQUITY_SAMPLES; the live bot uses 8000)")
+    ap.add_argument("--raise-prior", action="store_true",
+                    help="policy seats' reads of deep preflop 4-bets get the live bot's tight prior "
+                         "(nlhe.raise_prior)")
+    ap.add_argument("--clone-model", default=None,
+                    help="copy network (training/chipzen_clone.py) for clone:<bot key> agent bots "
+                         "(sets $CLONE_MODEL for the workers)")
 
 
 def draw_pool(rng, pool, anchors, anchor_picks, n=4):
@@ -316,7 +326,24 @@ def rollout_cfg(args, range_bytes=None, phh_bytes=None, field_weights=None, pop_
             "freezeout": args.freezeout, "freezeout_level_hands": args.freezeout_level_hands,
             "agent_bots": agent_bots, "agent_share": args.agent_share,
             "style_share": args.style_share, "end_at_heads_up": args.end_at_heads_up,
-            "reward_unit": getattr(args, "reward_unit", "bb"), "cross_hand": getattr(args, "cross_hand", False)}
+            "reward_unit": getattr(args, "reward_unit", "bb"), "cross_hand": getattr(args, "cross_hand", False),
+            "equity_samples": getattr(args, "equity_samples", 0) or None,
+            "raise_prior": getattr(args, "raise_prior", False)}
+
+
+def check_clone_bots(agent_bots, clone_model=None):
+    """Point the rollout workers at `clone_model` ($CLONE_MODEL) and check that every clone:<key>
+    agent bot has a vector in it, so a typo fails here rather than in a worker."""
+    import os
+    names = [k for k in agent_bots or {} if k.startswith("clone:")]
+    if clone_model:
+        os.environ["CLONE_MODEL"] = str(Path(clone_model).resolve())
+    if names:
+        from field.styles import clone_key, clone_model as load_clone_model
+        model = load_clone_model()
+        for name in names:
+            clone_key(model, name)
+    return names
 
 
 def saved_allin_rule(path):
@@ -513,6 +540,10 @@ def main():
     phh_bytes = Path(args.phh_model).read_bytes() if args.phh_model else None
     pop_weights = parse_weights(args.pop_weights)
     agent_bots = parse_weights(args.agent_bots)
+    clones = check_clone_bots(agent_bots, args.clone_model)
+    if clones:
+        print(f"{len(clones)} copied bots among the agent bots, network {os.environ.get('CLONE_MODEL', 'default')}",
+              flush=True)
     if (args.balance_hands or args.adaptive_bots) and args.population:
         from field.population import DEFAULT_WEIGHTS
         pop_weights = dict(DEFAULT_WEIGHTS, **(pop_weights or {}))  # archetypes left out keep their default

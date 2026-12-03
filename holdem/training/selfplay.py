@@ -24,8 +24,10 @@ calls, but the checkpoint behind them is redrawn each call. Session types:
          is a past checkpoint with probability `mix_pool`, so one table mixes regulars,
          weak players and earlier policies. With `agent_bots`, a share `agent_share`
          of those rule-bot seats are bots from the named modules in `field/` instead
-         (each with `make(seed=...)`). The independent rival and the bots modeled on
-         the Chipzen field are not used here; they are kept for evaluation.
+         (each with `make(seed=...)`), or copies of recorded Chipzen bots named
+         `clone:<bot key>` (`field.styles.make`, network from $CLONE_MODEL). The
+         independent rival and the bots modeled on the Chipzen field are not used here;
+         they are kept for evaluation.
 
 Rule bots get the hooks the evaluation harness sends (match start with their seat,
 round start, round result), so they track the table the same way in both.
@@ -60,6 +62,12 @@ the target's reply to it when the reply comes next on the same street (in the
 seven-action abstraction, -1 otherwise), and every finished hand adds one record per
 learner and opponent (`nlhe.opponent_model.hand_record`), the data for
 `training/train_opponent.py`.
+
+Policy seats compute their equity features and range-read pot share from `equity_samples`
+Monte Carlo deals (default `nlhe.features.EQUITY_SAMPLES`, 64; the live bot uses more), and with
+`raise_prior` their reads of deep preflop 4-bets get the tight prior the live bot blends in
+(`nlhe.raise_prior`, from the session tracker's 4-bet counts), so training sees the inputs the
+deployed bot computes.
 
 Rewards are chips won in the hand, in big blinds / REWARD_SCALE. In heads-up hands
 that end in an all-in before the river, the realized runout is replaced by its
@@ -162,10 +170,13 @@ DEFAULT_CFG = {
     "pop_mixed": 0.0,  # with population: share of population bots with independently drawn parameters
     "rebuy": False,  # a session that is not a freezeout restores its starting stacks when a player busts,
                      # so the same players keep playing (long histories against one opponent)
+    "equity_samples": None,  # deals behind policy seats' equity features and read; None: F.EQUITY_SAMPLES
+    "raise_prior": False,  # blend the live bot's 4-bet prior into policy seats' reads (nlhe.raise_prior)
 }
 DRAIN_PASSES = 200  # cross_hand: most passes spent at a call's end waiting for seats to act again
 REWARD_UNITS = ("bb", "base_bb")
 DIRECT_BOTS = ("rival", "znit", "zreg", "zstation")  # agent-bot names field.styles.make takes as they are
+CLONE_PREFIX = "clone:"  # agent-bot names of copied Chipzen bots, also taken as they are
 SEAT_HANDS = "seats:"  # store.stats key prefix: hands dealt to each named rule-bot seat
 FREEZEOUT_DEPTH_BB, FREEZEOUT_SIGMA, FREEZEOUT_RANGE_BB = 100.0, 0.25, (50.0, 200.0)
 FREEZEOUT_MAX_HANDS = 1500  # a safety cap; Chipzen's levels end most matches far sooner
@@ -541,8 +552,9 @@ class Session:
                 names_w = list(bots.items()) if isinstance(bots, dict) else [(b, 1.0) for b in bots]
                 w = np.array([x for _, x in names_w], dtype=float)
                 name = names_w[int(rng.choice(len(names_w), p=w / w.sum()))][0]
-                # the rival and the Chipzen-like bots are not field/ modules with make()
-                self.agents.append(("B", make(name if name in DIRECT_BOTS else f"x:{name}", seed * 31 + s)))
+                # the rival, the Chipzen-like bots and the copies are not field/ modules with make()
+                direct = name in DIRECT_BOTS or name.startswith(CLONE_PREFIX)
+                self.agents.append(("B", make(name if direct else f"x:{name}", seed * 31 + s)))
                 self.names.append(name)
             elif cfg.get("population") and rng.random() < cfg.get("style_share", 0.0):
                 name = FIELD_NAMES[int(rng.choice(len(FIELD_NAMES), p=p_field)) if weights
@@ -949,6 +961,17 @@ TRANSFORMER_INPUTS = ("cards", "numeric", "actions", "action_valid")
 QUERY_INPUTS = ("board", "pub", "actions", "action_valid", "hand_cards", "hand_feats")
 
 
+def prior_adjuster(trackers):
+    """`read_batch`'s `adjust` for the live bot's 4-bet prior: `trackers` maps id(obs) to the
+    tracker of that decision's session, whose 4-bet counts set the prior's weight
+    (`TransformerBot._prior`)."""
+    from nlhe.raise_prior import blend
+
+    def adjust(o, seat, p):
+        return blend(o, seat, p, *trackers[id(o)].fourbets(seat))[0]
+    return adjust
+
+
 def allin_rule_masks(model, obs_rows, masks):
     """`masks` (legal masks, one row per decision in `obs_rows`) with `model`'s all-in rule
     applied, as `nlhe.policy.Policy.action_mask` does at deployment; unchanged for a model
@@ -1049,7 +1072,8 @@ def rollout(job):
             gs = GameState.from_turn_request(hand.request(seat), your_seat=seat,
                                              dealer_seat=hand.dealer)
             obs.append(observe(gs, sess.bb))
-        eq = F.equity_batch([F.equity_request(o) for o in obs], tables(), rng)
+        samples = int(cfg.get("equity_samples") or F.EQUITY_SAMPLES)
+        eq = F.equity_batch([F.equity_request(o) for o in obs], tables(), rng, samples=samples)
         # Every policy seat gets the mean tendencies and per-seat rows from its own point of
         # view; only learner seats have a degraded view (pool seats have no entry in sess.views).
         views = [learner_view(sess.tracker, o, sess.views.get(sess.hand.actor)) for o, sess in zip(obs, pending)]
@@ -1069,7 +1093,8 @@ def rollout(job):
                     sess.memory = MatchMemory(tables().preflop)
                 cal = sess.calibrators.setdefault(sess.hand.actor, ReadCalibrator())
                 items.append((obs[j], enc[j], sess.memory.tokens, cal))
-            results = read_batch(model_r, items, rng)
+            adjust = prior_adjuster({id(obs[j]): pending[j].tracker for j in users}) if cfg.get("raise_prior") else None
+            results = read_batch(model_r, items, rng, adjust=adjust, samples=samples)
             for j, (ranges, read) in zip(users, results):
                 if read is not None:
                     F.set_read(enc[j][1], enc[j][1][27], read)

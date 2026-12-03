@@ -21,6 +21,8 @@ Subcommands, in pipeline order (each writes into the run folder `--out`):
              levels -> play.json
     robin    round robin among the best copies, against their Chipzen ratings -> robin.json
     report   report.txt (bot names read from the manifest at run time)
+    split    usable copies divided into training opponents and held-out test opponents for
+             policy training (`split_copies`) -> --split-out (default split.json)
 
 Splits: each bot's latest 20% of matches are its test matches (bots with 5+ matches); a few
 whole target bots are held out (`HOLDOUT`), so their decisions test the population vector;
@@ -34,6 +36,8 @@ whole target bots are held out (`HOLDOUT`), so their decisions test the populati
     python -I holdem/training/chipzen_clone.py play --out runs/chipzen_clone --models <dir>
     python -I holdem/training/chipzen_clone.py robin --out runs/chipzen_clone --ratings ratings.json
     python -I holdem/training/chipzen_clone.py report <replays> --out runs/chipzen_clone
+    python -I holdem/training/chipzen_clone.py split <replays> --out runs/chipzen_clone \
+        --force-meta runs/opp1c/M/train_meta.json --n-heldout 11
 """
 
 import argparse
@@ -845,9 +849,65 @@ def report(args):
     print("\n".join(L[:20]))
 
 
+# ----------------------------------------------------------------------------- split
+
+def _alternate(keys, ratings, k):
+    """Up to `k` of `keys`, every other one down the rating order (highest first; unrated last),
+    then the skipped ones in order if alternating leaves too few."""
+    order = sorted(keys, key=lambda x: (-ratings.get(x, -math.inf), x))
+    picked = order[0::2][:k]
+    return picked + [x for x in order if x not in picked][:k - len(picked)]
+
+
+def split_copies(usable, ratings, best, forced, n_heldout):
+    """Divide the usable copies into policy-training opponents and held-out test opponents.
+
+    Held out: every usable copy in `forced` (bots another model already holds out), then enough
+    of the `best` copies (those the reference policy was tested against), alternating down the
+    rating order, to hold out half of them, then the other usable copies the same way until
+    `n_heldout` are held out. Training: the remaining usable copies. Alternating keeps the two
+    groups alike in strength."""
+    usable = list(usable)
+    held = [k for k in dict.fromkeys(forced) if k in usable]
+    best = [k for k in best if k in usable]
+    need = max(0, round(len(best) / 2) - sum(k in held for k in best))
+    held += _alternate([k for k in best if k not in held], ratings, need)
+    rest = [k for k in usable if k not in held and k not in best]
+    held += _alternate(rest, ratings, max(0, n_heldout - len(held)))
+    return {"heldout": held, "train": [k for k in usable if k not in held],
+            "forced_not_usable": [k for k in dict.fromkeys(forced) if k not in usable],
+            "best_tested": best}
+
+
+def split(args):
+    out = Path(args.out)
+    manifest = json.loads((Path(args.replays) / "manifest.json").read_text())
+    names = {b: t["name"] for b, t in manifest["targets"].items()}
+    by_name = {v: k for k, v in names.items()}
+    fid = json.loads((out / "fidelity.json").read_text())["per_bot"]
+    st = json.loads((out / "stats.json").read_text()) if (out / "stats.json").exists() else None
+    usable = [k for k, r in fid.items() if r["target"] and r["own_vector"] and verdict(r, st)[0]]
+    ratings = json.loads(Path(args.ratings or out / "ratings.json").read_text())
+    played = json.loads((out / "play.json").read_text())["summary"] if (out / "play.json").exists() else {}
+    best = [k for k in played if k != POPULATION]
+    forced = []
+    if args.force_meta:  # the held-out real bots of an opponent-model run (train_opponent.py meta)
+        forced = [by_name.get(n, n) for n in json.loads(Path(args.force_meta).read_text())["real"]["heldout_bots"]]
+    res = split_copies(usable, ratings, best, forced, args.n_heldout)
+    res.update(names={k: names.get(k, k) for k in usable + res["forced_not_usable"]},
+               ratings={k: ratings.get(k) for k in usable}, model=str(out / "clone.npz"),
+               rule="held out: usable copies of the forced bots, then half the tested best copies and the "
+                    "rest of the target count alternating down the rating order; training: the other usable "
+                    "copies; the population copy and copies that are not usable are in neither group")
+    dest = Path(args.split_out or out / "split.json")
+    dest.write_text(json.dumps(res, indent=1))
+    print(f"split: {len(res['heldout'])} held out, {len(res['train'])} training copies; forced but not usable: "
+          f"{len(res['forced_not_usable'])} -> {dest}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("build", "train", "fidelity", "stats", "play", "robin", "report"))
+    ap.add_argument("command", choices=("build", "train", "fidelity", "stats", "play", "robin", "report", "split"))
     ap.add_argument("replays", nargs="?")
     ap.add_argument("--out", required=True)
     ap.add_argument("--workers", type=int, default=8)
@@ -868,9 +928,13 @@ def main():
     ap.add_argument("--clones", type=int, default=10)
     ap.add_argument("--pairs", type=int, default=300)
     ap.add_argument("--ratings", default=None)
+    ap.add_argument("--force-meta", default=None,
+                    help="split: hold out the real held-out bots of this opponent-model run (train_meta.json)")
+    ap.add_argument("--n-heldout", type=int, default=11, help="split: copies to hold out")
+    ap.add_argument("--split-out", default=None, help="split: output file (default <out>/split.json)")
     args = ap.parse_args()
     {"build": build, "train": train, "fidelity": fidelity, "stats": stats, "play": play, "robin": robin,
-     "report": report}[args.command](args)
+     "report": report, "split": split}[args.command](args)
 
 
 if __name__ == "__main__":

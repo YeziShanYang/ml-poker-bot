@@ -4,9 +4,16 @@ The field mixes the Chipzen SDK's own example bots (which new entrants copy) wit
 equity-threshold bots in common styles. Every style bot estimates its pot share
 against as many uniformly random hands as there are opponents still in the hand,
 then applies its thresholds; randomness comes from a seeded `random.Random`.
+
+`make("clone:<bot key>")` builds a copy of a recorded Chipzen bot (`field/clone_bot.py`) from
+the copy network named by $CLONE_MODEL (default `training/runs/chipzen_clone/clone.npz`);
+`clone:pop` plays the population vector. A key the network has no vector for is an error,
+not a silent fall back to the population.
 """
 
+import os
 import random
+from pathlib import Path
 
 import numpy as np
 from chipzen import Action, Bot
@@ -127,8 +134,40 @@ def sdk_bots():
             "check_fold": CheckFoldBot}
 
 
+HOLDEM = Path(__file__).resolve().parents[1]
+DEFAULT_CLONE_MODEL = HOLDEM / "training" / "runs" / "chipzen_clone" / "clone.npz"
+CLONE_PREFIX = "clone:"
+CLONE_POPULATION = "pop"  # clone:pop plays the population vector
+_CLONE_MODELS = {}
+
+
+def clone_model(path=None):
+    """The copy network at `path` (default $CLONE_MODEL, else DEFAULT_CLONE_MODEL), loaded once
+    per process."""
+    path = str(path or os.environ.get("CLONE_MODEL") or DEFAULT_CLONE_MODEL)
+    if path not in _CLONE_MODELS:
+        from field.clone_bot import CloneModel
+        _CLONE_MODELS[path] = CloneModel(path, HOLDEM / "bot" / "models" / "tables.npz")
+    return _CLONE_MODELS[path]
+
+
+def clone_key(model, name):
+    """The copy network's bot key for a `clone:<key>` name; raises for a key it has no vector for."""
+    from field.clone_bot import POPULATION
+    key = name[len(CLONE_PREFIX):]
+    if key == CLONE_POPULATION:
+        return POPULATION
+    if key not in model.index:
+        raise ValueError(f"the copy network has no bot {key!r}")
+    return key
+
+
 def make(name, seed=0):
     """A fresh field bot by name."""
+    if name.startswith(CLONE_PREFIX):  # a copy of a recorded Chipzen bot (field/clone_bot.py)
+        from field.clone_bot import CloneBot
+        model = clone_model()
+        return CloneBot(model, clone_key(model, name), seed=seed)
     if name in STYLES:
         return StyleBot(name, seed=seed)
     if name == "rival":
