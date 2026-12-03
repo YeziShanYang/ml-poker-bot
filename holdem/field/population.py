@@ -156,6 +156,35 @@ def sample_mixed_params(rng, weights=None):
     return Params(**out)
 
 
+PARAM_NAMES = tuple(RANGES["reg"])
+
+
+def _param_bounds():
+    lo, hi = {}, {}
+    for name in PARAM_NAMES:
+        specs = [RANGES[a][name] for a in ARCHETYPES]
+        if isinstance(specs[0], float):
+            lo[name], hi[name] = 0.0, 1.0
+        else:
+            lo[name] = min(s[0] for s in specs)
+            hi[name] = max(s[1] for s in specs)
+    return lo, hi
+
+
+PARAM_LOW, PARAM_HIGH = _param_bounds()
+
+
+def param_vector(p):
+    """`Params` as a vector in [0, 1]: each parameter scaled by its range over all
+    archetypes, booleans as 0 or 1 (order: PARAM_NAMES)."""
+    out = np.zeros(len(PARAM_NAMES), dtype=np.float32)
+    for i, name in enumerate(PARAM_NAMES):
+        v = float(getattr(p, name))
+        lo, hi = PARAM_LOW[name], PARAM_HIGH[name]
+        out[i] = (v - lo) / (hi - lo) if hi > lo else 0.0
+    return np.clip(out, 0.0, 1.0)
+
+
 def sample_archetype(rng, weights=None):
     w = dict(DEFAULT_WEIGHTS, **(weights or {}))
     names = [a for a in ARCHETYPES if w.get(a, 0) > 0]

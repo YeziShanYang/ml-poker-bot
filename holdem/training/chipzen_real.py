@@ -211,7 +211,7 @@ def _row(view, observer, target, hand, shown, memory, tracker, rng, mi, bot):
             "_canon_h": canonical_combo_index(view.hole, view.board) if hero_known else None}
 
 
-def build(replay_dir, workers=8, seed=0):
+def build(replay_dir, workers=8, seed=0, max_matches=None):
     """All matches in `replay_dir` (with its manifest.json): (rows dict, hands dict, info)."""
     replay_dir = Path(replay_dir)
     manifest = json.loads((replay_dir / "manifest.json").read_text())
@@ -220,6 +220,8 @@ def build(replay_dir, workers=8, seed=0):
     bot_index = {b: i for i, b in enumerate(bot_ids)}
     matches = sorted((m for m, v in manifest["matches"].items() if v.get("seats") == 2),
                      key=lambda m: manifest["matches"][m].get("completed_at") or "")
+    if max_matches:
+        matches = matches[::max(1, len(matches) // max_matches)][:max_matches]
     jobs = []
     match_info = []
     for mi, m in enumerate(matches):
@@ -261,8 +263,9 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--max-matches", type=int, default=None, help="an evenly spaced subset (smoke tests)")
     args = ap.parse_args()
-    rows, hands, info = build(args.replays, args.workers, args.seed)
+    rows, hands, info = build(args.replays, args.workers, args.seed, args.max_matches)
     np.savez(args.out, **{f"r_{k}": v for k, v in rows.items()}, **{f"h_{k}": v for k, v in hands.items()},
              info=np.array(json.dumps(info)))
     print(json.dumps({k: v for k, v in info.items() if k != "bots"}, indent=1))

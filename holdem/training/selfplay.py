@@ -160,6 +160,8 @@ DEFAULT_CFG = {
     "record_opponent": False,  # with record_range: replies and per-hand records (train_opponent.py)
     "record_counterfactual": False,  # with record_opponent: each opponent's reply to every action we could take
     "pop_mixed": 0.0,  # with population: share of population bots with independently drawn parameters
+    "rebuy": False,  # a session that is not a freezeout restores its starting stacks when a player busts,
+                     # so the same players keep playing (long histories against one opponent)
 }
 DRAIN_PASSES = 200  # cross_hand: most passes spent at a call's end waiting for seats to act again
 REWARD_UNITS = ("bb", "base_bb")
@@ -565,6 +567,8 @@ class Session:
                 self.agents.append(("B", make_field_bot(name, seed * 31 + s, self.bb)))
                 self.names.append(name)
         self.hands_left = FREEZEOUT_MAX_HANDS if self.freezeout else int(rng.integers(*cfg["session_hands"]))
+        self.rebuy = bool(cfg.get("rebuy")) and not self.freezeout
+        self.initial_stacks = list(self.stacks)
         self.end_at_heads_up = bool(cfg.get("end_at_heads_up")) and n > 2
         self.uid = seed
         self._bot_hook_all("on_match_start", lambda s: {
@@ -689,6 +693,8 @@ class Session:
                     a, b = hand.hole[entry["seat"]]
                     cal.showdown(entry["seat"], int(C.COMBO_INDEX[a, b]))
         self.stacks = list(hand.stacks)
+        if self.rebuy and sum(1 for x in self.stacks if x > 0) < 2:
+            self.stacks = list(self.initial_stacks)
         self.dealer = next_dealer(self.stacks, self.dealer)
         if self.cross_hand and not self.alive():  # the match is over: nothing to continue from
             self.close_returns(store)
@@ -774,6 +780,11 @@ def range_records(sess, o, enc, seat):
         if sess.record_opponent:
             rows[-1].update(cards_s=cards_s.astype(np.int8), hero_s=hero_s.astype(np.int8),
                             combo_s=int(canon_s[C.COMBO_INDEX[hole[0], hole[1]]]))
+            from field.population import PARAM_NAMES, PopBot, param_vector
+            params = getattr(sess.agents[opp][1], "p", None) if kind == "B" else None
+            has = isinstance(sess.agents[opp][1], PopBot) and params is not None
+            rows[-1].update(opp_params=param_vector(params) if has else np.zeros(len(PARAM_NAMES), np.float32),
+                            opp_has_params=has)
     return rows
 
 

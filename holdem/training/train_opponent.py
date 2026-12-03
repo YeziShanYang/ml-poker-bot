@@ -90,7 +90,14 @@ HELD_OUT_MIX = dict(format="hu", population=True, mix_pool=0.0, pop_weights=None
 ROW_KEYS = ("cards", "numeric", "actions", "action_valid", "target_flags", "target", "memory", "memory_valid",
             "opp_combo", "buckets", "session", "observer", "target_seat", "hand_number", "opp_name",
             "our_action", "response", "street", "cards_s", "hero_s", "combo_s")
-OPTIONAL_ROW_KEYS = ("cf_reply",)
+OPTIONAL_ROW_KEYS = ("cf_reply", "opp_params", "opp_has_params")
+EXTRA_MIX_KEYS = ("counterfactual", "pop_mixed", "session_hands", "rebuy")
+# Long sessions (phase 1c): cash sessions of 150-450 hands that restore the starting stacks when
+# a player busts, so the opponent state sees hundreds of hands of one opponent; 30% freezeouts
+# on Chipzen's schedule; fewer tables per worker so each runs longer within its share.
+LONG_MIX = dict(TRAIN_MIX, freezeout=0.3, tables=24, session_hands=(150, 450), rebuy=True)
+LONG_HELD_OUT_MIX = dict(HELD_OUT_MIX, freezeout=0.3, tables=24, session_hands=(150, 450), rebuy=True)
+N_FOLD_SIZES = 5  # our actions 2-6: raise 0.33, 0.75, 1.25 pot, all in, 2x pot
 HAND_KEYS = ("session", "observer", "target_seat", "hand_number", "cards", "numeric", "actions", "valid", "shown")
 SEEN_BINS = (0, 1, 2, 5, 10, 20, 30, 50, 100, 200)
 BUCKET_WEIGHT = 0.3
@@ -103,12 +110,15 @@ def generate(policy, range_model, pool, decisions, workers, seed, mix, chunks=1)
     """Simulated rows and hand records; `chunks` rounds of `workers` jobs, so a large run
     holds one round's worker results at a time."""
     from training.selfplay import rollout
-    extra = {k: mix[k] for k in ("counterfactual", "pop_mixed") if k in mix}
+    extra = {k: mix[k] for k in EXTRA_MIX_KEYS if k in mix}
     cfg = build_cfg(argparse.Namespace(**{k: v for k, v in mix.items() if k not in extra},
                                        policy_range_model=str(range_model)))
     cfg["record_opponent"] = True
     cfg["record_counterfactual"] = bool(extra.get("counterfactual"))
     cfg["pop_mixed"] = float(extra.get("pop_mixed", 0.0))
+    if "session_hands" in extra:
+        cfg["session_hands"] = tuple(extra["session_hands"])
+    cfg["rebuy"] = bool(extra.get("rebuy"))
     policy_bytes = Path(policy).read_bytes()
     pool_bytes = [Path(HOLDEM / p).read_bytes() for p in pool if (HOLDEM / p).exists()]
     rng = np.random.default_rng(seed)
@@ -197,6 +207,7 @@ class Batcher:
         self.strength = _t(preflop_strength.astype(np.float32), device)
         self.combo_cards = _t(C.COMBOS.astype(np.int64), device)
         self.real = "direct" in groups.rows
+        self.fold_target, self.fold_mask = group_fold_targets(groups)
 
     def hand_tensors(self, rec):
         h = self.G.hands
@@ -233,22 +244,51 @@ class Batcher:
         hid = np.zeros(len(rows), bool) if not hide else rng.random(len(rows)) < hide
         return rec, keep, rows, starts, ends, hid
 
-    def states(self, model, rec, keep, start, end, hid):
+    def encode(self, model, rec):
+        if not len(rec):
+            return torch.zeros(0, model.d_state, device=self.device)
+        return model.encode_hands(*self.hand_tensors(rec))
+
+    def state_from_vec(self, model, vec, keep, start, end, hid, b=None):
+        """Opponent state for rows whose earlier hands are vec[start:end] (rows of `vec` with
+        keep 0 left out; hidden rows get the no-history state). Attention pooling needs the
+        rows' tensors `b` for its query."""
         d = self.device
-        if len(rec):
-            vec = model.encode_hands(*self.hand_tensors(rec)) * _t(keep, d)[:, None]
-            cz = torch.cat([torch.zeros(1, vec.shape[1], device=d), vec.cumsum(0)])
-            kz = torch.cat([torch.zeros(1, device=d), _t(keep, d).cumsum(0)])
-            s, e = _t(start, d), _t(end, d)
-            total = cz[e] - cz[s]
-            n = kz[e] - kz[s]
-        else:
-            total = torch.zeros(len(start), model.d_state, device=d)
-            n = torch.zeros(len(start), device=d)
+        kt = _t(keep, d)
         h = _t(hid, d)
-        n = torch.where(h, torch.zeros_like(n), n)
-        mean = torch.where(h[:, None], torch.zeros_like(total), total / n.clamp(min=1.0)[:, None])
-        return torch.cat([mean, (torch.log1p(n) / 5.0)[:, None]], dim=1), n
+        if model.pool == "mean":
+            if len(vec):
+                v = vec * kt[:, None]
+                cz = torch.cat([torch.zeros(1, v.shape[1], device=d), v.cumsum(0)])
+                kz = torch.cat([torch.zeros(1, device=d), kt.cumsum(0)])
+                s, e = _t(start, d), _t(end, d)
+                total = cz[e] - cz[s]
+                n = kz[e] - kz[s]
+            else:
+                total = torch.zeros(len(start), model.d_state, device=d)
+                n = torch.zeros(len(start), device=d)
+            n = torch.where(h, torch.zeros_like(n), n)
+            mean = torch.where(h[:, None], torch.zeros_like(total), total / n.clamp(min=1.0)[:, None])
+            return torch.cat([mean, (torch.log1p(n) / 5.0)[:, None]], dim=1), n
+        lens = np.maximum(np.asarray(end) - np.asarray(start), 0)
+        L = max(1, int(lens.max()) if len(lens) else 1)
+        idx = np.asarray(start)[:, None] + np.arange(L)[None]
+        valid = np.arange(L)[None] < lens[:, None]
+        idx = np.where(valid, idx, 0)
+        mask = _t(valid, d) & ~h[:, None]
+        if len(vec):
+            it = _t(idx, d)
+            mask = mask & (kt[it] > 0)
+            K, V = model.kv(vec)
+            hk, hv = K[it], V[it]
+        else:
+            hk = hv = torch.zeros(len(start), L, model.d_state, device=d)
+            mask = torch.zeros_like(mask)
+        state = model.attend_kv(model.num_in(b["numeric"], b["target"]), hk, hv, mask)
+        return state, mask.sum(1).float()
+
+    def states(self, model, rec, keep, start, end, hid, b=None):
+        return self.state_from_vec(model, self.encode(model, rec), keep, start, end, hid, b)
 
     def row_tensors(self, rows):
         """Inputs and labels: the opponent model's card slots (`cards_s`, no hole cards), our
@@ -292,6 +332,51 @@ class Batcher:
         suit = Fn.one_hot(match, 3).float() * flop_on[..., None]
         draw = (((top_n[:, None] + match) == 4) & flop_on & (n_board < 5)[:, None]).float()
         return torch.cat([f, s[..., None], suit, draw[..., None]], dim=-1)
+
+
+def group_fold_targets(G):
+    """Each (session, observer, target) group's fold rate to our bet sizes (actions 2-6),
+    from the counterfactual replies over all its rows, and which sizes have any; zeros for
+    data without counterfactual replies. A description of the opponent for the auxiliary loss."""
+    R = G.rows
+    out = np.zeros((G.n, N_FOLD_SIZES), np.float32)
+    mask = np.zeros((G.n, N_FOLD_SIZES), bool)
+    if "cf_reply" not in R:
+        return out, mask
+    total = np.zeros((G.n, N_FOLD_SIZES))
+    count = np.zeros((G.n, N_FOLD_SIZES))
+    for k in range(0, len(R["cf_reply"]), 200000):
+        cf = R["cf_reply"][k:k + 200000, 2:7].astype(np.float32)
+        has = cf.sum(-1) > 0
+        g = G.row_group[k:k + 200000]
+        np.add.at(total, g, np.where(has, cf[..., 0], 0.0))
+        np.add.at(count, g, has.astype(float))
+    mask = count >= 3
+    out = np.where(mask, total / np.maximum(count, 1), 0.0).astype(np.float32)
+    return out, mask
+
+
+def aux_loss(model, state, b, rows, batcher, hid):
+    """Mean squared error of the predicted opponent description: population parameters
+    (rows of population bots) and fold rate by our bet size (groups with enough counterfactual
+    replies), on rows whose state is not hidden. None when there is no target."""
+    G = batcher.G
+    d = batcher.device
+    pred = model.aux(state)
+    keep = ~_t(hid, d)
+    terms = []
+    if "opp_params" in G.rows:
+        tp = _t(G.rows["opp_params"][rows], d, torch.float32)
+        mp = _t(G.rows["opp_has_params"][rows], d) & keep
+        if mp.any():
+            terms.append(((pred[:, :tp.shape[1]] - tp) ** 2).mean(1)[mp].mean())
+    g = G.row_group[rows]
+    tf = _t(batcher.fold_target[g], d)
+    mf = _t(batcher.fold_mask[g], d) & keep[:, None]
+    if mf.any():
+        pf = pred[:, -N_FOLD_SIZES:]
+        terms.append(((pf - tf) ** 2)[mf].mean())
+    return sum(terms) if terms else None
 
 
 def combo_losses(logits, b, cic):
@@ -370,8 +455,8 @@ def response_marginal(model, z, b, cf, logp, rows_mask, chunk=128):
 
 def step_losses(model, batcher, groups, rng, args, real=False):
     rec, keep, rows, start, end, hid = batcher.build(groups, rng, args.rows_per_group, 0.15, 0.2, args.truncate)
-    state, _ = batcher.states(model, rec, keep, start, end, hid)
     b = batcher.row_tensors(rows)
+    state, _ = batcher.states(model, rec, keep, start, end, hid, b)
     cf = batcher.combo_feats(b["cards"], b["buckets"])
     logits, z = model(b["cards"], b["numeric"], b["actions"], b["action_valid"], b["target_flags"],
                       b["target"], state, cf)
@@ -384,7 +469,12 @@ def step_losses(model, batcher, groups, rng, args, real=False):
     l_bucket = (bucket_ce * has * w_combo).sum() / has.sum().clamp(min=1)
     l_resp = (rce * rhas).sum() / rhas.sum().clamp(min=1)
     loss = l_combo + BUCKET_WEIGHT * l_bucket + args.response_weight * l_resp
-    parts = [l_combo.item(), l_bucket.item(), l_resp.item(), 0.0, 0.0]
+    parts = [l_combo.item(), l_bucket.item(), l_resp.item(), 0.0, 0.0, 0.0]
+    if getattr(model, "has_aux", False) and getattr(args, "aux_weight", 0.0) > 0 and not real:
+        la = aux_loss(model, state, b, rows, batcher, hid)
+        if la is not None:
+            loss = loss + args.aux_weight * la
+            parts[5] = la.item()
     if not real:
         cce, chas = response_counterfactual(model, z, b, cf)
         if cce is not None and chas.any():
@@ -422,9 +512,10 @@ def train(G, splits, device, args, preflop_strength, real=None, init=None, epoch
     `init`. Returns (model, batcher, history)."""
     torch.manual_seed(args.seed)
     rng = np.random.default_rng(args.seed + (1 if real is not None else 0))
-    model = OpponentNet().to(device)
+    model = OpponentNet(pool=getattr(args, "pool", "mean"), aux=getattr(args, "aux_weight", 0.0) > 0).to(device)
     if init is not None:
         model.load_state_dict(init.state_dict())
+    deadline = getattr(args, "deadline_b" if real is not None else "deadline_a", None)
     lr = args.lr if real is None else args.lr * args.stage_b_lr_scale
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=args.weight_decay)
     batcher = Batcher(G, device, preflop_strength)
@@ -441,8 +532,8 @@ def train(G, splits, device, args, preflop_strength, real=None, init=None, epoch
     for epoch in range(epochs or args.epochs):
         model.train()
         t0 = time.time()
-        tot = np.zeros(5)
-        rtot = np.zeros(5)
+        tot = np.zeros(6)
+        rtot = np.zeros(6)
         for _ in range(steps):
             gs = rng.choice(train_g, args.groups, replace=False, p=weights)
             loss, parts = step_losses(model, batcher, gs, rng, args)
@@ -463,7 +554,7 @@ def train(G, splits, device, args, preflop_strength, real=None, init=None, epoch
                  "val_uniform": float(ev["uniform"].mean()), "val_resp": float(np.nanmean(ev["resp_cond"][has])),
                  "seconds": time.time() - t0}
         msg = (f"  epoch {epoch}: train combo {tot[0] / steps:.4f} class {tot[1] / steps:.4f} reply "
-               f"{tot[2] / steps:.4f} cf {tot[3] / steps:.4f} | val combo {entry['val_combo']:.4f} "
+               f"{tot[2] / steps:.4f} cf {tot[3] / steps:.4f} aux {tot[5] / steps:.4f} | val combo {entry['val_combo']:.4f} "
                f"(uniform {entry['val_uniform']:.4f}) reply {entry['val_resp']:.4f}")
         if real is not None:
             rev = evaluate(model, RG, rsplits["val"], rbatcher, empty_state=False, response_marginal=True)
@@ -480,10 +571,15 @@ def train(G, splits, device, args, preflop_strength, real=None, init=None, epoch
         if score < best - 1e-4:
             best, patience = score, 0
             best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+            if getattr(args, "checkpoint", None):  # the best weights so far survive a killed job
+                torch.save(best_state, args.checkpoint)
         else:
             patience += 1
             if patience >= args.patience:
                 break
+        if deadline and time.time() + (time.time() - t0) > deadline:
+            print(f"  stopping: another epoch would pass the deadline", flush=True)
+            break
     model.load_state_dict(best_state)
     return model, batcher, history
 
@@ -503,11 +599,11 @@ def evaluate(model, G, groups, batcher, empty_state=True, response_marginal=True
         rec, keep, rows, start, end, hid = batcher.build(gs)
         if not len(rows):
             continue
-        state, n = batcher.states(model, rec, keep, start, end, hid)
+        vec = batcher.encode(model, rec)
         for j in range(0, len(rows), 1024):
             sl = slice(j, j + 1024)
             b = batcher.row_tensors(rows[sl])
-            st = state[sl]
+            st, n_sl = batcher.state_from_vec(model, vec, keep, start[sl], end[sl], hid[sl], b)
             res = _eval_rows(model, b, st, batcher, response_marginal)
             if empty_state:
                 empty = torch.zeros_like(st)
@@ -529,7 +625,7 @@ def evaluate(model, G, groups, batcher, empty_state=True, response_marginal=True
             out["resp_marg_empty"].append(res_e["resp_marg"].cpu().numpy())
             out["pfold"].append(res["pfold"].cpu().numpy())
             out["pfold_empty"].append(res_e["pfold"].cpu().numpy())
-            out["seen"].append(n[sl].cpu().numpy())
+            out["seen"].append(n_sl.cpu().numpy())
     return {k: np.concatenate(v) for k, v in out.items()}
 
 
@@ -1100,6 +1196,9 @@ def prefill_eval(model, RG, rsplits, info, batcher, caps=(50, 200, None), stale_
     gtime = np.array([R["time"][RG.rows_of[g][0]] if len(RG.rows_of[g]) else "" for g in range(RG.n)])
     vec = np.concatenate([model.encode_hands(*batcher.hand_tensors(np.arange(k, min(k + 4096, len(H["session"])))))
                           .cpu().numpy() for k in range(0, len(H["session"]), 4096)]) if len(H["session"]) else None
+    vec_t = _t(vec.astype(np.float32), d)
+    if model.pool == "attn":
+        K_all, V_all = model.kv(vec_t)
     # each bot's hand records in earlier matches, oldest first
     earlier = {}
     for g in np.concatenate([rsplits["train"], rsplits["val"]]):
@@ -1137,16 +1236,40 @@ def prefill_eval(model, RG, rsplits, info, batcher, caps=(50, 200, None), stale_
         if len(sib):
             prefills["own_200_where_sibling"] = own[-stale_cap:]
             prefills["sibling_200"] = sib[-stale_cap:]
-        b = batcher.row_tensors(rows)
         for name, pre in prefills.items():
-            pre_sum = vec[pre].sum(0) if len(pre) else np.zeros(vec.shape[1])
-            n_tot = prior + len(pre)
-            total = cur[prior] + pre_sum[None]
-            mean = np.where(n_tot[:, None] > 0, total / np.maximum(n_tot, 1)[:, None], 0.0)
-            state = np.concatenate([mean, (np.log1p(n_tot) / 5.0)[:, None]], axis=1).astype(np.float32)
-            res = _eval_rows(model, b, _t(state, d), batcher, True)
-            out[name]["combo"].append(res["combo"].cpu().numpy())
-            out[name]["reply"].append(res["resp_marg"].cpu().numpy())
+            if model.pool == "mean":
+                pre_sum = vec[pre].sum(0) if len(pre) else np.zeros(vec.shape[1])
+                n_tot = prior + len(pre)
+                total = cur[prior] + pre_sum[None]
+                mean = np.where(n_tot[:, None] > 0, total / np.maximum(n_tot, 1)[:, None], 0.0)
+                state = np.concatenate([mean, (np.log1p(n_tot) / 5.0)[:, None]], axis=1).astype(np.float32)
+                chunks = [(np.arange(len(rows)), _t(state, d))]
+            else:
+                chunks = []
+                L = len(pre) + int(prior.max()) if len(prior) else max(1, len(pre))
+                step = max(1, int(2e7 // (max(1, L) * vec.shape[1])))
+                for k in range(0, len(rows), step):
+                    sel = np.arange(k, min(k + step, len(rows)))
+                    idx = np.zeros((len(sel), max(1, L)), np.int64)
+                    mask = np.zeros((len(sel), max(1, L)), bool)
+                    for i, r_i in enumerate(sel):
+                        ids = np.concatenate([pre, rec[:prior[r_i]]]).astype(np.int64)
+                        idx[i, :len(ids)] = ids
+                        mask[i, :len(ids)] = True
+                    bs = batcher.row_tensors(rows[sel])
+                    it = _t(idx, d)
+                    st = model.attend_kv(model.num_in(bs["numeric"], bs["target"]), K_all[it], V_all[it], _t(mask, d))
+                    chunks.append((sel, st))
+            combo = np.full(len(rows), np.nan)
+            reply = np.full(len(rows), np.nan)
+            for sel, st in chunks:
+                for k in range(0, len(sel), 1024):
+                    ss = sel[k:k + 1024]
+                    res = _eval_rows(model, batcher.row_tensors(rows[ss]), st[k:k + 1024], batcher, True)
+                    combo[ss] = res["combo"].cpu().numpy()
+                    reply[ss] = res["resp_marg"].cpu().numpy()
+            out[name]["combo"].append(combo)
+            out[name]["reply"].append(reply)
             out[name]["rows"].append(rows)
             out[name]["seen"].append(prior)
             out[name]["prefill_n"].append(np.full(len(rows), len(pre)))
@@ -1248,6 +1371,8 @@ def main():
     ap.add_argument("--heldout-data", default=None, help="reuse a data_heldout.npz")
     ap.add_argument("--real", default=None, help="recorded matches from chipzen_real.py (stage B)")
     ap.add_argument("--real-holdout-bots", type=int, default=8)
+    ap.add_argument("--real-seed", type=int, default=None,
+                    help="seed of the real-data split (default --seed); keep it fixed to compare runs")
     ap.add_argument("--real-groups", type=int, default=8, help="real (match, observer, target) groups per step")
     ap.add_argument("--real-weight", type=float, default=1.0)
     ap.add_argument("--real-shown-weight", type=float, default=0.5,
@@ -1265,9 +1390,21 @@ def main():
     ap.add_argument("--truncate", type=float, default=0.3, help="share of training rows with a shortened history")
     ap.add_argument("--response-weight", type=float, default=1.0)
     ap.add_argument("--cf-weight", type=float, default=1.0, help="weight of the counterfactual reply loss")
+    ap.add_argument("--pool", choices=("mean", "attn"), default="mean", help="how earlier hands form the state")
+    ap.add_argument("--aux-weight", type=float, default=0.0,
+                    help="weight of the auxiliary loss predicting the opponent's parameters and fold rates")
+    ap.add_argument("--mix", choices=("v1b", "long"), default="v1b", help="simulated data mix for generation")
+    ap.add_argument("--deadline-a", type=float, default=None, help="unix time: stage A starts no epoch it cannot finish")
+    ap.add_argument("--deadline-b", type=float, default=None, help="unix time: the same for stage B")
+    ap.add_argument("--reuse-stage-b", action="store_true", help="load stage_b.pt from --out if it exists")
+    ap.add_argument("--train-only", action="store_true", help="train and save the stages, skip the evaluation")
+    ap.add_argument("--torch-threads", type=int, default=None)
     ap.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cpu")
     ap.add_argument("--generate-only", action="store_true", help="write the data files and stop")
     args = ap.parse_args()
+    if args.torch_threads:
+        torch.set_num_threads(args.torch_threads)
+    train_mix, held_mix = (LONG_MIX, LONG_HELD_OUT_MIX) if args.mix == "long" else (TRAIN_MIX, HELD_OUT_MIX)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     meta = {"args": vars(args)}
@@ -1277,7 +1414,7 @@ def main():
         rows, hands = load(args.data)
     else:
         rows, hands = generate(args.policy, args.policy_range_model, POOL, args.decisions, args.workers,
-                               args.seed, TRAIN_MIX, args.chunks)
+                               args.seed, train_mix, args.chunks)
         save(out / "data_train.npz", rows, hands)
     meta["train_data"] = {"rows": int(len(rows["session"])), "hand_records": int(len(hands["session"])),
                           "sessions": int(len(np.unique(rows["session"]))), "seconds": time.time() - t0}
@@ -1287,7 +1424,7 @@ def main():
         hrows, hhands = load(args.heldout_data)
     elif args.heldout_decisions > 0:
         hrows, hhands = generate(args.policy, args.policy_range_model, [], args.heldout_decisions, args.workers,
-                                 args.seed + 1, HELD_OUT_MIX)
+                                 args.seed + 1, held_mix)
         save(out / "data_heldout.npz", hrows, hhands)
     else:
         hrows = None
@@ -1308,17 +1445,23 @@ def main():
     print(f"splits: {meta['splits']}", flush=True)
     t2 = time.time()
     stage_a = out / "stage_a.pt"
+
+    def fresh_model():
+        return OpponentNet(pool=args.pool, aux=args.aux_weight > 0).to(device)
+
     if args.reuse_stage_a and stage_a.exists():
-        model_a = OpponentNet().to(device)
+        model_a = fresh_model()
         model_a.load_state_dict(torch.load(stage_a, map_location=device))
         batcher = Batcher(G, device, strength)
         meta["history_a"] = "reused"
     else:
+        args.checkpoint = str(out / "stage_a_best.pt")
         model_a, batcher, history = train(G, splits, device, args, strength)
         torch.save(model_a.state_dict(), stage_a)
         meta["history_a"] = history
     meta["train_seconds_a"] = time.time() - t2
-    export_opponent_npz(model_a, out / "opponent_sim.npz")
+    if args.pool == "mean":
+        export_opponent_npz(model_a, out / "opponent_sim.npz")
     model = model_a
     real = None
     if args.real:
@@ -1327,20 +1470,32 @@ def main():
         rhands = {k[2:]: z[k] for k in z.files if k.startswith("h_")}
         info = json.loads(str(z["info"]))
         RG = Groups(rrows, rhands)
-        rsplits, hold = real_splits(RG, info, args.seed, args.real_holdout_bots)
+        rsplits, hold = real_splits(RG, info, args.real_seed if args.real_seed is not None else args.seed,
+                                    args.real_holdout_bots)
         meta["real"] = {"info": {k: v for k, v in info.items() if k not in ("bots", "bot_tags")},
                         "splits": {k: {"groups": int(len(v)), "rows": int(sum(len(RG.rows_of[g]) for g in v))}
                                    for k, v in rsplits.items()},
                         "heldout_bots": [info["bots"][h] for h in hold]}
         print(f"real splits: {meta['real']['splits']}; held-out bots: {len(hold)}", flush=True)
         t3 = time.time()
-        model, batcher, history_b = train(G, splits, device, args, strength, real=(RG, rsplits), init=model_a,
-                                          epochs=args.stage_b_epochs)
-        torch.save(model.state_dict(), out / "stage_b.pt")
-        meta["history_b"] = history_b
+        if args.reuse_stage_b and (out / "stage_b.pt").exists():
+            model = fresh_model()
+            model.load_state_dict(torch.load(out / "stage_b.pt", map_location=device))
+            meta["history_b"] = "reused"
+        else:
+            args.checkpoint = str(out / "stage_b_best.pt")
+            model, batcher, history_b = train(G, splits, device, args, strength, real=(RG, rsplits), init=model_a,
+                                              epochs=args.stage_b_epochs)
+            torch.save(model.state_dict(), out / "stage_b.pt")
+            meta["history_b"] = history_b
         meta["train_seconds_b"] = time.time() - t3
         real = (RG, rsplits, info)
-    export_opponent_npz(model, out / "opponent.npz")
+    if args.pool == "mean":
+        export_opponent_npz(model, out / "opponent.npz")
+    if args.train_only:
+        (out / "train_meta.json").write_text(json.dumps(meta, indent=1, default=float))
+        print("trained; evaluation skipped (--train-only)", flush=True)
+        return
 
     reports = []
     for name, data_g, groups, train_groups in (("test sessions", G, splits["test"], splits["train"]),) + (

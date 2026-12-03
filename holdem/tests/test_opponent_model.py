@@ -343,3 +343,23 @@ def test_real_parser_uses_every_card_from_a_full_record(tmp_path):
         assert {r["hand_number"]: r["shown_public"] for r in rows} == {1: False, 2: True}
         assert [r["shown"] for r in recs if r["hand_number"] == 1] == [False, False]  # folded: not seen live
         assert all(r["shown"] for r in recs if r["hand_number"] == 2)
+
+
+def test_attention_state_ignores_order_and_counts_evidence():
+    torch.manual_seed(1)
+    net = OpponentNet(pool="attn", aux=True).eval()
+    num = torch.randn(1, net.state_in.in_features)
+    vec = torch.randn(1, 6, net.d_state)
+    mask = torch.ones(1, 6, dtype=torch.bool)
+    with torch.no_grad():
+        a = net.attend(num, vec, mask)
+        b = net.attend(num, vec[:, torch.randperm(6)], mask)  # same hands, another order
+        torch.testing.assert_close(a, b, atol=1e-5, rtol=1e-5)
+        empty = net.attend(num, vec, torch.zeros_like(mask))
+        assert torch.all(empty == 0)  # no hands: no evidence, nothing pooled
+        one = net.attend(num, vec[:, :1], mask[:, :1])
+        many = net.attend(num, vec[:, :1].repeat(1, 50, 1), torch.ones(1, 50, dtype=torch.bool))
+        d = net.d_state
+        torch.testing.assert_close(one[:, :d], many[:, :d], atol=1e-5, rtol=1e-5)  # same pooled vector
+        assert torch.all(many[:, d:-1] > one[:, d:-1]) and many[0, -1] > one[0, -1]  # but more evidence
+        assert net.aux(a).shape[1] == 24

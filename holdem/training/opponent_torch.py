@@ -1,5 +1,22 @@
-"""PyTorch twin of `nlhe.opponent_model.OpponentModel`, for training and export."""
+"""PyTorch twin of `nlhe.opponent_model.OpponentModel`, for training and export.
 
+Two ways to turn an opponent's earlier hands into the state the range transformer reads
+(`pool`):
+
+- "mean": the mean of the per-hand vectors, every hand weighted equally, and log(1 + n).
+  This is the form the NumPy model and `export_opponent_npz` support.
+- "attn": attention over the per-hand vectors with a query from the current decision's
+  public situation and target facts. Keys and values come from the hand vectors alone, with
+  no position, order or recency, so every earlier hand is judged by the same rule. The
+  state is the attended values, each head's evidence softplus(logsumexp of its scores)
+  (zero with no hands, larger with more relevant hands, so one matching hand and fifty look
+  different) and log(1 + n).
+
+With `aux`, a small head predicts the opponent's own description from the state (training
+only): a population bot's parameters and its fold rate to each of our bet sizes.
+"""
+
+import math
 import sys
 from pathlib import Path
 
@@ -25,11 +42,25 @@ def _neg(valid):
 
 class OpponentNet(nn.Module):
     def __init__(self, d=64, heads=4, layers=2, hand_layers=1, ff=128, head=256, d_state=64, d_resp=64,
-                 dropout=0.1, combo_dropout=0.1):
+                 dropout=0.1, combo_dropout=0.1, pool="mean", aux=False, n_aux=24, attn_heads=4):
         super().__init__()
         self.cfg = {"d": d, "heads": heads, "layers": layers, "hand_layers": hand_layers, "ff": ff,
-                    "head": head, "d_state": d_state, "d_resp": d_resp}
+                    "head": head, "d_state": d_state, "d_resp": d_resp, "pool": pool, "aux": aux}
         self.d_state = d_state
+        self.pool = pool
+        state_dim = d_state + 1 if pool == "mean" else d_state + attn_heads + 1
+        self.state_dim = state_dim
+        if pool == "attn":
+            self.attn_heads = attn_heads
+            self.q_in = nn.Linear(F_STATE_IN, d_state)
+            self.k_in = nn.Linear(d_state, d_state)
+            self.v_in = nn.Linear(d_state, d_state)
+        elif pool != "mean":
+            raise ValueError(f"pool must be mean or attn, not {pool!r}")
+        self.has_aux = bool(aux)
+        if aux:
+            self.aux1 = nn.Linear(state_dim, 64)
+            self.aux2 = nn.Linear(64, n_aux)
         # per-hand encoder
         self.h_card = nn.Embedding(53, d)
         self.h_kind = nn.Embedding(4, d)
@@ -44,11 +75,11 @@ class OpponentNet(nn.Module):
         self.kind = nn.Embedding(7, d)
         self.pos = nn.Parameter(torch.zeros(2 + 7 + MAX_ACTIONS, d))
         self.state_in = nn.Linear(F_STATE_IN, d)
-        self.opp_in = nn.Linear(d_state + 1, d)
+        self.opp_in = nn.Linear(state_dim, d)
         self.act_in = nn.Linear(F_ACT, d)
         self.blocks = nn.ModuleList([Block(d, heads, ff, dropout) for _ in range(layers)])
         self.lnf = nn.LayerNorm(d)
-        self.head = nn.Linear(d + F_STATE_IN + d_state + 1, head)
+        self.head = nn.Linear(d + F_STATE_IN + state_dim, head)
         self.combo_drop = nn.Dropout(combo_dropout)
         # combo head: factored base plus a shared per-combo network
         self.base = nn.Linear(head, 52 + 169)
@@ -85,6 +116,40 @@ class OpponentNet(nn.Module):
         for b in self.h_blocks:
             x = b(x, neg)
         return self.h_out(self.h_lnf(x[:, 0]))
+
+    def num_in(self, numeric, target):
+        """The state token's inputs (public situation and target facts), also the attention query's."""
+        return torch.cat([numeric[:, self.state_idx], target], dim=1)
+
+    def kv(self, vec):
+        """Keys and values of hand vectors (..., d_state), computed once per hand."""
+        return self.k_in(vec), self.v_in(vec)
+
+    def attend(self, num, vec, mask):
+        """`pool="attn"` state: num (B, F_STATE_IN), vec (B, L, d_state) earlier hands' vectors,
+        mask (B, L) which are present -> (B, state_dim)."""
+        k, v = self.kv(vec)
+        return self.attend_kv(num, k, v, mask)
+
+    def attend_kv(self, num, k, v, mask):
+        """`attend` with keys and values already computed: k, v (B, L, d_state)."""
+        B, L, D = k.shape
+        h = self.attn_heads
+        dh = D // h
+        q = self.q_in(num).view(B, h, dh)
+        k = k.view(B, L, h, dh)
+        v = v.view(B, L, h, dh)
+        s = torch.einsum("bhd,blhd->bhl", q, k) / math.sqrt(dh)
+        s = s.masked_fill(~mask[:, None, :], -1e9)
+        lse = torch.logsumexp(s, dim=-1)
+        w = torch.softmax(s, dim=-1) * mask[:, None, :]
+        pooled = torch.einsum("bhl,blhd->bhd", w, v).reshape(B, D)
+        n = mask.sum(1).float()
+        return torch.cat([pooled, F.softplus(lse), (torch.log1p(n) / 5.0)[:, None]], dim=1)
+
+    def aux(self, state):
+        """Predicted opponent description in [0, 1]: (B, n_aux)."""
+        return torch.sigmoid(self.aux2(F.gelu(self.aux1(state), approximate="tanh")))
 
     def forward(self, cards, numeric, actions, action_valid, target_flags, target, opp_state, combo_feats):
         B = cards.shape[0]
@@ -138,6 +203,8 @@ def _block_weights(prefix, blocks):
 
 
 def export_opponent_npz(m, path):
+    if m.pool != "mean":
+        raise ValueError("the NumPy opponent model supports mean pooling only; keep the torch state dict")
     w = {"h_card_emb": m.h_card.weight, "h_kind_emb": m.h_kind.weight, "h_pos_emb": m.h_pos,
          "h_hand_w": m.h_hand.weight, "h_hand_b": m.h_hand.bias, "h_act_w": m.h_act.weight,
          "h_act_b": m.h_act.bias, "h_lnf_w": m.h_lnf.weight, "h_lnf_b": m.h_lnf.bias,
