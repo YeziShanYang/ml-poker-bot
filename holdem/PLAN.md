@@ -26,10 +26,32 @@ the run histories until then).
   new rules that override the policy.
 - Only opponents held out of training decide what ships: the rival, the Chipzen-like bots,
   the PHH bot, Slumbot and live Chipzen.
+- Architecture changes are made a few at a time on principle. Benchmarks catch clear
+  regressions; they do not decide each change, and small differences are not chased.
 
 ## To do
 
 Ordered by expected effect on the deployed bot.
+
+v7, a redesign built alongside the current architecture, one model per format, each trained
+separately:
+
+- [ ] Train on the real objective. Heads-up: winning the match. 6-max tournaments: tables play
+  down to the players who advance (usually 3), chips carry over, and the final table pays only
+  the winner, so the reward for a first-round table is the fitted value of advancing with the
+  chips carried. Rewards per hand come from potential-based shaping with a fitted estimate of
+  the final payoff, which leaves the best policy unchanged. Players left, the advance count,
+  every stack and the blind level are inputs. The all-in check after the policy goes.
+- [ ] One network that reads opponents and acts. A public part with no access to our cards
+  (the opponent model: per-hand encoder, equal-weight opponent state, range over all 1,326
+  combos) feeds a policy part that sees our cards. The policy gets our equity against each
+  predicted range, computed the same way in training and play. Predicting the opponent's cards
+  stays a training target on simulated and recorded hands. The tracker statistics, calibrator,
+  4-bet prior, match memory and rules after the policy go.
+- [ ] Width 128. Each format starts from its opponent model and a distillation of its best
+  current policy, then PPO on the real objective.
+- [ ] Specialists trained against single fixed copies, as a measure of how much those copies
+  can be exploited.
 
 Reads and opponent modeling
 
