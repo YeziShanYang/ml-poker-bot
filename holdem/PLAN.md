@@ -50,8 +50,17 @@ separately:
   4-bet prior, match memory and rules after the policy go.
 - [ ] Width 128. Each format starts from its opponent model and a distillation of its best
   current policy, then PPO on the real objective.
-- [ ] Specialists trained against single fixed copies, as a measure of how much those copies
-  can be exploited.
+- [x] Specialists trained against single fixed copies, as a measure of how much those copies
+  can be exploited (2026-12-04, run `hu_specialists_s939`). Starting from the copy-trained
+  heads-up policy and training only against one held-out copy for under three hours, two
+  specialists went from about 66% and 76% match wins to about 96% and 99%; against the hardest
+  copy the specialist went from 56% to 66%. Most copies leave a large margin to a policy that
+  knows whom it faces, which the shared policy does not capture.
+- [ ] Known opponents. The bot sees each opponent's name at the start of a match, and the
+  recorded matches hold thousands of hands for many bots. Start a known bot's opponent state
+  from its own recorded hands (the same equal-weight average, extended across matches), and
+  train with copies whose states start the same way, so the policy learns to exploit an
+  opponent it knows. Unknown bots start from an empty state as now.
 
 Reads and opponent modeling
 
