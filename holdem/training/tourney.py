@@ -39,6 +39,15 @@ hero bot (default the shipped v6 6-max image) against a Chipzen-like field and r
 objective; `sample_episode` draws the tables v7 6-max training plays.
 
     python holdem/training/tourney.py fit --out holdem/training/runs/tourney_fit --tables 300 --finals 300
+
+The hero can be a v7 model folder (`--hero-v7`, with `--fallback` a v6 models folder for the
+format it has no v7 model for). `eval` plays the same first-round and final tables (same seeds,
+fields, seats and cards) with one hero and writes each table's result, so two heroes compare
+table by table (`compare`):
+
+    python holdem/training/tourney.py eval --out a.json --hero-v7 runs/x/models/v7_0100 --fallback runs/chipzen_v6/bot/models
+    python holdem/training/tourney.py eval --out b.json --finals-from a.json
+    python holdem/training/tourney.py compare a.json b.json
 """
 
 import argparse
@@ -345,6 +354,12 @@ def _field_bots(names, seed):
     return [make(nm, seed + 1 + i) for i, nm in enumerate(names)]
 
 
+def hero_spec_v7(folder, fallback=HERO_MODELS, sixmax_tour=None):
+    """A v7 bot (`bot/v7_bot.py`) from a model folder; formats without a v7 model play `fallback`."""
+    return {"kind": "v7", "models": str(folder), "fallback": str(fallback) if fallback else None,
+            "sixmax_tour": sixmax_tour}
+
+
 def hero_spec(models=HERO_MODELS, equity_samples=1000):
     """The v6.1 image's bot (6-max policy, heads-up policy for two-player hands, all-in check on)."""
     m = Path(models)
@@ -507,10 +522,107 @@ def curves(objective, data, samples):
     return "\n".join(lines)
 
 
+def spec_from_args(args):
+    if getattr(args, "hero_v7", None):
+        return hero_spec_v7(args.hero_v7, args.fallback)
+    return hero_spec(args.hero_models, args.equity_samples)
+
+
+def evaluate_hero(out, tables, finals, workers, seed, spec, finals_from=None, field=FIELD):
+    """Each first-round table and final table with `spec` as the hero, seeded so another hero
+    plays exactly the same tables (`finals_from`: reuse another evaluation's final tables rather
+    than simulating field-only first rounds again). Writes and returns the per-table results."""
+    rng = np.random.default_rng(seed)
+    r1_jobs = []
+    for i in range(tables):
+        n = _draw(rng, TABLE_SIZES)
+        r1_jobs.append((spec, _field(rng, n - 1, field), _draw(rng, ADVANCE), int(seed * 1000 + i)))
+    t0 = time.time()
+    with mp.get_context("spawn").Pool(workers) as pool:
+        if finals_from:
+            final_tables = json.loads(Path(finals_from).read_text())["final_tables"][:finals]
+        else:
+            seeds_jobs, groups = [], []
+            while len(groups) < finals:
+                advance = _draw(rng, ADVANCE)
+                g = []
+                for _ in range(6 // advance):
+                    n = _draw(rng, TABLE_SIZES)
+                    g.append(len(seeds_jobs))
+                    seeds_jobs.append((None, _field(rng, n, field), advance,
+                                       int(seed * 1000 + 500000 + len(seeds_jobs))))
+                groups.append(g)
+            fo = pool.map(first_round_job, seeds_jobs, chunksize=4)
+            final_tables = []
+            for gi, g in enumerate(groups):
+                carried = [x for j in g for x in fo[j]["end"] if x > 0]
+                if len(carried) < 3:
+                    continue
+                level = max(fo[j]["next_level"] for j in g)
+                hero = int(rng.integers(len(carried)))
+                final_tables.append({"names": _field(rng, len(carried) - 1, field), "stacks": carried,
+                                     "level": level, "hero": hero, "seed": int(seed * 1000 + 900000 + gi)})
+        r1 = pool.map(first_round_job, r1_jobs, chunksize=1)
+        fin = pool.map(final_job, [(spec, f["names"], f["stacks"], f["level"], f["hero"], f["seed"])
+                                   for f in final_tables], chunksize=1)
+    first = [{"seed": job[3], "n": rec["n"], "advance": rec["advance"], "advanced": bool(rec["end"][rec["hero"]] > 0),
+              "share": rec["end"][rec["hero"]] / max(1, sum(rec["end"])), "hands": rec["hands"],
+              "errors": int(sum(rec["errors"]))} for job, rec in zip(r1_jobs, r1)]
+    fins = [{"seed": f["seed"], "won": bool(rec["end"][rec["hero"]] > 0),
+             "start_share": f["stacks"][f["hero"]] / max(1, sum(f["stacks"])), "hands": rec["hands"],
+             "errors": int(sum(rec["errors"]))} for f, rec in zip(final_tables, fin)]
+    data = {"hero": spec, "seed": seed, "first_round": first, "finals": fins, "final_tables": final_tables,
+            "seconds": round(time.time() - t0, 1)}
+    Path(out).write_text(json.dumps(data))
+    return data
+
+
+def _mean_ci(xs):
+    xs = np.asarray(xs, dtype=np.float64)
+    if not len(xs):
+        return float("nan"), float("nan")
+    return float(xs.mean()), float(1.96 * xs.std(ddof=1) / np.sqrt(len(xs))) if len(xs) > 1 else float("nan")
+
+
+def summary_lines(a, b=None, label_a="a", label_b="b"):
+    """Advance rate, final wins and their table-by-table differences."""
+    lines = []
+    for lab, d in ((label_a, a), (label_b, b)):
+        if d is None:
+            continue
+        m1, h1 = _mean_ci([r["advanced"] for r in d["first_round"]])
+        m2, h2 = _mean_ci([r["won"] for r in d["finals"]])
+        err = sum(r["errors"] for r in d["first_round"] + d["finals"])
+        lines.append(f"{lab}: advanced from {100 * m1:.1f} ± {100 * h1:.1f}% of {len(d['first_round'])} first-round "
+                     f"tables; won {100 * m2:.1f} ± {100 * h2:.1f}% of {len(d['finals'])} final tables; "
+                     f"decision errors {err}")
+    if b is not None:
+        ra = {r["seed"]: r for r in a["first_round"]}
+        fa = {r["seed"]: r for r in a["finals"]}
+        d1 = [float(ra[r["seed"]]["advanced"]) - float(r["advanced"]) for r in b["first_round"] if r["seed"] in ra]
+        d2 = [float(fa[r["seed"]]["won"]) - float(r["won"]) for r in b["finals"] if r["seed"] in fa]
+        m1, h1 = _mean_ci(d1)
+        m2, h2 = _mean_ci(d2)
+        lines.append(f"{label_a} minus {label_b}, table by table: advance {100 * m1:+.1f} ± {100 * h1:.1f} points "
+                     f"({len(d1)} tables), final wins {100 * m2:+.1f} ± {100 * h2:.1f} points ({len(d2)} tables)")
+    return lines
+
+
+def cmd_eval(args):
+    spec = spec_from_args(args)
+    data = evaluate_hero(args.out, args.tables, args.finals, args.workers, args.seed, spec, args.finals_from)
+    print("\n".join(summary_lines(data, label_a="hero")))
+
+
+def cmd_compare(args):
+    a, b = (json.loads(Path(f).read_text()) for f in (args.files[0], args.files[1]))
+    print("\n".join(summary_lines(a, b, Path(args.files[0]).stem, Path(args.files[1]).stem)))
+
+
 def cmd_fit(args):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    spec = hero_spec(args.hero_models, args.equity_samples)
+    spec = spec_from_args(args)
     sim = out / "sim.json"
     if sim.exists() and not args.resimulate:
         data = json.loads(sim.read_text())
@@ -545,8 +657,9 @@ def cmd_fit(args):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("fit",))
-    ap.add_argument("--out", required=True)
+    ap.add_argument("command", choices=("fit", "eval", "compare"))
+    ap.add_argument("files", nargs="*", help="compare: two eval files")
+    ap.add_argument("--out", default=None)
     ap.add_argument("--tables", type=int, default=300, help="first-round tables with the hero")
     ap.add_argument("--finals", type=int, default=300, help="final tables with the hero")
     ap.add_argument("--workers", type=int, default=8)
@@ -554,9 +667,14 @@ def main():
     ap.add_argument("--hero-models", default=str(HERO_MODELS))
     ap.add_argument("--equity-samples", type=int, default=1000)
     ap.add_argument("--resimulate", action="store_true", help="simulate again even if sim.json exists")
+    ap.add_argument("--hero-v7", default=None, help="a v7 model folder as the hero (bot/v7_bot.py)")
+    ap.add_argument("--fallback", default=str(HERO_MODELS),
+                    help="v6 models folder for the format the v7 hero has no model for")
+    ap.add_argument("--finals-from", default=None, help="eval: reuse the final tables of an earlier eval file")
     args = ap.parse_args()
-    if args.command == "fit":
-        cmd_fit(args)
+    if args.command != "compare" and not args.out:
+        ap.error("--out is required")
+    {"fit": cmd_fit, "eval": cmd_eval, "compare": cmd_compare}[args.command](args)
 
 
 if __name__ == "__main__":

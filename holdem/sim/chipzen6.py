@@ -242,6 +242,10 @@ def compare(path_a, path_b):
 
 
 def hero_spec(args):
+    if getattr(args, "v7", None):  # a v7 model folder; formats without a v7 model play --fallback
+        tour = json.loads(Path(args.sixmax_tour).read_text()) if args.sixmax_tour else \
+            {"equal_stacks": {"advance": 2, "final": True}}  # these lineups are winner-take-all tables
+        return {"kind": "v7", "models": args.v7, "fallback": args.fallback, "sixmax_tour": tour}
     return {"kind": "transformer", "policy": args.policy, "solver": False, "fixed_work": True,
             "tournament": args.tournament or None, "tournament_model": args.tournament_model,
             "tournament_table": args.tournament_table, "tournament_check": not getattr(args, "tournament_vs_fold", False),
@@ -281,6 +285,10 @@ def main():
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=6000)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--v7", default=None, help="the bot under test is a v7 model folder (v7_6max.npz and/or v7.npz)")
+    ap.add_argument("--fallback", default=None, help="with --v7: v6 models folder for the format without a v7 model")
+    ap.add_argument("--sixmax-tour", default=None,
+                    help="with --v7: JSON mapping a table's first-hand stacks to its situation (default: winner takes all)")
     args = ap.parse_args()
     lineup = LINEUPS.get(args.lineup, args.lineup).split(",")
     spec = hero_spec(args)
