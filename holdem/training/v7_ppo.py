@@ -60,7 +60,9 @@ def to_tensors(data, device, keys):
         if k not in data:
             continue
         v = data[k]
-        if k in ("cards", "pub_cards", "hero_s", "tslot", "act", "combo_s", "buckets"):
+        if k == "buckets":
+            pass  # kept as uint8 (1,326 per decision); the card loss widens the rows it uses
+        elif k in ("cards", "pub_cards", "hero_s", "tslot", "act", "combo_s"):
             v = v.astype(np.int64)
         elif v.dtype in (np.float16, np.float64):
             v = v.astype(np.float32)
@@ -114,7 +116,7 @@ class CardLoss:
             bi, si = bi[pick], si[pick]
         rows = idx[bi]
         cards = data["pub_cards"][rows]
-        buckets = data["buckets"][rows] if "buckets" in data else torch.as_tensor(
+        buckets = data["buckets"][rows].long() if "buckets" in data else torch.as_tensor(
             np.stack([spectator_buckets(c) for c in cards.cpu().numpy()]).astype(np.int64), device=cards.device)
         logits = v7_net.pub_combo_logits(net.pub, zs[bi, si], self.feats(cards, buckets))
         blocked = self.cic[cards].any(dim=1) | self.cic[data["hero_s"][rows]].any(dim=1)
@@ -311,7 +313,7 @@ def cmd_distill(args):
                 chosen = [anchors[int(i)] for i in rng.choice(len(anchors), min(2, len(anchors)), replace=False)] \
                     if anchors else []
                 cfg = common_cfg(args, range_bytes, pop_weights, agent_bots, objective)
-                cfg.update(teacher=True, v7_public=public, persist=False,
+                cfg.update(teacher=True, v7_public=public, persist=True,  # whole matches, for the Phi refit
                            pool_range_models=[r for _, r in chosen] if any(r for _, r in chosen) else None)
                 jobs = [(teacher, [w for w, _ in chosen], int(rng.integers(2**31)), args.samples, cfg)
                         for _ in range(args.workers)]
