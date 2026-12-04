@@ -89,10 +89,20 @@ Reads and opponent modeling
     the observed gap; the gate asks more than the data allows at that point. On held-out real
     bots, reply predictions still trail a running count of each bot's replies, because the
     model stays close to the simulated population for bots unlike it.
-  - Next: add copies of recorded Chipzen bots to the simulated opponents, asked for replies to
-    every one of our actions like the other simulated bots, keeping the held-out real bots'
-    copies out. Restate the paired gate against what an ideal estimator could reach at each
-    hand count, and add replies on held-out real bots against the running count as a gate.
+  - Phase 1d (2026-12-03, run `opp1d`): copies of recorded bots played 30% or 60% of the
+    simulated sessions, from a copy network that never saw the held-out real bots. The paired
+    gate is now judged against an ideal estimator's large-bet fold gap at the same hand counts,
+    and replies on held-out real bots must beat a running count of each bot's replies in every
+    hands-seen bin. Reads improved slightly with more copies, and the state told the paired
+    opponents apart better (accuracy about 0.9), but the predicted large-bet fold gap stayed
+    near zero against an ideal estimate of about 0.09. Replies on held-out real bots still
+    trail the running count in every bin, even in the first few hands, and the running count
+    also matches the model on copies it trained against. The state carries the information;
+    the reply prediction does not use it.
+  - Next: anchor the reply head on the running count of the opponent's replies (the model
+    predicts a per-combo correction to it), so replies cannot do worse than counting, and add
+    a paired test of an opponent who bets only strong hands against one who bets as often
+    with any hand.
 - [ ] Read check on real 6-max hands. The recorded top-bot set has about 300 6-max matches
   with every hole card, so the shipped 6-max reads can be scored exactly against the cards
   each player held, without a new download.
@@ -109,10 +119,18 @@ Training setup
   table, more data still helps, and most of these bots play close to fixed rules. About
   half the copies match every style statistic of the real bot. v6 heads-up beats all ten of
   the best copies, and the copies keep part of the bots' relative strength.
-- [ ] Use the copies in heads-up training and as a held-out test. Weight bots so that those
-  playing thousands of matches among themselves do not dominate, and keep the copies a
-  moderate share of seats: they supply realistic tendencies, while strength still comes from
-  self-play and CFR. Score new policies against copies of bots held out of the training mix.
+- [x] Copies in heads-up training, combined with the corrected control run (2026-12-03, run
+  `hu_copies_s929`): copies at about a quarter of sessions, depth-aware CFR bots, Chipzen's
+  levels, the 4-bet prior and 2,000 equity deals in training, no `exploit_bot`, half the
+  usable copies held out. The selected checkpoint (the last one saved, at iteration 250 of 289,
+  stopped by time) beat v6 by about 2 points of match wins on average against the held-out
+  copies, gaining on 9 of 12, and was even with v6 against the rival, the PHH bot and
+  `cfr_bot`. It is the first heads-up run since v6 that did not get worse against held-out
+  opponents. Against the bots it trained on it gained about as much, so one style for every
+  opponent is near its limit; larger margins need play that adapts to each opponent.
+- [ ] Ship the `hu_copies_s929` checkpoint as the heads-up policy at 2,000 equity deals, after a
+  check at deployment settings.
+- [ ] Continue `hu_copies_s929` from its last checkpoint; the selected checkpoint was the last.
 - [ ] Six-max copies, once the heads-up use shows a gain. The recorded set has about 300
   six-max matches.
 - [ ] All-in rule retest. Training with the all-in offered only near the largest regular size
