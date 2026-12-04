@@ -570,6 +570,7 @@ def main():
                     help="share of extreme personalities for tilted: opponents (default: training's 0.25)")
     ap.add_argument("--opponent-stats", action="store_true",
                     help="also record and report the opponent's style (VPIP, aggression, shoves, big-bet strength)")
+    ap.add_argument("--v7", default=None, help="the bot under test is a v7 model folder (v7.npz, preflop_pairs.npz)")
     ap.add_argument("--hero", default=None,
                     help="a field bot name to test instead of the transformer bot (e.g. x:cfr_bot)")
     ap.add_argument("--levels", choices=("fixed", "chipzen"), default="fixed",
@@ -591,6 +592,8 @@ def main():
                 "tendency_inputs": not args.default_tendencies, "allin_rule": args.allin_rule}
         if args.hero:
             hero = {"kind": "field", "name": args.hero}
+        if args.v7:
+            hero = {"kind": "v7", "models": args.v7}
         jobs, specs = [], []
         pool_range = None if args.pool_range_model == "none" else args.pool_range_model
         for name in args.opponents.split(","):
@@ -610,7 +613,7 @@ def main():
                     "equity_samples": args.equity_samples,
                     "models": args.models,
                     "default_tendencies": args.default_tendencies, "allin_rule": args.allin_rule,
-                    "hero": args.hero, "levels": args.levels}
+                    "hero": args.hero, "v7": args.v7, "levels": args.levels}
             if any(s["kind"] == "train" for s in specs) or args.opponent_stats:  # absent from older files
                 meta["opponent_specs"] = specs
             Path(args.out).write_text(json.dumps({**meta, "results": results,

@@ -148,3 +148,19 @@ def test_rollout_rewards_follow_the_objective():
     assert sum(v[0] for v in matches.values()) > 0
     # a finished match's returns from its first hand add up to scale x (payoff - Phi(start))
     assert np.isfinite(data["ret"]).all() and np.abs(data["ret"]).max() <= 2 * 10.0 + 1e-6
+
+
+@pytest.mark.skipif(not PAIRS.exists(), reason="preflop pair table not built")
+def test_v7_bot_plays_a_match(tmp_path):
+    import shutil
+    from sim.harness import play_match
+    from v7_bot import V7Bot
+    from field.styles import make
+    torch.manual_seed(3)
+    v7_net.export_v7(v7_net.V7Net(), tmp_path / "v7.npz")
+    shutil.copy(PAIRS, tmp_path / "preflop_pairs.npz")
+    bot = V7Bot(models=tmp_path, seed=1, summary=False)
+    m = play_match([bot, make("tag", 2)], seed=4, starting_stack=1000, max_hands=40, first_dealer=0)
+    assert m["errors"][0] == 0 and bot.stats["errors"] == 0 and bot.stats["decisions"] > 0
+    assert bot.sums  # the opponent's hands were encoded into its running state
+    assert max(n for _, n in bot.sums.values()) >= 1
