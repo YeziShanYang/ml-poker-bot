@@ -453,8 +453,9 @@ def samples_from(data, objective, field_entrants=None):
         if two is not None:
             st2 = state_of(ep, bnd[two][0], bnd[two][1])
             y = objective.payoff(st2, h)
+            hu_ep = dict(ep, advance=1)  # the heads-up finish runs to one player
             for stacks, bb in bnd[two:]:
-                hu_samples.append((state_of(ep, stacks, bb), h, won))
+                hu_samples.append((state_of(hu_ep, stacks, bb), h, won))
         else:
             y = won
         for stacks, bb in six_part:
@@ -518,11 +519,12 @@ def cmd_fit(args):
     obj = SixMaxTourney()
     entrants = data.get("field_entrants")
     samples, final_samples, hu_samples = samples_from(data, obj, entrants)
-    before = soft_log_loss(obj, samples)
     for _ in range(3):  # the fixed point: edges, then payoffs under them, then corrections
         obj = obj.fit(samples, final_samples, hu_samples)
         samples, final_samples, hu_samples = samples_from(data, obj, entrants)
-    after = soft_log_loss(obj, samples)
+    obj = obj.fit(samples)  # corrections for the final payoffs
+    base_only = SixMaxTourney(obj.final_scale, obj.final_ref_total_bb, obj.hu.scale, obj.hu.ref_total_bb)
+    before, after = soft_log_loss(base_only, samples), soft_log_loss(obj, samples)
     hero_wins = [float(r["end"][r["hero"]] > 0) for r in data["finals"]]
     adv = [float(r["end"][r["hero"]] > 0) for r in data["first_round"]]
     errors = sum(sum(r["errors"]) for r in data["first_round"] + data["finals"])
@@ -530,7 +532,8 @@ def cmd_fit(args):
               f"{len(data['finals'])} final tables (hero in one finalist's seat), decision errors {errors}",
               f"hero advanced from {np.mean(adv):.3f} of first-round tables; won {np.mean(hero_wins):.3f} of finals "
               f"(even share {np.mean([1 / len(r['end']) for r in data['finals']]):.3f})",
-              f"potential cross-entropy on first-round and final samples: base {before:.4f}, fitted {after:.4f}",
+              f"potential cross-entropy on the episodes' payoffs (first-round and final samples): base alone "
+              f"{before:.4f}, with the fitted correction {after:.4f}",
               f"coefficients ({', '.join(('bias',) + FEATURES)}): first round {np.round(obj.coef_table, 3).tolist()}, "
               f"final {np.round(obj.coef_final, 3).tolist()}",
               curves(obj, data, samples)]
