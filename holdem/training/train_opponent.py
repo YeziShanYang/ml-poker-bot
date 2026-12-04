@@ -1,5 +1,10 @@
 """Train and evaluate the opponent model (`nlhe/opponent_model.py`) on simulated heads-up
-sessions and, with `--real`, recorded Chipzen matches (`training/chipzen_real.py`).
+sessions and, with `--real`, recorded Chipzen matches (`training/chipzen_real.py`). With
+`--format 6max` the same model is trained on tables of three to six players (the v6 6-max
+training mix, a held-out set of the rival and the Chipzen-like 6-max bots, and the recorded
+6-max matches): each (observer, target) pair has its own opponent state, and the range
+transformer reads the target's facts and the target flags on the action tokens, so nothing
+in the network depends on the number of players.
 
 The model's inputs never include our hole cards (`opponent_model.spectator_cards`); our
 cards only mask combos in the loss, as the bot masks them in play.
@@ -73,6 +78,11 @@ RUNS = HOLDEM / "training" / "runs"
 DEFAULT_POLICY = RUNS / "v6_hu_s616" / "cand_models" / "policy.npz"
 DEFAULT_RANGE = RUNS / "v6_hu_s616" / "range.npz"
 SHIPPED_HU_RANGE = RUNS / "chipzen_v6" / "bot" / "models" / "hu" / "range.npz"
+DEFAULT_POLICY_6MAX = RUNS / "v6_6max_s616" / "cand_models" / "policy.npz"
+DEFAULT_RANGE_6MAX = RUNS / "v6_6max_s616" / "range.npz"
+SHIPPED_6MAX_RANGE = RUNS / "chipzen_v6" / "bot" / "models" / "range.npz"
+FORMAT_DEFAULTS = {"hu": (DEFAULT_POLICY, DEFAULT_RANGE, SHIPPED_HU_RANGE),
+                   "6max": (DEFAULT_POLICY_6MAX, DEFAULT_RANGE_6MAX, SHIPPED_6MAX_RANGE)}
 POOL = ["bot/models/policy.npz", "training/runs/v5_s515/cand_models/policy.npz",
         "training/runs/v5_s515/policy/policy_0300.npz", "training/runs/v2/policy_0150.npz",
         "training/runs/v4/policy_latest.npz", "training/runs/refine/policy/policy_latest.npz"] + \
@@ -104,6 +114,18 @@ LONG_HELD_OUT_MIX = dict(HELD_OUT_MIX, freezeout=0.3, tables=24, session_hands=(
 # training set at a chosen share.
 COPIES_MIX = dict(LONG_MIX, p_self=0.0, p_pool=0.0, agent_bots="clone_bot", agent_share=1.0, style_share=0.0,
                   pop_mixed=0.0)
+# 6-max: the v6 6-max training mix (`training/v6.sh MODE=6max`: tables of three to six, 70% of
+# six, sessions end when two players are left, as in 6-max training), without counterfactual
+# replies. The held-out set seats only the rival and the Chipzen-like 6-max bots, which no
+# training mix uses.
+SIXMAX_MIX = dict(format="6max", p_six=0.7, population=True, mix_pool=0.3,
+                  pop_weights="nit=0.32,reg=0.18,lag=0.10,overbettor=0.08,station=0.12,maniac=0.08,limper=0.12",
+                  agent_bots="ehs_bot,cfr_bot,sim_bot=0.2,exploit_bot=0.3", agent_share=0.3, style_share=0.15,
+                  tilt_extreme=0.25, freezeout=0.6, deep_share=0.5, p_self=0.30, p_pool=0.25, tables=40,
+                  pop_mixed=0.5)
+SIXMAX_HELD_OUT_MIX = dict(format="6max", p_six=0.7, population=True, mix_pool=0.0, pop_weights=None,
+                           agent_bots="rival,znit,zreg,zstation", agent_share=1.0, style_share=0.0,
+                           tilt_extreme=0.0, freezeout=0.6, deep_share=0.5, p_self=0.0, p_pool=0.0, tables=40)
 N_FOLD_SIZES = 5  # our actions 2-6: raise 0.33, 0.75, 1.25 pot, all in, 2x pot
 HAND_KEYS = ("session", "observer", "target_seat", "hand_number", "cards", "numeric", "actions", "valid", "shown")
 SEEN_BINS = (0, 1, 2, 5, 10, 20, 30, 50, 100, 200)
@@ -1433,9 +1455,11 @@ def format_prefill(s):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--policy", default=str(DEFAULT_POLICY))
-    ap.add_argument("--policy-range-model", default=str(DEFAULT_RANGE))
-    ap.add_argument("--baseline", default=str(SHIPPED_HU_RANGE))
+    ap.add_argument("--format", choices=("hu", "6max"), default="hu",
+                    help="heads-up sessions, or tables of three to six players (SIXMAX_MIX)")
+    ap.add_argument("--policy", default=None, help="the learner seat's policy (default: v6 of the format)")
+    ap.add_argument("--policy-range-model", default=None, help="its range model (default: v6 of the format)")
+    ap.add_argument("--baseline", default=None, help="shipped range model to compare with (default: the format's)")
     ap.add_argument("--decisions", type=int, default=150000)
     ap.add_argument("--heldout-decisions", type=int, default=30000)
     ap.add_argument("--chunks", type=int, default=1)
@@ -1485,8 +1509,17 @@ def main():
     args = ap.parse_args()
     if args.torch_threads:
         torch.set_num_threads(args.torch_threads)
-    train_mix, held_mix = {"long": (LONG_MIX, LONG_HELD_OUT_MIX), "copies": (COPIES_MIX, LONG_HELD_OUT_MIX)}.get(
-        args.mix, (TRAIN_MIX, HELD_OUT_MIX))
+    policy_d, range_d, baseline_d = FORMAT_DEFAULTS[args.format]
+    args.policy = args.policy or str(policy_d)
+    args.policy_range_model = args.policy_range_model or str(range_d)
+    args.baseline = args.baseline or str(baseline_d)
+    if args.format == "6max":
+        if args.mix != "v1b":
+            raise SystemExit("--format 6max uses its own mix (SIXMAX_MIX); --mix applies to heads-up")
+        train_mix, held_mix = SIXMAX_MIX, SIXMAX_HELD_OUT_MIX
+    else:
+        train_mix, held_mix = {"long": (LONG_MIX, LONG_HELD_OUT_MIX),
+                               "copies": (COPIES_MIX, LONG_HELD_OUT_MIX)}.get(args.mix, (TRAIN_MIX, HELD_OUT_MIX))
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     meta = {"args": vars(args)}

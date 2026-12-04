@@ -1,4 +1,5 @@
-"""Recorded Chipzen heads-up matches as opponent-model data (`train_opponent.py --real`).
+"""Recorded Chipzen matches as opponent-model data (`train_opponent.py --real`): heads-up
+matches by default, tables of three to six players with `--format 6max`.
 
 Each match is replayed through `nlhe.engine`. The shown hole cards and the board are dealt
 as recorded and the cards nobody saw are random, which changes none of the actions. A
@@ -14,20 +15,22 @@ combo is known at each of its decisions however the hand ended, so training can 
 reply given the true combo. Otherwise only showdown hands carry a combo (`shown_public`),
 and training sums the reply over the hidden cards.
 
-For every target bot in a match, from the other seat's point of view (the observer):
+For every target bot in a match, from each other seat's point of view (the observer; heads-up
+there is one):
 
 - one hand record per hand (`opponent_model.hand_record`: the target's play, its cards
   when shown), for the target's running state;
-- one row at each of the observer's decisions: the opponent model's inputs (no hole cards,
-  board-only suit labels; our cards for masking only when they were shown), the
-  observer's action, the target's reply when it acts next on the same street, and the
-  target's combo when it was shown. When both players' cards were shown, the row also
-  holds the shipped range model's inputs (hole-labelled cards, tracked tendencies, match
-  memory) so the two can be compared on the same rows.
+- one row at each of the observer's decisions while the target is still in the hand: the
+  opponent model's inputs (no hole cards, board-only suit labels; our cards for masking only
+  when they were shown), the observer's action, the target's reply when the target acts next
+  on the same street, and the target's combo when it was shown. When the observer's and the
+  target's cards were shown, the row also holds the shipped range model's inputs
+  (hole-labelled cards, tracked tendencies of the opponents in the hand as the bot computes
+  them, match memory) so the two can be compared on the same rows.
 
 The replay JSON is untrusted: run this with `python -I`, from outside the data folder.
 
-    python -I holdem/training/chipzen_real.py <replay dir> <out.npz> [--workers 8]
+    python -I holdem/training/chipzen_real.py <replay dir> <out.npz> [--workers 8] [--format 6max]
 """
 
 import argparse
@@ -50,7 +53,7 @@ from nlhe import cards as C  # noqa: E402
 from nlhe import features as F  # noqa: E402
 from nlhe.engine import PHASES, Hand  # noqa: E402
 from nlhe.memory import MatchMemory  # noqa: E402
-from nlhe.obs import observe  # noqa: E402
+from nlhe.obs import observe, opponents_in_hand  # noqa: E402
 from nlhe.opponent_model import hand_record, spectator_buckets, spectator_cards  # noqa: E402
 from nlhe.opponents import Tracker  # noqa: E402
 from nlhe.range_model import canonical_combo_index, target_inputs  # noqa: E402
@@ -67,34 +70,44 @@ def _tables():
 
 def parse_match(job):
     """Rows, hand records and counts for one match file. job: (path, match index,
-    {seat: (bot index, name)} for the target seats, seed)."""
-    path, mi, target_seats, seed = job
+    {seat: (bot index, name)} for the target seats, seed[, format]). With format "6max",
+    hands dealt to only two players are skipped: the heads-up model plays those, and Chipzen
+    keeps the table's button order when a table is down to two (the small blind can act first
+    after the flop), which the engine's heads-up order does not reproduce."""
+    path, mi, target_seats, seed = job[:4]
+    min_live = 3 if len(job) > 4 and job[4] == "6max" else 2
     out_rows, out_hands = [], []
-    counts = {"hands": 0, "dropped": 0, "out_of_turn": 0, "rejected": 0, "amount": 0, "stacks": 0, "unfinished": 0}
+    counts = {"hands": 0, "dropped": 0, "out_of_turn": 0, "rejected": 0, "amount": 0, "stacks": 0, "unfinished": 0,
+              "heads_up_skipped": 0}
     try:
         data = json.loads(gzip.open(path).read())
     except (OSError, ValueError):
         counts["unreadable"] = 1
         return out_rows, out_hands, counts
     players = data.get("metadata", {}).get("players") or []
-    if len(players) != 2 or not target_seats:
+    if len(players) < 2 or not target_seats:
         return out_rows, out_hands, counts
+    n = max(int(p.get("seat", i)) for i, p in enumerate(players)) + 1
     rng = np.random.default_rng(seed)
     pre = _tables().preflop
     memory = MatchMemory(pre)
     tracker = Tracker()
     for hj in data.get("hands") or []:
-        stacks = [0, 0]
+        stacks = [0] * n
         for s in hj.get("starting_stacks") or []:
-            if s.get("seat") in (0, 1):
+            if isinstance(s.get("seat"), int) and 0 <= s["seat"] < n:
                 stacks[s["seat"]] = int(s["starting_stack"])
-        if min(stacks) <= 0:
+        live = [s for s in range(n) if stacks[s] > 0]
+        if len(live) < 2:
+            continue
+        if len(live) < min_live:
+            counts["heads_up_skipped"] += 1
             continue
         counts["hands"] += 1
         try:
-            deck, shown = _deck(hj, 2, rng)  # every known card (all seats' with a logged-in fetch)
-            full = hj.get("hole_cards_hidden") is False and len(shown) == 2
-            dealer = _dealer(hj, [0, 1])
+            deck, shown = _deck(hj, n, rng)  # every known card (all seats' with a logged-in fetch)
+            full = hj.get("hole_cards_hidden") is False and all(s in shown for s in live)
+            dealer = _dealer(hj, live)
             hand = Hand(stacks, dealer, int(hj["blinds"]["small_blind"]), int(hj["blinds"]["big_blind"]), 0,
                         deck, int(hj["hand_number"]))
         except (KeyError, ValueError, TypeError, IndexError):
@@ -114,11 +127,13 @@ def parse_match(job):
                 amount = hand.bet[s] + int(a.get("amount", 0)) if kind == "raise" else 0
                 gs = GameState.from_turn_request(hand.request(s), your_seat=s, dealer_seat=hand.dealer)
                 view = observe(gs, bb)
-                t = 1 - s
-                row = _row(view, s, t, hand, shown, memory, tracker, rng, mi, target_seats[t]) \
-                    if t in target_seats else None
-                if row is not None:
-                    row["direct"] = full
+                # one row per target bot still in the hand (heads-up: the other seat)
+                new = []
+                for t in sorted(target_seats):
+                    if t != s and t in hand.live and t not in hand.folded:
+                        row = _row(view, s, t, hand, shown, memory, tracker, rng, mi, target_seats[t])
+                        row["direct"] = full
+                        new.append((t, row))
                 usable = hand.act(s, kind, amount)
                 entry = hand.history[-1]
                 if not usable:
@@ -131,8 +146,9 @@ def parse_match(job):
                 for r_i in waiting.pop(s, []):
                     if rows[r_i]["_phase"] == entry["phase"] and rows[r_i]["_index"] == len(hand.history) - 1:
                         rows[r_i]["response"] = observed_action(view, entry)
-                if row is not None:
-                    row["our_action"] = observed_action(view, entry)
+                ours = observed_action(view, entry)
+                for t, row in new:
+                    row["our_action"] = ours
                     rows.append(row)
                     if not hand.done and hand.actor == t and PHASES[hand.street] == entry["phase"]:
                         row["_phase"], row["_index"] = entry["phase"], len(hand.history)
@@ -145,14 +161,14 @@ def parse_match(job):
         if problem is None and after:
             went_to_showdown = len(hand._active()) >= 2
             known = all(s in shown for s in hand._active()) if went_to_showdown else True
-            actual = [int(after.get(str(i), after.get(i, -1))) for i in (0, 1)]
+            actual = [int(after.get(str(i), after.get(i, -1 if stacks[i] > 0 else 0))) for i in range(n)]
             if known and actual != list(hand.stacks):
                 problem = "stacks"
         if problem is not None:
             counts["dropped"] += 1
             counts[problem] += 1
             continue
-        actual = [int(after.get(str(i), after.get(i, hand.stacks[i]))) for i in (0, 1)] if after else list(hand.stacks)
+        actual = [int(after.get(str(i), after.get(i, hand.stacks[i]))) for i in range(n)] if after else list(hand.stacks)
         # cards a player saw live: only those of the players still in when the replay reached a
         # showdown. A logged-in record also lists the remaining player's cards after a fold in
         # `showdown` (with no hand rank), which nobody saw at the table. Where the record ranks
@@ -177,12 +193,18 @@ def parse_match(job):
                 r["combo_s"], r["opp_combo"] = -1, -1
             out_rows.append(r)
         for t in target_seats:
-            cards, numeric, actions, valid = hand_record(
-                hand.history, hand.start_stacks, hand.dealer, bb, list(hand.board), 1 - t, t,
-                public.get(t), actual[t] - hand.start_stacks[t])
-            out_hands.append({"session": mi, "observer": 1 - t, "target_seat": t, "hand_number": hand.hand_number,
-                              "cards": cards.astype(np.int8), "numeric": numeric,
-                              "actions": actions.astype(np.float16), "valid": valid, "shown": t in public})
+            if t not in hand.live:
+                continue
+            for observer in hand.live:
+                if observer == t:
+                    continue
+                cards, numeric, actions, valid = hand_record(
+                    hand.history, hand.start_stacks, hand.dealer, bb, list(hand.board), observer, t,
+                    public.get(t), actual[t] - hand.start_stacks[t])
+                out_hands.append({"session": mi, "observer": observer, "target_seat": t,
+                                  "hand_number": hand.hand_number, "cards": cards.astype(np.int8),
+                                  "numeric": numeric, "actions": actions.astype(np.float16), "valid": valid,
+                                  "shown": t in public})
         result = dict(hand.result)
         result["showdown"] = [e for e in (result.get("showdown") or []) if e.get("seat") in public]
         memory.update(result, hand.dealer, -1, bb, board=[C.name(c) for c in hand.full_board])
@@ -198,7 +220,9 @@ def _row(view, observer, target, hand, shown, memory, tracker, rng, mi, bot):
         eq = F.equity_batch([F.equity_request(view)], _tables(), rng)[0]
     else:
         eq = (0.0, 0.0)
-    enc = F.encode(view, eq[0], eq[1], tracker.features([target]), seats=tracker.seat_rows([target]))
+    # the opponents' tendencies as the bot computes them (heads-up: the target's alone)
+    enc = F.encode(view, eq[0], eq[1], tracker.features(opponents_in_hand(view)),
+                   seats=tracker.seat_rows([s for s in view.live if s != view.seat]))
     flags, tgt = target_inputs(view, target)
     mem, mem_valid = memory.tokens(target)
     return {"cards": enc[0].astype(np.int8), "numeric": enc[1], "actions": enc[2].astype(np.float16),
@@ -211,14 +235,18 @@ def _row(view, observer, target, hand, shown, memory, tracker, rng, mi, bot):
             "_canon_h": canonical_combo_index(view.hole, view.board) if hero_known else None}
 
 
-def build(replay_dir, workers=8, seed=0, max_matches=None):
-    """All matches in `replay_dir` (with its manifest.json): (rows dict, hands dict, info)."""
+def build(replay_dir, workers=8, seed=0, max_matches=None, fmt="hu"):
+    """All matches of the format in `replay_dir` (with its manifest.json): heads-up matches
+    (`fmt` "hu") or tables of three or more seats ("6max"). Returns (rows dict, hands dict, info)."""
+    if fmt not in ("hu", "6max"):
+        raise ValueError(f"format must be hu or 6max, not {fmt!r}")
     replay_dir = Path(replay_dir)
     manifest = json.loads((replay_dir / "manifest.json").read_text())
     targets = manifest["targets"]
     bot_ids = sorted(targets)
     bot_index = {b: i for i, b in enumerate(bot_ids)}
-    matches = sorted((m for m, v in manifest["matches"].items() if v.get("seats") == 2),
+    keep = (lambda v: v.get("seats") == 2) if fmt == "hu" else (lambda v: (v.get("seats") or 0) >= 3)
+    matches = sorted((m for m, v in manifest["matches"].items() if keep(v)),
                      key=lambda m: manifest["matches"][m].get("completed_at") or "")
     if max_matches:
         matches = matches[::max(1, len(matches) // max_matches)][:max_matches]
@@ -234,7 +262,7 @@ def build(replay_dir, workers=8, seed=0, max_matches=None):
             if bid in bot_index:
                 ts[int(seat)] = (bot_index[bid], targets[bid]["name"])
         if ts:
-            jobs.append((str(path), mi, ts, seed * 100003 + mi))
+            jobs.append((str(path), mi, ts, seed * 100003 + mi, fmt))
             match_info.append((mi, m, v.get("completed_at") or ""))
     with mp.get_context("spawn").Pool(workers) as p:
         results = p.map(parse_match, jobs, chunksize=4)
@@ -251,7 +279,7 @@ def build(replay_dir, workers=8, seed=0, max_matches=None):
                   for k in rows[0]} if rows else {}
     hand_arrays = {k: np.stack([h[k] for h in hands]) if isinstance(hands[0][k], np.ndarray) else np.array([h[k] for h in hands])
                    for k in hands[0]} if hands else {}
-    info = {"matches": len(jobs), "counts": counts, "bots": [targets[b]["name"] for b in bot_ids],
+    info = {"format": fmt, "matches": len(jobs), "counts": counts, "bots": [targets[b]["name"] for b in bot_ids],
             "bot_tags": [targets[b].get("why", []) for b in bot_ids],
             "rows": len(rows), "hand_records": len(hands)}
     return row_arrays, hand_arrays, info
@@ -264,8 +292,10 @@ def main():
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--max-matches", type=int, default=None, help="an evenly spaced subset (smoke tests)")
+    ap.add_argument("--format", choices=("hu", "6max"), default="hu",
+                    help="heads-up matches, or tables of three to six seats")
     args = ap.parse_args()
-    rows, hands, info = build(args.replays, args.workers, args.seed, args.max_matches)
+    rows, hands, info = build(args.replays, args.workers, args.seed, args.max_matches, args.format)
     np.savez(args.out, **{f"r_{k}": v for k, v in rows.items()}, **{f"h_{k}": v for k, v in hands.items()},
              info=np.array(json.dumps(info)))
     print(json.dumps({k: v for k, v in info.items() if k != "bots"}, indent=1))
