@@ -99,10 +99,10 @@ Reads and opponent modeling
     trail the running count in every bin, even in the first few hands, and the running count
     also matches the model on copies it trained against. The state carries the information;
     the reply prediction does not use it.
-  - Next: anchor the reply head on the running count of the opponent's replies (the model
-    predicts a per-combo correction to it), so replies cannot do worse than counting, and add
-    a paired test of an opponent who bets only strong hands against one who bets as often
-    with any hand.
+  - In the reply head the opponent state and our candidate action are added before one small
+    layer, so an effect of the state that depends on bet size is hard to express. Heads-up
+    matches last about 40 hands, so within a match most of a read must come from what bots in
+    general do; per-opponent evidence is a few showdowns and a handful of big bets.
 - [ ] Read check on real 6-max hands. The recorded top-bot set has about 300 6-max matches
   with every hole card, so the shipped 6-max reads can be scored exactly against the cards
   each player held, without a new download.
@@ -125,9 +125,10 @@ Training setup
   usable copies held out. The selected checkpoint (the last one saved, at iteration 250 of 289,
   stopped by time) beat v6 by about 2 points of match wins on average against the held-out
   copies, gaining on 9 of 12, and was even with v6 against the rival, the PHH bot and
-  `cfr_bot`. It is the first heads-up run since v6 that did not get worse against held-out
-  opponents. Against the bots it trained on it gained about as much, so one style for every
-  opponent is near its limit; larger margins need play that adapts to each opponent.
+  `cfr_bot`. It improved the held-out-copy mean without a detected rival/PHH regression,
+  though the reference intervals remain wide. Training-copy gains were similar, which does
+  not establish a shared-policy ceiling. Fixed-opponent specialists and identity-conditioned
+  controls should test how much additional exploitation is achievable.
 - [ ] Ship the `hu_copies_s929` checkpoint as the heads-up policy at 2,000 equity deals, after a
   check at deployment settings.
 - [ ] Continue `hu_copies_s929` from its last checkpoint; the selected checkpoint was the last.

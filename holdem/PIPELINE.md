@@ -1,5 +1,12 @@
 # Data pipeline
 
+Scope note (2026-12-03): the detailed pipeline below primarily describes deployed v6.1 and
+the older v6 training recipe. The new opponent-model and copy-policy experiments train on
+recorded Chipzen data, including retrospective hole-card labels unavailable during live
+play; the copy-policy run uses 2,000 equity deals and the 4-bet prior in training. Statements
+below that no model trains on replays, cards are only available at showdown, or training
+always uses 64 deals do not describe those experiments. See [PLAN.md](PLAN.md) for their status.
+
 How data moves through the bot when it plays, how each model is trained, where each stage is
 limited, and where the proposed changes in [PLAN.md](PLAN.md) attach. Sizes are those of the
 v6.1 image.
