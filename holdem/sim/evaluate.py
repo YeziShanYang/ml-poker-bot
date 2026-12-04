@@ -61,7 +61,8 @@ def _bot_factory(spec, seed):
     from field.styles import make
     if spec["kind"] == "v7":
         from v7_bot import V7Bot
-        return lambda: V7Bot(models=spec["models"], seed=seed, summary=False)
+        return lambda: V7Bot(models=spec["models"], seed=seed, summary=False,
+                             multiway_models=spec.get("fallback"), sixmax_tour=spec.get("sixmax_tour"))
     if spec["kind"] == "transformer":
         from bot import TransformerBot
 

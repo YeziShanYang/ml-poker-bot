@@ -1,9 +1,19 @@
-"""Rollout workers for v7 (heads-up first): sessions, decisions, objective rewards.
+"""Rollout workers for v7: sessions, decisions, objective rewards.
 
 Sessions are `selfplay.Session` tables run as freezeouts on Chipzen's blind schedule (every v7
 session is a match, since the objective pays for winning it), with the same seat kinds: the
 learner, pool policies (v6 anchors with their own range models, or earlier v7 snapshots),
 copies of recorded Chipzen bots, the CFR family and population bots.
+
+`format` "6max" (`cfg`): every session is a tournament table drawn by `training/tourney.py`
+(`sample_episode`: a first-round table of four to six players that stops when the advance count
+remains, a final table with carried stacks, or a winner-take-all single table, the last two
+stopping at two players since the heads-up model plays on), on six seats with the absent players'
+seats empty, Chipzen's tournament blind levels from the table's starting level, and the payoffs
+and potential of `tourney.SixMaxTourney`. A session ends at the advance count, or once no learner
+seat has chips (a busted learner's payoff is 0 whatever the rest of the table does). Multiway
+all-ins keep their realized result; a two-player all-in is replaced by its expectation as
+heads-up.
 
 v7 seats decide through `nlhe.v7`: the public trunk reads each opponent in the hand with that
 seat's own running opponent state (the per-hand encoder's vectors of every earlier hand of the
@@ -49,6 +59,7 @@ from nlhe.reads import read_batch  # noqa: E402
 from nlhe.transformer import Transformer, masked_softmax  # noqa: E402
 from sim.engine import Hand, next_dealer  # noqa: E402
 from training import objective as OBJ  # noqa: E402
+from training import tourney  # noqa: E402,F401  (registers the 6-max objective with OBJ.from_dict)
 from training.selfplay import (DEFAULT_CFG, SEAT_HANDS, Session, Store, allin_rule_masks, apply_tilt,  # noqa: E402
                                heads_up_equity, learner_view, pool_range_models, prior_adjuster,
                                privileged_features, tables)
@@ -56,7 +67,8 @@ from training.selfplay import (DEFAULT_CFG, SEAT_HANDS, Session, Store, allin_ru
 V7_REWARD_SCALE = 10.0  # rewards are scale x changes in Phi (a payoff of 1 is 10 reward units)
 V7_DEFAULTS = {"freezeout": 1.0, "cross_hand": True, "p_heads_up": 1.0, "objective": None, "pairs_path": None,
                "teacher": False, "v7_public": None, "gae_lambda": 0.95, "max_targets": 1,
-               "reward_scale": V7_REWARD_SCALE}
+               "reward_scale": V7_REWARD_SCALE, "format": "hu", "finals_pool": None}
+SIX_SEATS = 6
 DRAIN_PASSES = 200
 _PERSISTED = {}
 _TABLES = {}
@@ -84,9 +96,14 @@ def tourney_state(stacks, bb):
 
 class V7Session(Session):
     """A freezeout table with v7 bookkeeping: hand records per (observer, target), cached opponent
-    states per v7 model, and objective rewards for learner seats."""
+    states per v7 model, and objective rewards for learner seats. With `format` "6max" it is a
+    tournament table (module notes)."""
 
     def __init__(self, rng, cfg, n_pool, seed, objective):
+        self.six = cfg.get("format", "hu") == "6max"
+        if self.six:
+            episode = tourney.sample_episode(rng, cfg.get("finals_pool"))
+            cfg = {**cfg, "p_heads_up": 0.0, "p_six": 1.0, "freezeout": 1.0, "end_at_heads_up": False}
         super().__init__(rng, cfg, n_pool, seed)
         self.objective = objective
         self.records = {}  # (observer, target) -> [hand records]
@@ -94,8 +111,69 @@ class V7Session(Session):
         self.reward_scale = float(cfg.get("reward_scale", V7_REWARD_SCALE))
         self.phi_samples = []  # (TourneyState, seat) at each hand start, for refitting Phi
         self.match_done = False
+        self.tour = {"advance": 1, "final": True}
+        if self.six:
+            self._seat_episode(rng, episode, seed)
+
+    def _seat_episode(self, rng, episode, seed):
+        """Put the episode's players in the six seats (learner seats first), the rest empty."""
+        n_play = len(episode["stacks"])
+        learners = [s for s in range(self.n) if self.agents[s][0] == "L"]
+        others = [s for s in range(self.n) if self.agents[s][0] != "L"]
+        rng.shuffle(others)
+        playing = sorted((learners + others)[:n_play])
+        stacks = [0] * self.n
+        for s, x in zip(playing, rng.permutation(episode["stacks"])):
+            stacks[s] = int(x)
+        self.stacks = stacks
+        self.initial_stacks = list(stacks)
+        self.tour = dict(episode)
+        self.start_level = int(episode["start_level"])
+        live = [s for s in range(self.n) if stacks[s] > 0]
+        self.dealer = live[int(rng.integers(len(live)))]
+        sb, bb = tourney.blinds(self.start_level)
+        self._bot_hook_all("on_match_start", lambda s: {
+            "type": "match_start", "match_id": f"train_{seed}", "your_seat": s,
+            "seats": [{"seat": t, "display_name": f"seat{t}", "is_self": t == s} for t in range(self.n)],
+            "game_config": {"small_blind": sb, "big_blind": bb, "starting_stack": max(stacks),
+                            "num_players": len(live)}})
+
+    def level_blinds(self, hand_number):
+        return tourney.blinds(tourney.level_at(self.start_level, hand_number))
+
+    def start_hand(self, rng):
+        if not self.six:
+            return super().start_hand(rng)
+        self.hand_number += 1
+        self.hands_left -= 1
+        self.sb, self.bb = self.level_blinds(self.hand_number)
+        self.hand = Hand(self.stacks, self.dealer, self.sb, self.bb, 0, rng.permutation(52), self.hand_number)
+        self.hand.bb = self.bb
+        self.buffers = {}
+        self.awaiting = {}
+        for cal in self.calibrators.values():
+            cal.new_hand()
+        hand = self.hand
+        self._bot_hook_all("on_round_start", lambda s: {
+            "type": "round_start", "round_id": f"r_{hand.hand_number}", "round_number": hand.hand_number,
+            "state": hand.round_start_state(s)} if s in hand.hole else {"type": "round_start", "state": {}})
+
+    def alive(self):
+        if not self.six:
+            return super().alive()
+        left = sum(1 for x in self.stacks if x > 0)
+        learner_in = any(self.stacks[s] > 0 for s in range(self.n) if self.agents[s][0] == "L")
+        return self.hands_left > 0 and left > int(self.tour["advance"]) and learner_in
+
+    def tstate(self, stacks, bb):
+        """The objective's state of this table at a hand boundary (`bb`: the next hand's)."""
+        if not self.six:
+            return tourney_state(stacks, bb)
+        return tourney.state_of(self.tour, stacks, bb)
 
     def next_bb(self):
+        if self.six:
+            return self.level_blinds(self.hand_number + 1)[1]
         if self.freezeout:
             from sim.harness import CHIPZEN_LEVELS, blinds_at
             return blinds_at(self.hand_number + 1, *self.base_blinds, self.level_hands, levels=CHIPZEN_LEVELS)[1]
@@ -143,15 +221,15 @@ class V7Session(Session):
     def finish_v7_hand(self, rng, store, models_by_seat):
         hand = self.hand
         bb_next = self.next_bb()
-        before = tourney_state(hand.start_stacks, hand.bb)
-        after = tourney_state(hand.stacks, bb_next)
+        before = self.tstate(hand.start_stacks, hand.bb)
+        after = self.tstate(hand.stacks, bb_next)
         outcomes = None
         if len(hand.live) == 2 and hand.result["showdown"]:
             cut = {"preflop": 0, "flop": 3, "turn": 4}.get(hand.history[-1]["phase"])
             if cut is not None:
                 a, b = hand.live
                 eq = heads_up_equity(hand.hole[a], hand.hole[b], hand.full_board[:cut], rng)
-                outcomes = [(p, tourney_state(s, bb_next)) for p, s in
+                outcomes = [(p, self.tstate(s, bb_next)) for p, s in
                             OBJ.allin_outcomes(hand.start_stacks, hand.contrib, (a, b), eq)]
         for seat in hand.live:
             if self.agents[seat][0] != "L":
@@ -192,7 +270,7 @@ class V7Session(Session):
         self.dealer = next_dealer(self.stacks, self.dealer)
         if not self.alive():
             self.match_done = True
-            final = tourney_state(self.stacks, bb_next)
+            final = self.tstate(self.stacks, bb_next)
             for seat in range(self.n):
                 if self.agents[seat][0] == "L":
                     won = self.objective.payoff(final, seat) if final.done else None
@@ -351,7 +429,6 @@ def rollout(job):
     def fresh(i):
         sess = V7Session(rng, cfg, len(pool), seed * 1000 + i, objective)
         sess.gae_lambda = lam
-        sess.tour = {"advance": 1, "final": True}
         sess.start_hand(rng)
         return sess
 
@@ -477,5 +554,7 @@ def rollout(job):
             else:
                 sess.abandon_hand()
         _PERSISTED.update(sessions=sessions, counter=counter)
-    outcomes = [(st.stacks, st.bb, seat, y) for st, seat, y in store.phi_outcomes]
+    outcomes = [(st.stacks, st.bb, seat, y) if not st.extra else
+                (st.stacks, st.bb, seat, y, {"advance": st.advance, "final": st.final, **st.extra})
+                for st, seat, y in store.phi_outcomes]
     return data, store.stats, outcomes

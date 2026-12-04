@@ -18,7 +18,11 @@ Trained by `training/v7_net.py` (PyTorch twin `V7Net`). Two trunks:
 Quantities derived from the model's own beliefs are computed the same way in training and play
 (`Equity`): our pot share against a range is exact on the turn and river, uses a fixed set of
 runouts on the flop (every turn card with one river card drawn from a stream seeded by the
-cards) and the preflop pair table (`training/build_v7_tables.py`) before the flop.
+cards) and the preflop pair table (`training/build_v7_tables.py`) before the flop. With two or
+more opponents in the hand (6-max), the pot share against all of their predicted ranges together
+(`Equity.joint`) multiplies, on each runout, the exact chance of beating each opponent's range
+(the opponents' holdings taken as independent) and averages over the same runouts, with 128
+boards seeded by our cards before the flop; a given state and ranges give one fixed number.
 
 No tracked statistics, read calibration, 4-bet prior, match memory, guards or post-policy
 rules feed or override v7.
@@ -98,6 +102,14 @@ def runout_values(boards):
     return np.where(used, -1, values)
 
 
+JOINT_PREFLOP_BOARDS = 128  # seeded boards the multiway estimate averages over before the flop
+
+
+def _card_seed(hole, board, salt=0):
+    return sum((c + 1) * 53 ** i for i, c in enumerate(sorted(int(x) for x in hole) + sorted(int(x) for x in board))) \
+        + salt
+
+
 class Equity:
     """Our pot share against opponent ranges, the same in training and play (module notes)."""
 
@@ -122,6 +134,45 @@ class Equity:
             pool = [c for c in rest if c != t]
             out.append(board + [t, int(pool[int(rng.integers(len(pool)))])])
         return np.array(out, dtype=np.int64)
+
+    @staticmethod
+    def preflop_boards(hole, n=JOINT_PREFLOP_BOARDS):
+        """Seeded boards (n, 5) without our cards, for the multiway estimate before the flop."""
+        rest = np.array([c for c in range(52) if c not in {int(x) for x in hole}], dtype=np.int64)
+        rng = np.random.default_rng(_card_seed(hole, (), 7))
+        return np.stack([rest[rng.permutation(len(rest))[:5]] for _ in range(n)])
+
+    def joint(self, hole, board, ranges):
+        """Pot share against every range in `ranges` at once, and against as many uniform ranges:
+        (eq, eq_u). On each runout, the chance of beating each opponent comes exactly from its
+        range (combos that use our, the board's or the runout's cards dropped), the opponents'
+        holdings are taken as independent (the card removal between opponents is ignored), and we
+        win when we beat all of them; a tie with some and a win against the rest counts half.
+        Averaged over the runouts `runouts` uses (seeded boards before the flop)."""
+        h = int(C.COMBO_INDEX[int(hole[0]), int(hole[1])])
+        dead = _blocked(list(hole) + list(board))
+        boards = self.runouts(hole, board) if board else self.preflop_boards(hole)
+        vals = runout_values(boards)  # (R, 1326), -1 where a combo uses a board card
+        ours = vals[:, h][:, None]
+        valid = (vals >= 0) & ~dead[None]
+        better = np.where(valid, (ours > vals).astype(np.float64), 0.0)
+        tie = np.where(valid, (ours == vals).astype(np.float64), 0.0)
+        out = []
+        for weights in (list(ranges), [None] * len(ranges)):
+            p_win = np.ones(len(boards))
+            p_not_lose = np.ones(len(boards))
+            for p in weights:
+                w = (~dead).astype(np.float64) if p is None else np.where(dead, 0.0, np.asarray(p, np.float64))
+                if w.sum() <= 0:
+                    w = (~dead).astype(np.float64)
+                tot = valid @ w
+                ok = tot > 0
+                win = np.where(ok, better @ w / np.where(ok, tot, 1.0), 0.5)
+                tw = np.where(ok, tie @ w / np.where(ok, tot, 1.0), 0.0)
+                p_win *= win
+                p_not_lose *= win + tw
+            out.append(float(np.mean(p_win + 0.5 * (p_not_lose - p_win))))
+        return out[0], out[1]
 
     def against(self, hole, board, ranges):
         """[pot share against each range in `ranges`] plus against a uniform range (last).
@@ -310,16 +361,19 @@ def finish(decisions, equity, tours=None, max_targets=1):
         if len(dec.targets) > S:
             raise ValueError(f"{len(dec.targets)} opponents in the hand, at most {S} stored")
         ranges = [t["p"] for t in dec.targets]
-        if len(ranges) > 1:
-            raise NotImplementedError("multiway equity against several predicted ranges (6-max) is not built yet")
-        eqs = equity.against(o.hole, o.board, ranges)
+        eqs = equity.against(o.hole, o.board, ranges)  # head-to-head against each range, then uniform
         eq_u = eqs[-1]
         numeric = dec.enc[1].copy()
-        numeric[26] = numeric[27] = eq_u
         extra = np.zeros(F_EXTRA, dtype=np.float32)
-        eq_r = eqs[0] if ranges else eq_u
+        if len(ranges) > 1:  # 26: against every opponent in the hand (uniform ranges); 27: against one
+            eq_r, eq_um = equity.joint(o.hole, o.board, ranges)
+            numeric[26], numeric[27] = eq_um, eq_u
+        else:
+            eq_r = eqs[0] if ranges else eq_u
+            eq_um = eq_u
+            numeric[26] = numeric[27] = eq_u
         extra[0] = eq_r
-        extra[1] = eq_r - eq_u
+        extra[1] = eq_r - eq_um
         extra[2] = float(np.mean([t["conc"] for t in dec.targets])) if dec.targets else 0.0
         extra[3:9] = tourney_extra(o, (tours[j] if tours else None))
         blocks = numeric[SEATS_START:SEATS_START + N_SLOTS * F_SEAT].reshape(N_SLOTS, F_SEAT)

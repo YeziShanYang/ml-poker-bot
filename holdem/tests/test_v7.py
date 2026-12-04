@@ -162,5 +162,93 @@ def test_v7_bot_plays_a_match(tmp_path):
     bot = V7Bot(models=tmp_path, seed=1, summary=False)
     m = play_match([bot, make("tag", 2)], seed=4, starting_stack=1000, max_hands=40, first_dealer=0)
     assert m["errors"][0] == 0 and bot.stats["errors"] == 0 and bot.stats["decisions"] > 0
-    assert bot.sums  # the opponent's hands were encoded into its running state
-    assert max(n for _, n in bot.sums.values()) >= 1
+    sums = bot.sums[id(bot.model)]  # the opponent's hands were encoded into the heads-up model's running state
+    assert sums and max(n for _, n in sums.values()) >= 1
+
+
+@pytest.mark.skipif(not PAIRS.exists(), reason="preflop pair table not built")
+def test_joint_equity_matches_exact_cases():
+    eq = v7.Equity(PAIRS)
+    p = C.parse
+    hole = [p("Ah"), p("Ad")]
+    rng = np.random.default_rng(5)
+    # one opponent: the joint estimate is the head-to-head pot share after the flop (exact on the river;
+    # on the turn it averages per runout rather than per combo, a difference of the order of 1e-5)
+    for board, tol in (([p(c) for c in ("Ac", "Ks", "7d", "2c")], 1e-3), ([p(c) for c in ("Ac", "Ks", "7d", "2c", "3h")], 1e-9)):
+        r = rng.dirichlet(np.ones(C.N_COMBOS))
+        assert abs(eq.joint(hole, board, [r])[0] - eq.against(hole, board, [r])[0]) < tol
+    # river, two opponents with one combo each: we lose to the wheel whatever the other holds
+    board = [p(c) for c in ("Ac", "Ks", "7d", "2c", "3h")]
+    kings = np.eye(C.N_COMBOS)[C.COMBO_INDEX[p("Kh"), p("Kd")]]
+    wheel = np.eye(C.N_COMBOS)[C.COMBO_INDEX[p("5s"), p("4s")]]
+    assert eq.joint(hole, board, [kings, wheel])[0] == 0.0
+    assert eq.joint(hole, board, [kings, kings])[0] == 1.0
+    # fixed by the state, and more opponents never raise our share against uniform ranges
+    flop = board[:3]
+    two = [rng.dirichlet(np.ones(C.N_COMBOS)) for _ in range(2)]
+    assert eq.joint(hole, flop, two) == eq.joint(hole, flop, two)
+    shares = [eq.joint([p("As"), p("Kd")], [], [None] * m)[1] for m in (2, 3, 5)]
+    assert 0.4 < shares[0] < 0.55 and shares[0] > shares[1] > shares[2] > 0.2
+
+
+@pytest.mark.skipif(not PAIRS.exists(), reason="preflop pair table not built")
+def test_sixmax_rollout_plays_tournament_tables():
+    from training import tourney, v7_rollout
+    from training.v7_ppo import outcome_samples
+    torch.manual_seed(4)
+    w = v7_net.v7_bytes(v7_net.V7Net())
+    cfg = {"tables": 6, "p_self": 0.5, "p_pool": 0.0, "population": True, "privileged": True, "format": "6max",
+           "max_targets": 5, "p_heads_up": 0.0, "pairs_path": str(PAIRS),
+           "objective": tourney.SixMaxTourney().to_dict()}
+    data, stats, outcomes = v7_rollout.rollout((w, [], 7, 150, cfg))
+    assert len(data["act"]) >= 150 and data["tslot"].shape[1] == 5
+    assert data["players"].min() >= 3  # the 6-max model never plays a hand dealt heads-up
+    assert (data["tslot"] >= 0).sum(1).max() >= 2  # several opponents read at once
+    multi = (data["tslot"] >= 0).sum(1) >= 2
+    assert np.any(data["numeric"][multi, 26] < data["numeric"][multi, 27])  # equity against all < against one
+    samples = outcome_samples(outcomes)
+    assert samples and all(0.0 <= y <= 1.0 for _, _, y in samples)
+    assert all(st.advance in (2, 3) and "field_chips" in st.extra for st, _, _ in samples)
+    assert np.isfinite(data["ret"]).all()
+
+
+@pytest.mark.skipif(not PAIRS.exists(), reason="preflop pair table not built")
+def test_sixmax_session_seats_the_episode():
+    from training import tourney, v7_rollout
+    from training.selfplay import DEFAULT_CFG
+    cfg = {**DEFAULT_CFG, **v7_rollout.V7_DEFAULTS, "format": "6max", "p_self": 0.0, "p_pool": 0.0,
+           "population": True}
+    for seed in range(20):
+        rng = np.random.default_rng(seed)
+        sess = v7_rollout.V7Session(rng, cfg, 0, seed, tourney.SixMaxTourney())
+        live = [s for s, x in enumerate(sess.stacks) if x > 0]
+        assert sess.n == 6 and len(live) == len(sess.tour["stacks"]) and sess.dealer in live
+        learner = [s for s in range(6) if sess.agents[s][0] == "L"]
+        assert learner and all(sess.stacks[s] > 0 for s in learner)
+        sess.start_hand(rng)
+        assert (sess.sb, sess.bb) == tourney.blinds(sess.tour["start_level"])
+        assert sess.alive() == (len(live) > sess.tour["advance"])
+
+
+@pytest.mark.skipif(not PAIRS.exists(), reason="preflop pair table not built")
+def test_v7_bot_routes_heads_up_and_multiway(tmp_path):
+    import shutil
+    from training import tourney
+    from v7_bot import V7Bot
+    from field.styles import make
+    torch.manual_seed(5)
+    v7_net.export_v7(v7_net.V7Net(), tmp_path / "v7.npz")
+    v7_net.export_v7(v7_net.V7Net(), tmp_path / "v7_6max.npz")
+    shutil.copy(PAIRS, tmp_path / "preflop_pairs.npz")
+    bot = V7Bot(models=tmp_path, seed=1, summary=False)
+    assert bot.model is not None and bot.model6 is not None and bot.model is not bot.model6
+    rec = tourney.play_table([bot, make("station", 2), make("station", 3)], [3000] * 3, 6, 1, seed=8)
+    s = bot.stats
+    assert rec["errors"][0] == 0 and s["errors"] == 0 and s["fallback"] == 0
+    assert s["multiway"] > 0  # three-handed decisions went to the 6-max model
+    assert set(bot.sums) == {id(bot.model), id(bot.model6)}  # each model keeps its own opponent states
+    assert bot.tour6 == {"advance": 3, "final": False}  # equal stacks at the first hand: a first-round table
+    # without a heads-up model, hands dealt heads-up check or fold (no fallback given)
+    (tmp_path / "v7.npz").unlink()
+    solo = V7Bot(models=tmp_path, seed=2, summary=False)
+    assert solo.model is None and solo.model6 is not None

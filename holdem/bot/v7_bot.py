@@ -1,4 +1,4 @@
-"""Chipzen bot playing a v7 model (`nlhe.v7`): heads-up.
+"""Chipzen bot playing v7 models (`nlhe.v7`): heads-up and 6-max, each its own network.
 
 Decision flow (`V7Bot.decide`):
 
@@ -15,9 +15,18 @@ After each hand (`on_round_result`), the hand is encoded from our side for each 
 (`nlhe.opponent_model.hand_record`: the actions, and their cards only if shown) and added to
 that opponent's running state. Nothing else is tracked, and no rule overrides the policy.
 
-Hands with three or more players dealt in go to `multiway` (a v6 `TransformerBot` given
-`multiway_models`, which receives every hook), or check/fold when there is none: this image
-is a heads-up bot.
+Routing by the players dealt into the hand: two go to the heads-up model (`models/v7.npz`),
+three or more to the 6-max model (`models/v7_6max.npz`). A format without a v7 model goes to
+`fallback` (a v6 `TransformerBot` given `multiway_models`, e.g. `models/multiway/`, which receives
+every hook and routes heads-up hands to its own heads-up policy when its folder has one), or
+checks/folds when there is none. Each v7 model keeps its own opponent states, since each has its
+own per-hand encoder.
+
+The 6-max model reads the table's tournament situation: how many players finish the table and
+whether it pays only its winner. The platform does not say, so `sixmax_tour` (from
+`models/sixmax_tour.json` when present) maps what the bot sees at the table's first hand to it:
+equal starting stacks ("equal_stacks", default a first-round table that sends 3 on) or carried,
+unequal stacks ("carried_stacks", default a final table, played by this model until two remain).
 
 The platform injects CHIPZEN_WS_URL and CHIPZEN_TOKEN (or CHIPZEN_TICKET).
 """
@@ -71,31 +80,48 @@ def legal_action(state, name, amount):
     return safe_default(state)
 
 
+SIXMAX_TOUR = {"equal_stacks": {"advance": 3, "final": False},
+               "carried_stacks": {"advance": 2, "final": True}}
+
+
 class V7Bot(Bot):
-    def __init__(self, models=None, seed=None, verbose=False, summary=True, tour=None, multiway_models=None):
+    def __init__(self, models=None, seed=None, verbose=False, summary=True, tour=None, multiway_models=None,
+                 sixmax_tour=None):
         models = Path(models) if models else HERE / "models"
-        self.model = v7.V7Model(str(models / "v7.npz"))
+        self.model = v7.V7Model(str(models / "v7.npz")) if (models / "v7.npz").exists() else None
+        self.model6 = v7.V7Model(str(models / "v7_6max.npz")) if (models / "v7_6max.npz").exists() else None
+        if self.model is None and self.model6 is None:
+            raise FileNotFoundError(f"no v7 model (v7.npz or v7_6max.npz) in {models}")
         self.equity = v7.Equity(str(models / "preflop_pairs.npz"))
         tables = models / "tables.npz" if (models / "tables.npz").exists() else HERE / "models" / "tables.npz"
         self.strength = v7.preflop_strength(Tables(tables))
         self.rng = np.random.default_rng(seed)
         self.verbose, self.summary = verbose, summary
         self.tour = dict(tour or {"advance": 1, "final": True})
+        if sixmax_tour is None and (models / "sixmax_tour.json").exists():
+            import json
+            sixmax_tour = json.loads((models / "sixmax_tour.json").read_text())
+        self.sixmax_tour = {**SIXMAX_TOUR, **(sixmax_tour or {})}
+        self.tour6 = dict(self.sixmax_tour["equal_stacks"])
         self.multiway = None
         if multiway_models:
             from bot import TransformerBot
             self.multiway = TransformerBot(models=multiway_models, seed=seed, summary=False)
-        self.stats = {"decisions": 0, "errors": 0, "multiway": 0, "total_ms": 0.0, "max_ms": 0.0}
+        self.stats = {"decisions": 0, "errors": 0, "multiway": 0, "fallback": 0, "total_ms": 0.0, "max_ms": 0.0}
         self.my_seat = None
         self.big_blind = self.small_blind = 0
         self.hand_number = 0
         self._reset_match()
 
+    def _models(self):
+        return [m for m in (self.model, self.model6) if m is not None]
+
     def _reset_match(self):
-        self.sums = {}  # opponent seat -> (sum of hand vectors, hands)
+        self.sums = {id(m): {} for m in self._models()}  # model -> opponent seat -> (sum of vectors, hands)
         self.start_stacks = []
         self.board = []
         self.dealer = None
+        self.first_hand = True
 
     def _hook_multiway(self, name, message):
         if self.multiway is not None:
@@ -134,6 +160,11 @@ class V7Bot(Bot):
         stacks = [int(x) for x in (state.get("stacks") or [])]
         if stacks:
             self.start_stacks = stacks
+            if self.first_hand:  # the table's tournament situation, from its first hand's stacks
+                live = [x for x in stacks if x > 0]
+                key = "equal_stacks" if live and max(live) == min(live) else "carried_stacks"
+                self.tour6 = dict(self.sixmax_tour[key])
+                self.first_hand = False
         super().on_round_start(message)
 
     def on_phase_change(self, message):
@@ -165,9 +196,11 @@ class V7Bot(Bot):
                         continue
                     rec = hand_record(history, start, self.dealer or 0, bb, board, me, t, shown.get(t),
                                       final[t] - start[t])
-                    vec = self.model.pub.encode_hands(*(r[None] for r in rec))[0].astype(np.float64)
-                    total, n = self.sums.get(t, (np.zeros_like(vec), 0))
-                    self.sums[t] = (total + vec, n + 1)
+                    for m in self._models():
+                        vec = m.pub.encode_hands(*(r[None] for r in rec))[0].astype(np.float64)
+                        sums = self.sums.setdefault(id(m), {})
+                        total, n = sums.get(t, (np.zeros_like(vec), 0))
+                        sums[t] = (total + vec, n + 1)
             if final:
                 self.start_stacks = final
         except Exception as exc:  # noqa: BLE001
@@ -181,7 +214,8 @@ class V7Bot(Bot):
             s = self.stats
             n = max(1, s["decisions"])
             print(f"match summary: {s['decisions']} decisions, {s['errors']} errors, multiway {s['multiway']}, "
-                  f"mean {s['total_ms'] / n:.1f} ms, max {s['max_ms']:.1f} ms", file=sys.stderr)
+                  f"fallback {s['fallback']}, mean {s['total_ms'] / n:.1f} ms, max {s['max_ms']:.1f} ms",
+                  file=sys.stderr)
 
     def observe_blinds(self, history):
         for h in history:
@@ -193,10 +227,11 @@ class V7Bot(Bot):
             elif kind != "post_ante":
                 break
 
-    def opponent_state(self, seat):
-        d = self.model.d_state
+    def opponent_state(self, seat, model=None):
+        model = model or self.model
+        d = model.d_state
         out = np.zeros(d + 1, dtype=np.float32)
-        total, n = self.sums.get(seat, (None, 0))
+        total, n = self.sums.get(id(model), {}).get(seat, (None, 0))
         if n:
             out[:d] = total / n
         out[d] = np.log1p(n) / 5.0
@@ -222,16 +257,20 @@ class V7Bot(Bot):
         self.observe_blinds(state.action_history or [])
         bb = self.big_blind or big_blind_from_history(state.action_history or [], 1)
         o = observe(state, bb)
-        if len(o.live) > 2:
+        multi = len(o.live) > 2
+        if multi:
             self.stats["multiway"] += 1
+        model = self.model6 if multi else self.model
+        if model is None:
+            self.stats["fallback"] += 1
             return self.multiway.decide(state) if self.multiway is not None else safe_default(state)
-        states = {t: self.opponent_state(t) for t in o.live if t != o.seat}
-        dec = v7.prepare(o, states, self.model.d_state)
-        v7.public_pass(self.model, [dec], self.strength)
-        x = v7.finish([dec], self.equity, [self.tour])
+        states = {t: self.opponent_state(t, model) for t in o.live if t != o.seat}
+        dec = v7.prepare(o, states, model.d_state)
+        v7.public_pass(model, [dec], self.strength)
+        x = v7.finish([dec], self.equity, [self.tour6 if multi else self.tour], max_targets=5 if multi else 1)
         seat_in = v7.seat_inputs(x["seat_dyn"], x["tslot"], x["opp_state"], x["z"], x["seat_eq"])
-        logits, value = self.model.policy(x["cards"], x["numeric"], x["actions"], x["action_valid"], x["extra"],
-                                          seat_in, x["seat_valid"])
+        logits, value = model.policy(x["cards"], x["numeric"], x["actions"], x["action_valid"], x["extra"],
+                                     seat_in, x["seat_valid"])
         probs = masked_softmax(logits, x["mask"])[0]
         a = int(self.rng.choice(len(probs), p=probs / probs.sum()))
         self.last = {"probs": probs, "value": float(value[0]), "range": dec.targets[0]["p"] if dec.targets else None,

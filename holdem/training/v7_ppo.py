@@ -1,4 +1,4 @@
-"""v7 training (heads-up first): init, distill, ppo.
+"""v7 training: init, distill, ppo (`--format hu`, the default, or `6max`; separate models).
 
     init     a V7Net with the public trunk loaded from a trained opponent model and a fresh
              policy trunk (`--pub`); writes OUT/init.pt and OUT/init.npz.
@@ -15,7 +15,12 @@
              the public trunk grounded. Snapshots join the opponent pool every `--snapshot`
              iterations; checkpoints resume.
 
-Rollout flags are `ppo.py`'s (`add_rollout_args`), with every session a heads-up freezeout.
+Rollout flags are `ppo.py`'s (`add_rollout_args`). Heads-up: every session is a heads-up
+freezeout. 6-max: every session is a tournament table (`training/tourney.py`, `v7_rollout`
+notes), up to five opponents are read per decision, the objective is `tourney.SixMaxTourney`
+(`--objective`, e.g. `tourney.py fit`'s tourney.json), final tables draw their carried stacks
+from `--finals` (fit's finals.json), and the potential's corrections can be refit from the
+training episodes every `--refit-every` PPO iterations.
 """
 
 import argparse
@@ -41,6 +46,7 @@ from nlhe.features import Tables  # noqa: E402
 from nlhe.opponent_model import spectator_buckets  # noqa: E402
 from nlhe.v7 import preflop_strength  # noqa: E402
 from training import objective as OBJ  # noqa: E402
+from training import tourney  # noqa: E402,F401  (registers the 6-max objective with OBJ.from_dict)
 from training import v7_net  # noqa: E402
 from training.ppo import (action_mix, add_rollout_args, anchor_range_models, bot_weights, check_clone_bots,  # noqa: E402
                           draw_pool, parse_adaptive, parse_anchors, parse_weights, rollout_cfg, summarize_stats,
@@ -74,8 +80,10 @@ class CardLoss:
     """Combo cross-entropy of the public trunk's range for the opponent's actual cards: on stored
     rollout decisions (`sim`) and on recorded real hands (`real`)."""
 
-    def __init__(self, device, real_path=None, real_seed=4200, exclude=(), max_rows=None, groups=8, rows=48):
+    def __init__(self, device, real_path=None, real_seed=4200, exclude=(), max_rows=None, groups=8, rows=48,
+                 holdout_bots=8):
         self.device = device
+        self.holdout_bots = int(holdout_bots)
         self.strength = preflop_strength(Tables(TABLES))
         self.feats = v7_net.ComboFeatures(self.strength).to(device)
         cic = np.vstack([C.CARD_IN_COMBO, np.zeros((1, C.N_COMBOS), bool)])
@@ -92,7 +100,7 @@ class CardLoss:
         hands = {k[2:]: z[k] for k in z.files if k.startswith("h_")}
         info = json.loads(str(z["info"]))
         RG = Groups(rows, hands)
-        splits, hold = real_splits(RG, info, seed, 8)
+        splits, hold = real_splits(RG, info, seed, self.holdout_bots)
         names = info["bots"]
         gbot = np.array([RG.rows["bot"][RG.rows_of[g][0]] if len(RG.rows_of[g]) else -1 for g in range(RG.n)])
         train = np.array([g for g in splits["train"] if gbot[g] < 0 or names[int(gbot[g])] not in exclude],
@@ -150,7 +158,7 @@ def card_loss_from_args(args, device, split=None):
         s = json.loads(Path(split).read_text())
         exclude = [s["names"][k] for k in s.get("heldout", []) if k in s.get("names", {})]
     return CardLoss(device, getattr(args, "real", None), getattr(args, "real_seed", 4200), exclude,
-                    groups=getattr(args, "real_groups", 8))
+                    groups=getattr(args, "real_groups", 8), holdout_bots=getattr(args, "real_holdout_bots", 8))
 
 
 # ---------------------------------------------------------------- PPO update
@@ -265,7 +273,26 @@ def merge_stats(all_stats):
 
 
 def outcome_samples(outcomes):
-    return [(OBJ.TourneyState(tuple(st), int(bb)), int(seat), float(y)) for st, bb, seat, y in outcomes]
+    """[(state, seat, payoff)] from rollout outcomes: (stacks, bb, seat, payoff) heads-up, plus the
+    table's tournament facts (advance, final, field chips, ...) at 6-max."""
+    out = []
+    for o in outcomes:
+        st, bb, seat, y = o[:4]
+        if len(o) > 4 and o[4]:
+            t = dict(o[4])
+            adv, final = int(t.pop("advance")), bool(t.pop("final"))
+            state = OBJ.TourneyState(tuple(int(x) for x in st), int(bb), adv, final, t)
+        else:
+            state = OBJ.TourneyState(tuple(st), int(bb))
+        out.append((state, int(seat), float(y)))
+    return out
+
+
+def load_finals(path):
+    """Final-table starting stacks and levels for 6-max episodes (`tourney.py fit`'s finals.json)."""
+    if not path or not Path(path).exists():
+        return None
+    return [(list(map(int, st)), int(lv)) for st, lv in json.loads(Path(path).read_text())]
 
 
 # ---------------------------------------------------------------- commands
@@ -286,6 +313,9 @@ def common_cfg(args, range_bytes, pop_weights, agent_bots, objective):
     cfg = rollout_cfg(args, range_bytes, None, None, pop_weights, agent_bots)
     cfg.update(freezeout=1.0, cross_hand=True, p_heads_up=1.0, objective=objective.to_dict(),
                pairs_path=str(Path(args.pairs).resolve()), privileged=True, max_targets=1)
+    if getattr(args, "format", "hu") == "6max":
+        cfg.update(format="6max", p_heads_up=0.0, max_targets=5, end_at_heads_up=False,
+                   finals_pool=load_finals(getattr(args, "finals", None)))
     return cfg
 
 
@@ -296,7 +326,10 @@ def cmd_distill(args):
     if args.torch_threads:
         torch.set_num_threads(args.torch_threads)
     net, ck = load_ck(args.init)
-    objective = OBJ.from_dict(ck["objective"]) if ck.get("objective") else OBJ.MatchWin()
+    if args.objective:
+        objective = OBJ.from_dict(json.loads(Path(args.objective).read_text()))
+    else:
+        objective = OBJ.from_dict(ck["objective"]) if ck.get("objective") else OBJ.MatchWin()
     public = v7_net.v7_bytes(net)
     teacher = Path(args.teacher).read_bytes()
     range_bytes = Path(args.range_model).read_bytes() if args.range_model else None
@@ -464,6 +497,7 @@ def cmd_ppo(args):
     rng = np.random.default_rng(args.seed + start_iter)
     run_start = time.time()
     last_it = saved_it = None
+    refit_buf = []  # episode samples since the last refit of the potential (--refit-every)
     with mp.get_context("spawn").Pool(args.workers) as workers:
         for it in range(start_iter, args.iters):
             t0 = time.time()
@@ -482,6 +516,7 @@ def cmd_ppo(args):
             data = {k: np.concatenate([r[0][k] for r in results]) for k in results[0][0]}
             stats = merge_stats([r[1] for r in results])
             outcomes = outcome_samples([o for r in results for o in r[2]])
+            refit_buf.extend(outcomes)
             frac = min(1.0, it / max(1, args.iters - 1))
             if args.time_limit_s:
                 frac = max(frac, min(1.0, (time.time() - run_start) / args.time_limit_s))
@@ -512,6 +547,13 @@ def cmd_ppo(args):
                 record["bot_weights"] = {k: round(w, 4) for group in balance_targets for k, w in group.items()}
                 bot_ema, bot_hands = update_bot_ema(bot_ema, bot_hands, results_bb, args.adaptive_decay, names=bot_names)
                 record["bot_ema"] = {k: round(v, 1) for k, v in bot_ema.items()}
+            if args.refit_every and (it + 1) % args.refit_every == 0 and len(refit_buf) >= 200:
+                before = OBJ.log_loss(objective, refit_buf)
+                objective = objective.fit(refit_buf)
+                record["refit"] = {"samples": len(refit_buf), "log_loss_before": round(before, 4),
+                                   "log_loss_after": round(OBJ.log_loss(objective, refit_buf), 4),
+                                   "objective": objective.to_dict()}
+                refit_buf = []
             with open(out / "log.jsonl", "a") as f:
                 f.write(json.dumps(record) + "\n")
             won = {k: f"{v[1] / max(1, v[0]):.2f}/{v[0]}" for k, v in sorted(matches.items())}
@@ -555,7 +597,14 @@ def main():
     ap.add_argument("--decisions", type=int, default=200000, help="distill: teacher decisions to collect")
     ap.add_argument("--patience", type=int, default=3)
     ap.add_argument("--deadline", type=float, default=0.0, help="distill: epoch seconds after which no epoch starts")
-    ap.add_argument("--objective", default=None, help="ppo: objective JSON (e.g. distill's objective.json)")
+    ap.add_argument("--format", choices=("hu", "6max"), default="hu", help="heads-up or 6-max tournament tables")
+    ap.add_argument("--objective", default=None,
+                    help="distill / ppo: objective JSON (distill's objective.json, tourney.py fit's tourney.json)")
+    ap.add_argument("--finals", default=None, help="6-max: final-table stacks and levels (tourney.py fit's finals.json)")
+    ap.add_argument("--refit-every", type=int, default=0,
+                    help="ppo: refit the potential from the training episodes every this many iterations (0: never)")
+    ap.add_argument("--real-holdout-bots", type=int, default=8,
+                    help="whole bots the real-data split holds out (heads-up 8; the 6-max opponent model uses 6)")
     ap.add_argument("--pairs", default=str(HOLDEM / "training" / "runs" / "v7_tables" / "preflop_pairs.npz"))
     ap.add_argument("--real", default=None, help="recorded real hands (chipzen_real.py output) for the card loss")
     ap.add_argument("--real-seed", type=int, default=4200, help="the real-data split whose held-out bots stay out")
