@@ -30,6 +30,7 @@ The platform injects CHIPZEN_WS_URL and CHIPZEN_TOKEN (or CHIPZEN_TICKET).
 """
 
 import asyncio
+import json
 import os
 import sys
 import time
@@ -120,7 +121,7 @@ class TransformerBot(Bot):
                  tournament=TOURNAMENT, tournament_margin=TOURNAMENT_MARGIN, tournament_table=TOURNAMENT_TABLE,
                  tournament_check=TOURNAMENT_CHECK,
                  guards=GUARDS, raise_prior=RAISE_PRIOR, equity_samples=EQUITY_SAMPLES, seeded_features=True,
-                 tendency_inputs=True, hu_models=None, allin_rule=None):
+                 tendency_inputs=True, hu_models=None, allin_rule=None, hu_equity_samples=None):
         models = Path(models) if models else HERE / "models"
         # The transformer policy decides. The hand-query network (a distilled copy of it),
         # when present, computes our own range for the river solver in one batched pass
@@ -179,11 +180,18 @@ class TransformerBot(Bot):
         # A hand dealt to more players keeps the main policy even once two remain.
         if hu_models is None and (models / "hu" / "policy.npz").exists():
             hu_models = models / "hu"
+        # Its equity deals: `hu_equity_samples`, else "equity_samples" in the folder's config.json
+        # (a policy trained with a different deal count reads with that count), else the main count.
         self.hu_policy, self.hu_range_model = None, None
+        self.hu_equity_samples = self.equity_samples
         if hu_models is not None and Path(hu_models).resolve() != models.resolve():
             hu_models = Path(hu_models)
             self.hu_policy = Policy(hu_models / "policy.npz", models / "tables.npz", seed=seed)
-            self.hu_policy.equity_samples = self.equity_samples
+            if hu_equity_samples is None and (hu_models / "config.json").exists():
+                hu_equity_samples = json.loads((hu_models / "config.json").read_text()).get("equity_samples")
+            if hu_equity_samples is not None:
+                self.hu_equity_samples = int(hu_equity_samples)
+            self.hu_policy.equity_samples = self.hu_equity_samples
             self.hu_policy.state_seeded = bool(seeded_features)
             if range_model and (hu_models / "range.npz").exists():
                 from nlhe.range_model import RangeModel
@@ -191,6 +199,7 @@ class TransformerBot(Bot):
         # Each policy follows the all-in rule in its own weights unless `allin_rule` overrides it.
         self.set_allin_rule(allin_rule)
         self._range_now = self.range_model
+        self._samples_now = self.equity_samples  # the deciding policy's equity deals, for the read's pot share
         self.memory = MatchMemory(self.policy.tables.preflop)
         self.calibrator = ReadCalibrator()
         self.my_seat = None
@@ -361,7 +370,7 @@ class TransformerBot(Bot):
         ranges, read = read_batch(self._range_now,
                                   [(o, enc, self.memory.tokens, self.calibrator)],
                                   self.policy.feature_rng(o, 1), adjust=self._prior if self.raise_prior else None,
-                                  samples=self.equity_samples)[0]
+                                  samples=self._samples_now)[0]
         return (ranges, read) if read is not None else None
 
     def _prior(self, o, seat, p):
@@ -413,9 +422,10 @@ class TransformerBot(Bot):
             seats = self.tracker.seat_rows([s for s in o.live if s != o.seat])
         else:
             opponent, seats = DEFAULT_OPPONENT.copy(), None
-        policy, self._range_now = self.policy, self.range_model
+        policy, self._range_now, self._samples_now = self.policy, self.range_model, self.equity_samples
         if self.hu_policy is not None and len(o.live) == 2:
             policy, self._range_now = self.hu_policy, self.hu_range_model or self.range_model
+            self._samples_now = self.hu_equity_samples
             self.stats["hu_policy"] += 1
         reader = self._reader if self._range_now is not None else None
         probs, value, enc, ranges = policy.evaluate(o, opponent, reader, seats=seats)
