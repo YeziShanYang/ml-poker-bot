@@ -118,9 +118,20 @@ class B3Bot(BigBadBotsBot):
         if not my_slots:
             my_slots = [lot["slot"]] if my_stats is None else my_slots
         known = getattr(self, "_seen_lots", {})
-        my_gain = gearup.build_gain(my_stats, my_slots, self._parts(me.owned, known), lot, cap)
+        my_owned = self._parts(me.owned, known)
         opp_stats, opp_slots = self._stats_and_slots(opp.body)
-        opp_gain = gearup.build_gain(opp_stats, opp_slots, self._parts(opp.owned, known), lot, cap) if opp_slots else 0.0
+        opp_owned = self._parts(opp.owned, known)
+        unseen = self._unseen_parts(state)
+        if my_stats is not None and my_slots and unseen:
+            amount = gearup.plan_bid(
+                lot, credits, int(opp.credits), lots_left, unseen,
+                my_stats, my_slots, my_owned, opp_stats, opp_slots, opp_owned, self.bids, cap,
+            )
+            return Action.bid(int(max(0, min(credits, amount))))
+        # Without a parts table or my body's stats: price credits by a rough
+        # count of the parts still to come.
+        my_gain = gearup.build_gain(my_stats, my_slots, my_owned, lot, cap)
+        opp_gain = gearup.build_gain(opp_stats, opp_slots, opp_owned, lot, cap) if opp_slots else 0.0
         value = my_gain + gearup.DENIAL_WEIGHT * opp_gain
         if value <= 0:
             return Action.bid(0)
@@ -141,6 +152,19 @@ class B3Bot(BigBadBotsBot):
         amount = gearup.choose_bid(reservation, credits, int(opp.credits), fair_share_opp, opp_gain > 0, self.bids)
         return Action.bid(int(max(0, min(cap_bid, amount))))
 
+    def _unseen_parts(self, state: AuctionState) -> list[dict]:
+        """Parts of the table not yet shown: the lots still to come are drawn
+        from these."""
+        shown = {h.part for h in state.history} | {state.lot.id}
+        out = []
+        for pid in self.tables.parts:
+            if pid in shown:
+                continue
+            part = self.tables.part(pid)
+            if part is not None:
+                out.append(dict(part, id=pid))
+        return out
+
     def _remember_lot(self, lot: dict) -> None:
         if not hasattr(self, "_seen_lots"):
             self._seen_lots = {}
@@ -152,15 +176,26 @@ class B3Bot(BigBadBotsBot):
         opp_credits = int(state.opp.credits) + sum(h.opp_bid for h in state.history if h.winner == "opp")
         known = getattr(self, "_seen_lots", {})
         opp_stats, opp_slots = self._stats_and_slots(state.opp.body)
+        owned: list[dict] = []
+        cap = self.tables.attr_range
         for i, h in enumerate(state.history):
             lots_left = max(1, state.lots_total - i)
             fair = opp_credits / lots_left if opp_credits > 0 else 0.0
             part = known.get(h.part) or self.tables.part(h.part)
-            useful = True if part is None or not opp_slots else part["slot"] in opp_slots
+            # Useful: it would have improved the opponent's build at the time
+            # (the same test the bid uses), not just matched a slot type.
+            if part is None or not opp_slots:
+                useful = True
+            elif opp_stats is None:
+                useful = part["slot"] in opp_slots
+            else:
+                useful = gearup.build_gain(opp_stats, opp_slots, owned, part, cap) > 0
             if fair > 0:
                 self.bids.observe(h.opp_bid / fair, useful)
             if h.winner == "opp":
                 opp_credits -= h.opp_bid
+                if part is not None:
+                    owned.append(part)
 
     def fit(self, state: FittingState) -> Action:
         owned = [{"id": p.id, "slot": p.slot, "bonus": dict(p.bonus), "effects": dict(p.effects)} for p in state.owned]

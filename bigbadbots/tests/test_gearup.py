@@ -78,3 +78,55 @@ def test_bid_undercuts_a_known_low_bidder():
 
 def test_no_bid_without_value():
     assert gearup.choose_bid(0.0, 600, 600, 100.0, True, gearup.BidModel()) == 0
+
+
+# The planner, on the real 1.3 tables.
+def _real_part(pid):
+    from sim.rules import RULE_SET as REAL
+
+    data = REAL["parts"][pid]
+    return {"id": pid, "slot": data["slot"], "bonus": dict(data["bonus"]), "effects": dict(data["effects"])}
+
+
+def _real_body(bid):
+    from sim.rules import RULE_SET as REAL
+
+    body = REAL["bodies"][bid]
+    return {k: float(v) for k, v in body["stats"].items()}, list(body["slots"])
+
+
+def test_empty_slots_ignore_owned_parts_that_do_not_fit():
+    # A wisp (legs, head) that bought two arm parts still has both slots empty.
+    stats, slots = _real_body("wisp")
+    owned = [_real_part("whip"), _real_part("long_arm")]
+    assert gearup.empty_slots(stats, slots, owned, (0.0, 100.0)) == {"legs": 1, "head": 1}
+
+
+def test_last_useful_lot_bids_what_beats_the_opponent_for_sure():
+    # Credits left after the auction are worth nothing.
+    from sim.rules import RULE_SET as REAL
+
+    stats, slots = _real_body("wisp")
+    opp_stats, opp_slots = _real_body("mantis")
+    unseen = [dict(_real_part(p), id=p) for p in REAL["parts"] if p != "sprinter"]
+    bid = gearup.plan_bid(
+        _real_part("sprinter"), 400, 150, 1, unseen, stats, slots, [], opp_stats, opp_slots, [], gearup.BidModel(), (0.0, 100.0)
+    )
+    assert bid == 151
+
+
+def test_a_lot_nobody_can_use_gets_no_bid():
+    from sim.rules import RULE_SET as REAL
+
+    stats, slots = _real_body("wisp")
+    unseen = [dict(_real_part(p), id=p) for p in REAL["parts"] if p != "juggernaut"]
+    bid = gearup.plan_bid(
+        _real_part("juggernaut"), 600, 500, 4, unseen, stats, slots, [], stats, slots, [], gearup.BidModel(), (0.0, 100.0)
+    )
+    assert bid == 0
+
+
+def test_win_probability_is_one_above_the_opponents_credits():
+    model = gearup.BidModel()
+    assert model.win_probability(121, 40.0, True, opp_credits=120) == 1.0
+    assert 0.0 < model.win_probability(60, 40.0, True, opp_credits=120) < 1.0
