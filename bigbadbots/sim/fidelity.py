@@ -52,6 +52,46 @@ def start_positions(replay: dict, rnd: dict) -> tuple[float, float] | None:
     return None
 
 
+def start_shifts(replay: dict, rnd: dict, step: float = 0.0005) -> list[float]:
+    """The shifts, added to both ``start_positions``, under which every
+    recorded x is the engine's x rounded to 0.01.
+
+    The record rounds x to 0.01, so the start is known only to within 0.005
+    of it, and the view shows x to 0.001. Below that rounding the start
+    decides ties: a strike at exactly its reach lands or misses by the last
+    bit of the distance.
+    """
+    positions = start_positions(replay, rnd)
+    if positions is None:
+        return []
+    builds = [
+        Build(
+            body=replay["bodies"][s],
+            special=BODIES[replay["bodies"][s]][3],
+            attrs=replay["attributes"][s],
+            effects=replay["effects"][s],
+        )
+        for s in (0, 1)
+    ]
+    frames = rnd["frames"]
+    out = []
+    for j in range(-int(round(0.005 / step)), int(round(0.005 / step)) + 1):
+        u = j * step
+        engine = Engine(RULE_SET, builds)
+        engine.start_round((positions[0] + u, positions[1] + u))
+        ok = True
+        for t in range(len(frames["x"][0])):
+            engine.step([frames["input"][0][t], frames["input"][1][t]])
+            if any(abs(f.x - frames["x"][s][t]) > 0.005 + 1e-9 for s, f in enumerate(engine.fighters)):
+                ok = False
+                break
+            if engine.round_over():
+                break
+        if ok:
+            out.append(round(u, 6))
+    return out
+
+
 def replay_round(replay: dict, rnd: dict) -> dict:
     builds = [
         Build(

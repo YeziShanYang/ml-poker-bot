@@ -209,3 +209,31 @@ def test_held_charges_and_buffs_count_past_the_rollout():
         world = search.World(RULE_SET, e.fighters[0].build, e.fighters[1].build)
         base = world.base(s, 0.0, 0.0)
         assert search.rollout(base, ["special", "idle"]) > search.rollout(base, ["idle", "idle"]), body
+
+
+def test_start_shifts_recover_the_start_below_the_records_rounding():
+    from sim.fidelity import start_positions, start_shifts
+
+    # Mantis moves 0.26 a tick and viper 0.34. Record a round started 0.0033
+    # off the round numbers, with x rounded to 0.01 as the platform records it.
+    builds = [Build(body=x, special=BODIES[x][3], attrs=dict(BODIES[x][1])) for x in ("mantis", "viper")]
+    e = Engine(RULE_SET, builds)
+    e.start_round((4.0033, 8.0033))
+    inputs = [["move_in", "move_out", "move_in", "idle"] * 5, ["move_out", "move_in", "idle", "move_in"] * 5]
+    frames = {"x": [[], []], "input": inputs, "action": [[], []]}
+    for t in range(len(inputs[0])):
+        e.step([inputs[0][t], inputs[1][t]])
+        for s, f in enumerate(e.fighters):
+            frames["x"][s].append(round(f.x, 2))
+            frames["action"][s].append(f.action)
+    replay = {
+        "bodies": ["mantis", "viper"],
+        "attributes": [dict(BODIES["mantis"][1]), dict(BODIES["viper"][1])],
+        "effects": [{}, {}],
+    }
+    rnd = {"frames": frames}
+    a, _ = start_positions(replay, rnd)
+    shifts = start_shifts(replay, rnd, step=0.0001)
+    assert shifts
+    assert min(abs(a + u - 4.0033) for u in shifts) < 1e-6
+    assert max(shifts) - min(shifts) < 0.0101

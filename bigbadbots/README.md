@@ -160,16 +160,29 @@ agree: whiffs outnumber hits more than two to one.
 The server shows each fighter on the row it plays next. That row is the head of its queue, or
 nothing when the queue is empty and its input on the coming tick will be taken. An opponent's
 move with n startup rows therefore shows as `attack` for n - 1 views, and for one more (its
-first active row) under the 1.3 reveal rule. `frames_left` counts rows of the shown phase,
-and the bot measures any constant offset from its own move starts.
+first active row) under the 1.3 reveal rule. `frames_left` counts the rows the fighter has
+left until it is free, across all its remaining phases, and the count is the same for both
+seats. The SDK's conformance fixtures (`chipzen/fixtures/bigbadbots/act.json`) show this.
+There, a kick_low reads startup 7, then active 5, then recovery 4 down to 1. The bot splits
+the count into phases with the move's active and recovery lengths. It still measures a
+constant offset, from its own move starts and from the opponent's last recovery row, and
+expects 0.
 
 The protocol does not spell this out. `tools/replay_decisions.py` replays one of the bot's
 platform matches with the recorded inputs and asks the bot for its answer on every tick,
-seeded with the real match id. With this view, the code that played the bot's first two
-platform matches gives the answer it sent on 2968 of 2979 ticks. The ticks it misses are ten
-punishes against a dazed opponent or just after a blink, and one neutral tick. With the row
-just played, as the arena first had it, the figure was about 60%, and with the first active
-row revealed, 94.6%.
+seeded with the real match id. Over the bot's six platform matches, the code that played each
+one gives the answer it sent on 7715 of 7718 ticks. The other three are ties where the
+distance equals a strike's reach to the view's 0.001. The record rounds x to 0.01, so a
+round's start is known only to within 0.005, and those dropped digits decide whether the
+strike lands. With `--fit-start` the tool tries the starts the record allows for each round,
+and all 7718 ticks agree.
+
+Until commit 294f396 the bot read `frames_left` as the rows left in the shown phase. At its own
+move starts the count includes the active and recovery rows, so it measured an offset of 3 or
+more. It then loaded the opponent's recovery that many rows short and passed up punishes. In
+the arena the fix made little difference. The fixed bot beat the deployed one in 51.2% of 120
+games (42.4 to 60.0). With the row just played, as the arena first had it, the replays agreed on about 60% of
+ticks.
 
 ## Arena
 
@@ -211,6 +224,9 @@ without them (commit f565bf9):
 | b3v1 | 100% | 91.2 to 100 | 100% |
 
 Against that earlier version it won 60.8% of 120 games (51.9 to 69.1).
+
+With the fixed `frames_left` count, and the copies rebuilt from the same view, the results
+stayed within noise: 97.5% to 100% against each opponent, 40 games each (b3v1 not rerun).
 
 Results from before the arena showed the next row are not comparable, because both sides then
 read the fight a row late.
@@ -261,9 +277,10 @@ docker save b3-bot:v2 | gzip > b3-bot-v2.tar.gz  # upload this on chipzen.ai as 
 - The copies of platform bots are weaker than the real ones, so arena results against them
   overstate the bot's edge on the platform. The real ShadowBoxer beat v2 1-2 in its second
   platform match, and the copy loses 95% of the time.
-- Most damage v2 took in its two platform matches came from trades and from kicks hit during
-  their startup by faster punches (about 120 HP a match). The learned counter-strike rates
-  address the kicks, but only platform matches can show by how much. Against the arena's
+- Most damage v2 took in its platform matches came from trades and from strikes hit during
+  their startup by faster ones (about 120 to 190 HP a match). It lands nearly as much of the
+  same kind on its opponents. The learned counter-strike rates are meant to cut this, but only
+  platform matches can show by how much. Against the arena's
   copies the results moved within noise. Trades are still priced only by the equilibrium of
   the neutral matrix.
 - The previous version is the arena's only strong opponent, and 120 games against it pin a
