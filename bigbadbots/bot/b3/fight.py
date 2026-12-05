@@ -22,9 +22,10 @@ from __future__ import annotations
 
 import math
 import random
+import time
 
 from . import gearup, search, solver
-from .engine import ACTIVE, ATTACKS, QUICK_MOVES, STARTUP, Build
+from .engine import ACTIVE, ATTACKS, QUICK_MOVES, STARTUP, VENOM_TICKS, Build
 from .tables import Tables
 from .tracker import NEUTRAL_ACTIONS, Tracker, bucket_of
 
@@ -37,11 +38,18 @@ BR_TEMPERATURE = 1.0
 SOLVER_ITERATIONS = 150
 WINDUP_PRIOR = 1.0
 CACHE_SIZE = 4000
+# Past this share of the deadline a decision stops adding options to its
+# search. Decisions take under 60 ms on one laptop core; the guard is for a
+# slower or shared host.
+TIME_SHARE = 0.4
 
 
 class FightBrain:
-    def __init__(self, tables: Tables, seed: int = 0):
+    def __init__(self, tables: Tables, seed: int = 0, deadline_ms: float = 250.0):
         self.t = tables
+        self.budget = TIME_SHARE * deadline_ms / 1000.0
+        self.started = 0.0
+        self.stats_late = 0
         self.track = Tracker(tables)
         self.rng = random.Random(seed)
         self.last_choice = "idle"
@@ -58,9 +66,11 @@ class FightBrain:
         # (phase, rows of that phase), for measuring the frames_left offset.
         self.pending_row: tuple[str, int] | None = None
         self.prev = None
+        self.counter = None
 
     # ------------------------------------------------------------------
     def decide(self, s) -> str:
+        self.started = time.perf_counter()
         self.track.observe(s)
         self._sync_world(s)
         action = self._decide(s)
@@ -94,6 +104,17 @@ class FightBrain:
             for i, (now, before) in enumerate(((s.me, p.me), (s.opp, p.opp))):
                 if now.phase == "dazed" and before.phase != "dazed":
                     self.world.last_daze[i] = s.tick - 1
+            # Venom lands on a clean hit (the victim is in hitstun) and ticks
+            # from that tick for VENOM_TICKS; the view does not show it.
+            for i, (now, before, attacker) in enumerate(((s.me, p.me, s.opp), (s.opp, p.opp, s.me))):
+                if (
+                    attacker.special == "venom"
+                    and attacker.last_attack == "venom"
+                    and now.phase == "hitstun"
+                    and before.hp - now.hp > 1.05
+                    and attacker.action in ("venom", "hitstun")
+                ):
+                    self.world.venom_until[i] = s.tick - 1 + VENOM_TICKS
         self.pending_row = None
 
     def _note_choice(self, s, action: str) -> None:
@@ -120,6 +141,7 @@ class FightBrain:
         if s.me.phase is not None:
             self.stats["busy"] += 1
             return "idle"
+        self.counter = self._counters()
         masked = s.opp.action == "attack"
         age = self.track.windup_elapsed(s) if masked else 0
         base = self.world.base(s, self.track.dealt, self.track.taken, opp_age=age)
@@ -134,11 +156,27 @@ class FightBrain:
         return self._best(base, [(1.0, base)])
 
     # ------------------------------------------------------------------
+    def _counters(self) -> tuple | None:
+        """The opponent's counter-strike rate per ``search.counter_cell``, or
+        None until it has struck at a hidden wind-up of mine."""
+        cells = self.track.counter_counts
+        if not any(a for a, _ in cells):
+            return None
+        return tuple(round(a / (n + search.COUNTER_PRIOR_WEIGHT), 2) for a, n in cells)
+
+    def _late(self) -> bool:
+        if time.perf_counter() - self.started > self.budget:
+            self.stats_late += 1
+            return True
+        return False
+
     def _best(self, base, worlds) -> str:
         rows = search.options(base.fighters[0])
         best, best_value = "idle", -math.inf
-        for a in rows:
-            value = sum(w * search.rollout(e, [a, "idle"]) for w, e in worlds)
+        for i, a in enumerate(rows):
+            if i and self._late():
+                break
+            value = sum(w * search.rollout(e, [a, "idle"], counter=self.counter) for w, e in worlds)
             if value > best_value + 1e-9:
                 best, best_value = a, value
         return best
@@ -177,15 +215,19 @@ class FightBrain:
     def neutral_matrix(self, base) -> tuple[list[str], list[str], list[list[float]]]:
         rows = search.options(base.fighters[0])
         cols = search.options(base.fighters[1])
-        matrix = [[search.rollout(base, [a, b]) for b in cols] for a in rows]
-        return rows, cols, matrix
+        matrix = []
+        for a in rows:
+            if matrix and self._late():
+                break
+            matrix.append([search.rollout(base, [a, b], counter=self.counter) for b in cols])
+        return rows[: len(matrix)], cols, matrix
 
     def _signature(self, base) -> tuple:
         # Near the end of the round a rollout can reach the time-out, which
         # the damage totals decide, so the key holds both.
         left = base.round_ticks - base.tick
         near = left <= search.HORIZON + 2
-        out = [left if near else -1]
+        out = [left if near else -1, self.counter]
         if near:
             out.extend(round(f.dealt, 1) for f in base.fighters)
         for f in base.fighters:
@@ -200,6 +242,7 @@ class FightBrain:
                     f.charges,
                     tuple(sorted((k, v - base.tick) for k, v in f.buff_until.items() if v > base.tick)),
                     f.last_daze is not None and base.tick - f.last_daze < 150,
+                    f.venom_left,
                 )
             )
         return tuple(out)
@@ -211,7 +254,8 @@ class FightBrain:
             rows, cols, matrix = self.neutral_matrix(base)
             sr, sc, _ = solver.solve(matrix, SOLVER_ITERATIONS)
             hit = (rows, cols, matrix, sr, sc)
-            if len(self.cache) < CACHE_SIZE:
+            # A matrix cut short by the time guard is not kept.
+            if len(self.cache) < CACHE_SIZE and len(rows) == len(search.options(base.fighters[0])):
                 self.cache[key] = hit
         rows, cols, matrix, sr, sc = hit
         q, n = self._opponent_mix(s, cols, sc)

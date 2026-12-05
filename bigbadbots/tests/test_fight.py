@@ -155,3 +155,11 @@ def test_decide_stays_well_inside_the_window(tables):
         brain.decide(s)
         worst = max(worst, time.perf_counter() - start)
     assert worst < 0.040, worst
+
+
+def test_a_late_decision_stops_adding_options(tables):
+    brain = FightBrain(tables, seed=3, deadline_ms=0.0)
+    s = fight_state(me=fighter(x=4.0), opp=fighter(x=5.4))
+    assert brain.decide(s) == "idle"  # only the first option was searched
+    assert brain.stats_late > 0
+    assert not brain.cache

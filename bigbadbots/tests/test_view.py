@@ -90,3 +90,63 @@ def test_with_windup_drops_moves_that_would_have_been_revealed():
     assert world.with_windup(base, s, "kick_low", 4) is None
     assert world.with_windup(base, s, "uppercut", 4) is not None
     assert world.with_windup(base, s, "kick_high", 4) is not None
+
+
+def test_the_brain_tracks_venom_it_cannot_see():
+    from b3.fight import FightBrain
+    from b3.tables import Tables
+
+    e = _engine(positions=(4.0, 5.0))
+    brain = FightBrain(Tables(RULE_SET))
+    brain.my_effects = brain.opp_effects = {}
+    hit_at = None
+    for t in range(12):
+        brain.decide(_views(e, 0))
+        e.step(["special" if t == 0 else "idle", "idle"])
+        if hit_at is None and e.fighters[1].venom_left:
+            hit_at = t
+    assert hit_at is not None
+    s = _views(e, 0)
+    brain.decide(s)
+    base = brain.world.base(s, 0.0, 0.0)
+    assert base.fighters[1].venom_left == e.fighters[1].venom_left > 0
+
+
+def test_rollouts_expect_counter_strikes_from_an_opponent_that_makes_them():
+    e = _engine(positions=(4.0, 5.4))
+    s = _views(e, 0)
+    world = search.World(RULE_SET, e.fighters[0].build, e.fighters[1].build)
+    base = world.base(s, 0.0, 0.0)
+    always = (1.0,) * (2 * search.COUNTER_VIEWS)
+    never = (0.0,) * (2 * search.COUNTER_VIEWS)
+    countered = search.rollout(base, ["kick_high", "idle"], counter=always)
+    assert countered < search.rollout(base, ["kick_high", "idle"]) - 10
+    assert search.rollout(base, ["kick_high", "idle"], counter=never) == search.rollout(base, ["kick_high", "idle"])
+
+
+def test_the_tracker_counts_counter_strikes_by_view():
+    from b3.fight import FightBrain
+    from b3.tables import Tables
+
+    e = _engine(positions=(4.0, 5.4))
+    brain = FightBrain(Tables(RULE_SET))
+    brain.my_effects = brain.opp_effects = {}
+    assert brain._counters() is None
+    # My high kick; the opponent waits one view, then punches on its second.
+    for mine, theirs in (("kick_high", "idle"), ("idle", "idle"), ("idle", "punch_high"), ("idle", "idle")):
+        brain.decide(_views(e, 0))
+        e.step([mine, theirs])
+    brain.decide(_views(e, 0))
+    cells = brain.track.counter_counts
+    assert cells[search.counter_cell(1, True)] == [0.0, 1.0]
+    assert cells[search.counter_cell(2, True)] == [1.0, 1.0]
+    assert brain._counters()[search.counter_cell(2, True)] == 0.25
+
+
+def test_held_charges_and_buffs_count_past_the_rollout():
+    for body in ("brawler", "scrapper"):
+        e = _engine(body, body, positions=(2.0, 10.0))
+        s = _views(e, 0)
+        world = search.World(RULE_SET, e.fighters[0].build, e.fighters[1].build)
+        base = world.base(s, 0.0, 0.0)
+        assert search.rollout(base, ["special", "idle"]) > search.rollout(base, ["idle", "idle"]), body

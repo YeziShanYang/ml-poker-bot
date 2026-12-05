@@ -53,7 +53,7 @@ class B3Bot(BigBadBotsBot):
         self.match_id = str(match_info.get("match_id", ""))
         self.tables = Tables(config.get("rule_set") or {})
         seed = zlib.crc32(self.match_id.encode("utf-8"))
-        self.brain = FightBrain(self.tables, seed=seed)
+        self.brain = FightBrain(self.tables, seed=seed, deadline_ms=self.window_ms)
         self.bids = gearup.BidModel()
         self.logged_end = False
         try:
@@ -72,7 +72,7 @@ class B3Bot(BigBadBotsBot):
             return
         self.logged_end = True
         try:
-            summary = {"version": BOT_VERSION, "fight": self.brain.track.summary(), "cases": self.brain.stats}
+            summary = {"version": BOT_VERSION, "fight": self.brain.track.summary(), "cases": self.brain.stats, "late": self.brain.stats_late}
             print("B3END " + json.dumps(summary, separators=(",", ":")))
         except (TypeError, ValueError):
             pass

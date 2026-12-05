@@ -15,7 +15,16 @@ received with the one before it.
 
 from __future__ import annotations
 
+from .search import COUNTER_MOVES, COUNTER_VIEWS, counter_cell
 from .tables import ATTACKS, Tables
+
+# Moves whose wind-up the other fighter sees hidden. The stances (counter,
+# bulwark) start active and are not hidden.
+STRIKE_IDS = ("punch_high", "kick_low", "kick_high", "uppercut", "throw", "lance", "venom", "dash_strike", "quake")
+REACT_EDGES = (0.95, 1.06, 1.2, 1.6)
+REACTIONS = ("attack", "move_out", "block", "idle", "move_in")
+# An HP drop this small is a venom tick, not a strike.
+VENOM_TICK_DROP = 1.05
 
 NEUTRAL_ACTIONS = ("idle", "move_in", "move_out", "block", "attack")
 BUCKETS = 3  # close, mid, far
@@ -68,6 +77,16 @@ class Tracker:
         # Opponent habits.
         self.windup_counts = [dict.fromkeys(ids, 0.0) for _ in range(BUCKETS)]
         self.neutral_counts = [dict.fromkeys(NEUTRAL_ACTIONS, 0.0) for _ in range(BUCKETS)]
+        # The opponent's first answer to a wind-up of mine, by distance over
+        # its strike range (REACT_EDGES). These answers go to the end-of-match
+        # log and are kept out of its neutral habits.
+        self.react_counts = [dict.fromkeys(REACTIONS, 0.0) for _ in range(len(REACT_EDGES) + 1)]
+        self.react_pending: int | None = None
+        # [counter-strikes, views] per ``search.counter_cell``: how often the
+        # opponent struck when it saw a wind-up of mine hidden.
+        self.counter_counts = [[0.0, 0.0] for _ in range(2 * COUNTER_VIEWS)]
+        self.counter_pending: int | None = None
+        self.my_masked_views = 0
         self.my_last_action: str | None = None
         self.match_stats = {"rounds": [], "windups": 0, "neutral_obs": 0}
         self._new_round()
@@ -87,6 +106,9 @@ class Tracker:
         self.my_move: str | None = None
         self.my_move_startup_states = 0
         self.quiet_ticks = 0
+        self.react_pending = None
+        self.counter_pending = None
+        self.my_masked_views = 0
 
     # ------------------------------------------------------------------
     def observe(self, s) -> None:
@@ -109,7 +131,10 @@ class Tracker:
         drop_me = max(0.0, p.me.hp - me.hp)
         self.dealt += drop_opp
         self.taken += drop_me
-        self.quiet_ticks = 0 if (drop_opp > 0 or drop_me > 0) else self.quiet_ticks + 1
+        # Venom ticks (1 HP) do not count as hits.
+        hit_opp = drop_opp > VENOM_TICK_DROP
+        hit_me = drop_me > VENOM_TICK_DROP
+        self.quiet_ticks = 0 if (hit_opp or hit_me) else self.quiet_ticks + 1
         self._calibrate_damage(p, s, drop_opp, drop_me)
 
         # My own startup length. The view shows my next row, so a move with n
@@ -141,11 +166,39 @@ class Tracker:
             self.opp_windup_start = None
 
         # Opponent's neutral choice: it was free in p, so what it did shows in s.
-        if p.opp.phase is None and drop_me == 0 and drop_opp == 0:
-            reach = max(m.reach(p.opp.strike_range) for m in self.t.moves.values())
-            b = bucket_of(p.distance, reach)
-            self.neutral_counts[b][self._infer_neutral(p, s)] += 1.0
-            self.match_stats["neutral_obs"] += 1
+        if p.opp.phase is None and not hit_me and not hit_opp:
+            choice = self._infer_neutral(p, s)
+            if self.react_pending is not None:
+                # Its first answer to the wind-up of mine it saw in p.
+                self.react_counts[self.react_pending][choice] += 1.0
+            else:
+                reach = max(m.reach(p.opp.strike_range) for m in self.t.moves.values())
+                b = bucket_of(p.distance, reach)
+                self.neutral_counts[b][choice] += 1.0
+                self.match_stats["neutral_obs"] += 1
+        self.react_pending = None
+        # A wind-up of mine that started on p's tick shows (masked) to the
+        # opponent in s; its answer shows in the next state.
+        if p.me.phase is None and me.phase in ("startup", "active") and me.action in STRIKE_IDS and opp.phase is None:
+            rel = s.distance / max(1e-6, opp.strike_range)
+            self.react_pending = next((i for i, edge in enumerate(REACT_EDGES) if rel <= edge), len(REACT_EDGES))
+
+        # Counter-strikes: the opponent saw my wind-up hidden in p, and a
+        # move it started then shows in s.
+        if self.counter_pending is not None:
+            cell = self.counter_counts[self.counter_pending]
+            cell[1] += 1.0
+            if opp.phase not in (None, "hitstun", "dazed"):
+                cell[0] += 1.0
+        self.counter_pending = None
+        first_active = me.phase == "active" and p.me.phase == "startup" and self.reveal_offset > 0
+        if me.action in STRIKE_IDS and (me.phase == "startup" or first_active):
+            self.my_masked_views += 1
+            if opp.phase is None:
+                reach = max(self.t.moves[m].reach(opp.strike_range) for m in COUNTER_MOVES if m in self.t.moves)
+                self.counter_pending = counter_cell(self.my_masked_views, s.distance <= reach)
+        else:
+            self.my_masked_views = 0
 
     def _start_windup(self, p, s) -> None:
         self.opp_windup_start = s.tick
@@ -175,7 +228,7 @@ class Tracker:
             (p.me, s.me, drop_opp, p.opp, self.my_dmg),
             (p.opp, s.opp, drop_me, p.me, self.opp_dmg),
         ):
-            if drop <= 0:
+            if drop <= VENOM_TICK_DROP:
                 continue
             move_id = f_now.action if f_now.phase == "active" else (f_prev.action if f_prev.phase == "active" else None)
             move = self.t.move(move_id)
@@ -213,6 +266,8 @@ class Tracker:
             "opp_dmg_per_point": round(self.opp_dmg.mean, 3),
             "chip": round(self.chip.mean, 3),
             "windups": [{k: v for k, v in b.items() if v} for b in self.windup_counts],
+            "reactions": [{k: v for k, v in b.items() if v} for b in self.react_counts],
+            "counters": [[int(a), int(n)] for a, n in self.counter_counts],
             "neutral": [{k: v for k, v in b.items() if v} for b in self.neutral_counts],
             "rounds": self.match_stats["rounds"],
         }

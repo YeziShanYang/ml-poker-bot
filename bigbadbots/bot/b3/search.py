@@ -8,8 +8,12 @@ by a posterior the caller supplies).
 ``rollout`` plays one exchange forward: both fighters' inputs on the first
 tick, then both follow ``reflex`` (punish a stuck opponent, step away from or
 block a wind-up, otherwise wait) until both are free again or ``HORIZON``
-ticks pass. ``evaluate`` scores the end state for one side in hit points:
-damage dealt minus taken, a round win or loss, stamina, and spacing.
+ticks pass. An opponent that has counter-struck my hidden wind-ups this match
+is the exception: on each view of a wind-up of mine it counter-strikes at the
+rate it has shown for that view, and the rollout averages the two branches.
+``evaluate`` scores the end state for one side in hit points: damage dealt
+minus taken (venom still to tick included), a round win or loss, stamina,
+spacing, and quick charges and buffs that outlast the rollout.
 """
 
 from __future__ import annotations
@@ -20,8 +24,10 @@ from .engine import (
     ACTIVE,
     ATTACKS,
     BASE_DAMAGE,
+    BUFFS,
     DAMAGE_SCALE,
     GUARD_DIVISOR,
+    OVERDRIVE_CRASH,
     QUICK_MOVES,
     REACH_MULTIPLE,
     REPEAT_MAX,
@@ -29,6 +35,8 @@ from .engine import (
     STARTUP,
     STRIKE_SPECIALS,
     THROW_RANGE,
+    VENOM_PER_TICK,
+    VENOM_TICKS,
     Build,
     Engine,
 )
@@ -49,6 +57,42 @@ WALL_VALUE = 2.0
 # forever against a patient opponent, and a 0-0 time-out is a drawn round.
 ENGAGE_VALUE = 0.4
 HORIZON = 20
+# A quick charge (blink, frenzy) starts the next strike in one row, too fast
+# to answer. In recorded 1.3 matches a high kick or uppercut started from
+# neutral with a charge netted 25 to 27 HP more than one started normally
+# (65 strikes); a charged punch netted about 4 more. A held charge is worth
+# half the heavy-strike gain, so it is kept for a heavy strike rather than
+# spent on a punch, and it fades over the last CHARGE_FADE ticks of a round.
+CHARGE_VALUE = 12.0
+CHARGE_FADE = 100
+# Buffs that outlast the rollout are worth the damage their power and guard
+# change at the recorded average rate (HP lost per fighter per tick, all 1.3
+# rounds). Speed and reach are not counted.
+DAMAGE_RATE = 0.46
+
+# Counter-strikes. A free opponent that sees my wind-up hidden (``attack``)
+# can step away, block or wait, or strike first with its fastest move that
+# reaches. Recorded 1.3 bots struck at a hidden wind-up in reach on 18% of
+# first views and 4 to 5% of later ones (about 21,000 views). The bot counts,
+# for each view of a wind-up of mine (first, second, third, fourth and later)
+# and whether the counter would reach, how often this opponent struck. The
+# rate starts at 0 with COUNTER_PRIOR_WEIGHT views seen, so the bot expects
+# counter-strikes only from an opponent that has shown them. Rollouts that
+# started from the recorded bots' answers instead lost head-to-head games to
+# the bot that assumed none.
+COUNTER_VIEWS = 4
+COUNTER_PRIOR_WEIGHT = 3.0
+COUNTER_MIN = 0.02
+COUNTER_MOVES = ("punch_high", "kick_low", "kick_high")
+
+
+def counter_cell(views: int, in_reach: bool) -> int:
+    """Index into the counter-strike rates: view of the wind-up, and reach."""
+    return 2 * (min(views, COUNTER_VIEWS) - 1) + int(in_reach)
+
+
+def counter_reach(f, t: int) -> float:
+    return max(reach(f, m, t) for m in COUNTER_MOVES)
 
 
 def move_of(f, inp: str) -> str:
@@ -144,6 +188,38 @@ def reflex(e, s: int) -> str:
     return "idle"
 
 
+def counter_strike(e, s: int) -> str | None:
+    """Fighter ``s``'s counter to a wind-up: its fastest affordable strike that
+    reaches, else the one that reaches farthest."""
+    X, Y = e.fighters[s], e.fighters[1 - s]
+    t = e.tick
+    d = abs(Y.x - X.x)
+    moves = [m for m in COUNTER_MOVES if can_start(X, m)]
+    if not moves:
+        return None
+    reaching = [m for m in moves if d <= reach(X, m, t)]
+    if reaching:
+        return min(reaching, key=lambda m: startup_rows(X, m))
+    return max(moves, key=lambda m: reach(X, m, t))
+
+
+def held_value(e, f, left: int) -> float:
+    """What ``f``'s unspent charges and running buffs are still worth."""
+    v = CHARGE_VALUE * f.charges * min(1.0, left / CHARGE_FADE) if f.charges else 0.0
+    t = e.tick
+    for name, until in f.buff_until.items():
+        ticks = min(until - t, left)
+        if ticks <= 0 or name not in BUFFS:
+            continue
+        bonus = BUFFS[name][0]
+        dealt = bonus.get("power", 0.0) / (100.0 + f.base["power"])
+        taken = bonus.get("guard", 0.0) / max(1.0, GUARD_DIVISOR - f.base["guard"])
+        v += DAMAGE_RATE * (dealt + taken) * ticks
+    if f.crash_at is not None and f.crash_at >= t:
+        v -= STAMINA_LINEAR * OVERDRIVE_CRASH
+    return v
+
+
 def stamina_value(f) -> float:
     return STAMINA_LINEAR * f.stamina + STAMINA_LOW * min(f.stamina, STAMINA_FLOOR)
 
@@ -171,7 +247,11 @@ def evaluate(e, me: int, hp_me: float, hp_opp: float) -> float:
             v += KO_VALUE
         elif e.winner is not None:
             v -= KO_VALUE
+    # Venom keeps ticking after the rollout ends.
+    left = max(0, e.round_ticks - e.tick)
+    v += VENOM_PER_TICK * (min(Y.venom_left, left) - min(X.venom_left, left))
     v += stamina_value(X) - stamina_value(Y)
+    v += held_value(e, X, left) - held_value(e, Y, left)
     v += position_value(e, X, Y)
     if me == 0:
         gap = abs(Y.x - X.x) - max(reach(X, "punch_high", e.tick), reach(X, "kick_low", e.tick))
@@ -179,17 +259,40 @@ def evaluate(e, me: int, hp_me: float, hp_opp: float) -> float:
     return v
 
 
-def rollout(e0, inputs: list[str], me: int = 0, horizon: int = HORIZON) -> float:
+def rollout(e0, inputs: list[str], me: int = 0, horizon: int = HORIZON, counter=None) -> float:
+    """Score of the exchange ``inputs`` start. ``counter``: fighter 1's rate
+    of counter-striking a hidden wind-up of fighter 0, per ``counter_cell``
+    (None: it follows ``reflex``)."""
     e = e0.clone()
     hp_me, hp_opp = e.fighters[me].hp, e.fighters[1 - me].hp
     e.step(inputs)
+    return _play_out(e, me, hp_me, hp_opp, horizon, counter)
+
+
+def _play_out(e, me: int, hp_me: float, hp_opp: float, ticks: int, counter) -> float:
     n = 0
-    while not e.done and n < horizon:
-        if not e.fighters[0].queue and not e.fighters[1].queue:
+    views = 0
+    mass, value = 1.0, 0.0
+    while not e.done and n < ticks:
+        A, B = e.fighters
+        if not A.queue and not B.queue:
             break
+        if counter is not None:
+            if masked(e, A):
+                views += 1
+                if not B.queue:
+                    h = counter[counter_cell(views, abs(B.x - A.x) <= counter_reach(B, e.tick))]
+                    answer = counter_strike(e, 1) if h >= COUNTER_MIN else None
+                    if answer is not None:
+                        branch = e.clone()
+                        branch.step([reflex(branch, 0), answer])
+                        value += mass * h * _play_out(branch, me, hp_me, hp_opp, ticks - n - 1, None)
+                        mass *= 1.0 - h
+            else:
+                views = 0
         e.step([reflex(e, 0), reflex(e, 1)])
         n += 1
-    return evaluate(e, me, hp_me, hp_opp)
+    return value + mass * evaluate(e, me, hp_me, hp_opp)
 
 
 class World:
@@ -203,6 +306,8 @@ class World:
         # measured from my own move starts (``fight.FightBrain``).
         self.offset_votes: dict[int, int] = {}
         self.last_daze: list[int | None] = [None, None]
+        # The tick each fighter's venom stops (the view does not show it).
+        self.venom_until: list[int | None] = [None, None]
 
     @property
     def frames_offset(self) -> int:
@@ -215,8 +320,9 @@ class World:
 
     def new_round(self) -> None:
         self.last_daze = [None, None]
+        self.venom_until = [None, None]
 
-    def _load(self, f, v, tick: int, dealt: float, last_daze, age: int = 0) -> None:
+    def _load(self, f, v, tick: int, dealt: float, last_daze, age: int = 0, venom_until=None, venom_from: int = 0) -> None:
         f.x = float(v.x)
         f.hp = float(v.hp)
         f.max_hp = float(v.max_hp)
@@ -242,7 +348,8 @@ class World:
                     f.crash_at = f.buff_until[name] - 1
             elif name in ("blink", "frenzy"):
                 f.charges, f.charge_source = int(round(left)), name
-        f.venom_left = 0
+        f.venom_left = max(0, venom_until - tick) if venom_until is not None else 0
+        f.venom_from = venom_from if f.venom_left else None
         self._load_rows(f, v.action, v.phase, v.frames_left, tick)
 
     def _load_rows(self, f, action, phase, frames_left, tick: int) -> None:
@@ -285,8 +392,8 @@ class World:
         e.tick = int(s.tick)
         e.done = False
         e.winner = None
-        self._load(e.fighters[0], s.me, e.tick, dealt, self.last_daze[0])
-        self._load(e.fighters[1], s.opp, e.tick, taken, self.last_daze[1], age=opp_age)
+        self._load(e.fighters[0], s.me, e.tick, dealt, self.last_daze[0], venom_until=self.venom_until[0], venom_from=1)
+        self._load(e.fighters[1], s.opp, e.tick, taken, self.last_daze[1], age=opp_age, venom_until=self.venom_until[1], venom_from=0)
         return e
 
     def with_windup(self, base: Engine, s, move: str, elapsed: int) -> Engine | None:
