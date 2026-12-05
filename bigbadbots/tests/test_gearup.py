@@ -14,12 +14,17 @@ def _part(pid):
     return {"id": pid, "slot": data["slot"], "bonus": dict(data["bonus"]), "effects": dict(data["effects"])}
 
 
-def test_rating_increases_with_every_attribute():
+def test_rating_never_falls_with_an_attribute_and_speed_counts_most():
     base = {k: 50.0 for k in ("health", "power", "speed", "reach", "guard", "stamina")}
     r0 = gearup.rating(base)
-    for key in base:
-        bumped = dict(base, **{key: 60.0})
-        assert gearup.rating(bumped) > r0, key
+    gains = {key: gearup.rating(dict(base, **{key: 60.0})) - r0 for key in base}
+    assert all(g >= 0 for g in gains.values()), gains
+    assert max(gains, key=gains.get) == "speed"
+
+
+def test_prefers_fast_bodies_to_heavy_ones(tables):
+    offer = [Body.from_dict(dict(id=k, **RULE_SET["bodies"][k])) for k in ("golem", "kite")]
+    assert gearup.choose_body(offer, 1000, 6, tables) == "kite"
 
 
 def test_fitting_respects_slot_types_and_beats_brute_force():

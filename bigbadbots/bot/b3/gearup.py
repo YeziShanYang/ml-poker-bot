@@ -1,12 +1,9 @@
 """Gear-up: valuing builds, choosing a body, bidding, fitting.
 
-A build is scored by ``rating()``, a sum of log factors, one per way an
-attribute helps in a duel (hit points, damage, damage taken, stamina, speed,
-reach). In a duel what matters is the product of my damage rate and my
-effective hit points against the opponent's, so the log of each factor adds,
-and the rating difference between two builds is an approximate log-odds edge.
-The factor shapes are guesses until the fighter and combat formulas are
-known; the hit-point and stamina slopes are fitted from the SDK fixtures.
+A build is scored by ``rating()``: its log-odds of winning a round, linear in
+the attributes, with weights fitted to recorded platform rounds. Speed is worth
+the most (shorter recovery, faster movement), then stamina and reach. Health,
+power and guard are worth little against the bots that played those rounds.
 
 Bidding is a first-price sealed-bid auction against a model of the opponent's
 bids. Each lot gets a reservation price in credits (what it adds to my build
@@ -22,20 +19,25 @@ import math
 
 from .tables import ATTRIBUTES, Tables
 
-# Log-factor slopes per attribute point. Hit points are 130 + 1.2 x health in
-# the fixtures, so one health point is about 1.2/180 of a fighter's hit points.
-HP_BASE, HP_PER_HEALTH = 130.0, 1.2
-STAMINA_BASE, STAMINA_PER_POINT = 60.0, 0.8
-POWER_SCALE = 100.0  # damage taken as proportional to (POWER_SCALE + power)
-GUARD_SCALE = 110.0  # damage taken as proportional to GUARD_SCALE / (GUARD_SCALE + guard)
-SPEED_WEIGHT = 0.35
-REACH_WEIGHT = 0.40
-STAMINA_WEIGHT = 0.30
+# Log-odds of winning a round per attribute point, from a logistic regression of
+# 490 recorded platform rounds (231 matches, December 2026) on the two
+# fighters' attribute differences, with a skill term per bot so strong bots'
+# habits are not credited to their builds. Bootstrap means; health came out
+# at -0.005 +/- 0.007 per point and is set to 0.
+ATTRIBUTE_LOGODDS = {
+    "health": 0.0,
+    "power": 0.006,
+    "speed": 0.035,
+    "reach": 0.016,
+    "guard": 0.0066,
+    "stamina": 0.020,
+}
 
-# Rating per unit of a part's rule effect. recovery -1 is a tick off every
-# move's recovery, worth about as much as eight points of power.
-EFFECT_RATING = {"recovery": -0.05, "regen_mult": 0.06, "block_chip": 0.12}
-UNKNOWN_EFFECT_RATING = 0.02
+# Log-odds per unit of a part's rule effect (not in the regression, which saw
+# too few such parts). recovery -1 takes a tick off every recovery, which is
+# about what 22 points of speed do to recovery.
+EFFECT_RATING = {"recovery": -0.6, "regen_mult": 0.5, "block_chip": 0.5}
+UNKNOWN_EFFECT_RATING = 0.1
 
 # How much a part the opponent wants is worth to deny, relative to its value
 # to me. 1.0 would treat the auction as purely zero-sum; credits I spend on a
@@ -46,7 +48,7 @@ DENIAL_WEIGHT = 0.5
 # leftover credits can fill.
 PART_PRICE_GUESS = 110.0
 # Rating of a typical part when the table lists none.
-TYPICAL_PART_RATING = 0.06
+TYPICAL_PART_RATING = 0.25
 
 # Opponent bid model prior: bids as multiples of the opponent's fair share
 # (credits / lots left), for a lot it can use and one it cannot.
@@ -56,15 +58,8 @@ PRIOR_WEIGHT = 1.0
 
 
 def rating(attrs: dict[str, float], effects: dict[str, float] | None = None) -> float:
-    """A build's duel strength as a sum of log factors."""
-    a = {k: float(attrs.get(k, 0.0)) for k in ATTRIBUTES}
-    hp = HP_BASE + HP_PER_HEALTH * a["health"]
-    value = math.log(hp)
-    value += math.log(POWER_SCALE + a["power"]) - math.log(POWER_SCALE)
-    value += math.log(GUARD_SCALE + a["guard"]) - math.log(GUARD_SCALE)
-    value += STAMINA_WEIGHT * math.log((STAMINA_BASE + STAMINA_PER_POINT * a["stamina"]) / STAMINA_BASE)
-    value += SPEED_WEIGHT * math.log((100.0 + a["speed"]) / 100.0)
-    value += REACH_WEIGHT * math.log((100.0 + a["reach"]) / 100.0)
+    """A build's strength in log-odds of winning a round, up to a constant."""
+    value = sum(ATTRIBUTE_LOGODDS.get(k, 0.0) * float(attrs.get(k, 0.0)) for k in ATTRIBUTES)
     for key, amount in (effects or {}).items():
         value += EFFECT_RATING.get(key, UNKNOWN_EFFECT_RATING if amount > 0 else -UNKNOWN_EFFECT_RATING) * amount
     return value
