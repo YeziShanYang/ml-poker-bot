@@ -31,7 +31,7 @@ bot/
   b3/search.py      state rebuild from the masked view, rollouts and their evaluation
   b3/fight.py       the per-tick decision
   b3/gearup.py      build rating, body choice, auction bidding, exhaustive fitting
-  b3/tracker.py     what the bot measures during a match (opponent wind-ups and neutral habits)
+  b3/tracker.py     what the bot measures during a match (opponent wind-ups, habits, counter-strikes)
   b3/solver.py      regret matching+ for zero-sum matrix games
   b3/tables.py      the match's rule set, with fallbacks
   Dockerfile        the SDK starter's image, compiling bot.py and b3/ with Cython
@@ -90,6 +90,13 @@ per round on average, and ahead in 84.5% of gear-ups. The previous bidder manage
 72.7%, and left 375 credits unspent on average, because it priced every remaining credit as
 needed for later lots.
 
+Counting denial is worth its complexity. On the same replays, leaving the opponent's gain out
+of the plan drops the edge to +0.93 and leaves 281 credits unspent. Weighting it at half or
+one and a half times its value gives +1.02. At the full weight the bot still ends with 181
+credits on average. Looking back, those credits could have won 0.36 lots per gear-up that went
+to the opponent and would have improved the bot's build, worth 0.06 log-odds. That is too
+little to chase.
+
 ### Fight
 
 Each tick falls into one of four cases.
@@ -113,6 +120,35 @@ A rollout ends in a score in hit points. It counts damage dealt minus taken, 60 
 won or lost, the value of stamina (more below 16, where a daze threatens) and spacing. Being
 pressed against a wall counts against a fighter, and standing beyond its own reach costs the
 bot a little, so it does not wait out a 0-0 time-out.
+
+Some value outlasts the rollout, and the score counts it too:
+
+- Venom still to tick counts as damage. The view does not show venom, so the bot notes when a
+  venom strike lands clean.
+- An unspent quick charge (from blink or frenzy) is worth 12. A charged strike starts in one
+  row, too fast to answer. In the recorded matches a high kick or uppercut started with a
+  charge netted 25 to 27 HP more than one started normally, and a punch about 4 more. At 12 the
+  bot keeps the charge for a heavy strike. In mirror matches with both seats on wisp, the bot
+  that valued charges won 33 of 40 against the one that did not. On brawler it won 18 of 40.
+- A running buff is worth the damage its power and guard bonuses change at the recorded
+  average rate of 0.46 HP per fighter per tick. Mirror matches could not tell this apart from
+  noise (25 of 40 on scrapper, 19 of 40 on golem).
+
+The reactive rule assumes the opponent steps away from or blocks the bot's hidden wind-ups,
+and many bots strike at them instead. Recorded 1.3 bots struck at a hidden wind-up in reach on 18% of
+first views and on 4 to 5% of later ones. The tracker counts how often this opponent strikes,
+for each view of the bot's wind-up (first, second, third, fourth or later) and for whether
+its strike would reach. Once it has struck, each rollout of a wind-up branches on every
+view. In one branch the opponent strikes at the rate it has shown, with its fastest move that
+reaches, and in the other it follows the reactive rule. The rate starts at zero, so against
+an opponent that never strikes the bot plays as before. An earlier version branched only on
+the opponent's first answer (strike, step out, block, wait or step in), with the recorded
+bots' spread of answers as its prior. Its variants won 35% to 43% of 120 head-to-head games
+against the version that assumed no strikes, and 41% when the answers were learned from zero.
+The per-view version won 52.5%.
+
+A decision stops adding options to its search once it has used 40% of the 250 ms deadline.
+The slowest fight decision takes about 56 ms on one laptop core.
 
 The engine's rules make defence strong. Moves resolve after movement, so a fighter that sees a
 wind-up and steps back twice escapes a punch unless it is slow or cornered. Hits come from
@@ -160,17 +196,21 @@ The field:
   lose to `zoner`, so they are weaker than the bots they copy. Build the profiles with
   `tools/clone_profile.py <name>` after crawling replays with `tools/fetch_replays.py`.
 
-v2 against the field, 40 games each, in the arena with the server's view:
+v2 against the field, 40 games each, in the arena with the server's view. The win rates are
+for the version with venom, charge values and learned counter-strikes. `before` is the version
+without them (commit f565bf9):
 
-| opponent | v2 win rate | 95% interval |
-|---|---|---|
-| librarian | 85.0% | 70.9 to 92.9 |
-| shadowboxer | 95.0% | 83.5 to 98.6 |
-| nobrakes | 92.5% | 80.1 to 97.4 |
-| overthinker | 97.5% | 87.1 to 99.6 |
-| zoner | 100% | 91.2 to 100 |
-| turtle | 90.0% | 76.9 to 96.0 |
-| b3v1 | 100% | 91.2 to 100 |
+| opponent | win rate | 95% interval | before |
+|---|---|---|---|
+| librarian | 97.5% | 87.1 to 99.6 | 85.0% |
+| shadowboxer | 95.0% | 83.5 to 98.6 | 95.0% |
+| nobrakes | 100% | 91.2 to 100 | 92.5% |
+| overthinker | 98.8% | 89.1 to 99.9 | 97.5% |
+| zoner | 100% | 91.2 to 100 | 100% |
+| turtle | 95.0% | 83.5 to 98.6 | 90.0% |
+| b3v1 | 100% | 91.2 to 100 | 100% |
+
+Against that earlier version it won 60.8% of 120 games (51.9 to 69.1).
 
 Results from before the arena showed the next row are not comparable, because both sides then
 read the fight a row late.
@@ -216,12 +256,15 @@ docker save b3-bot:v2 | gzip > b3-bot-v2.tar.gz  # upload this on chipzen.ai as 
   set by reasoning and checked in the arena, not tuned.
 - The reactive rule in rollouts assumes the opponent sees and answers every wind-up on the
   next tick. Against an opponent that does not, attacks are worth more than the rollouts say.
-  Measuring each opponent's reaction rate during a match would let the bot exploit it.
+  The tracker logs each opponent's first answers (`reactions` in `B3END`), but the rollouts
+  do not use them.
 - The copies of platform bots are weaker than the real ones, so arena results against them
   overstate the bot's edge on the platform. The real ShadowBoxer beat v2 1-2 in its second
   platform match, and the copy loses 95% of the time.
 - Most damage v2 took in its two platform matches came from trades and from kicks hit during
-  their startup by faster punches (about 120 HP a match). Rollouts assume the opponent steps
-  away from a wind-up, and both platform bots hit slow ones during their startup instead.
-- Venom's damage over time mostly lands after the rollout horizon of 20 ticks, so the
-  rollouts count its stamina cost but little of its damage.
+  their startup by faster punches (about 120 HP a match). The learned counter-strike rates
+  address the kicks, but only platform matches can show by how much. Against the arena's
+  copies the results moved within noise. Trades are still priced only by the equilibrium of
+  the neutral matrix.
+- The previous version is the arena's only strong opponent, and 120 games against it pin a
+  win rate to about 9 points either way.
