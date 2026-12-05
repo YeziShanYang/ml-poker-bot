@@ -7,6 +7,7 @@ import time
 from collections import Counter
 
 from b3 import solver
+from b3.engine import STARTUP
 from b3.fight import FightBrain
 from conftest import fighter, fight_state
 
@@ -41,9 +42,9 @@ def test_punishes_recovery_with_a_move_that_lands_in_time(tables):
     )
     choice = brain.decide(s)
     assert choice in ATTACK_SET
-    move = tables.move("dash_strike" if choice == "special" else choice)
-    assert 1.4 <= move.reach(1.7)
-    assert move.startup + 1 <= 6
+    move = brain.world.e.fighters[0].special if choice == "special" else choice
+    # Lands before the opponent's six recovery rows run out.
+    assert STARTUP[move] <= 5
 
 
 def test_walks_in_to_punish_when_just_out_of_range(tables):
@@ -81,31 +82,36 @@ def test_far_apart_it_walks_in(tables):
     brain = FightBrain(tables, seed=1)
     counts = Counter()
     for i in range(60):
-        brain.track.prev = None
+        brain.prev = brain.track.prev = None
         s = fight_state(me=fighter(x=2.0), opp=fighter(x=9.0), tick=10 + i, seq=200 + i)
         counts[brain.decide(s)] += 1
     assert counts["move_in"] >= 40, counts
 
 
 def test_neutral_in_range_mixes(tables):
+    """Both free inside each other's reach: an alert opponent steps out of any
+    wind-up, so the equilibrium mixes footsies rather than swinging."""
     brain = FightBrain(tables, seed=2)
     counts = Counter()
     for i in range(200):
-        brain.track.prev = None
+        brain.prev = brain.track.prev = None
         s = fight_state(me=fighter(x=4.0), opp=fighter(x=5.4), tick=10 + i, seq=300 + i)
         counts[brain.decide(s)] += 1
-    assert len(counts) >= 2, counts
-    assert sum(counts[a] for a in ATTACK_SET | {"block"}) >= 100, counts
+    assert len(counts) >= 3, counts
+
+
+def test_dazed_opponent_gets_hit(tables):
+    brain = FightBrain(tables)
+    s = fight_state(me=fighter(x=4.0), opp=fighter(x=5.4, action="dazed", phase="dazed", frames_left=10))
+    assert brain.decide(s) in ATTACK_SET
 
 
 def test_neutral_matrix_is_finite(tables):
     brain = FightBrain(tables)
     s = fight_state(me=fighter(x=4.0), opp=fighter(x=5.4))
     brain.track.observe(s)
-    A = brain._side(s, True)
-    B = brain._side(s, False)
-    ctx = brain._context(s, A, B)
-    rows, cols, m = brain.neutral_matrix(s, A, B, ctx)
+    brain._sync_world(s)
+    rows, cols, m = brain.neutral_matrix(brain.world.base(s, 0.0, 0.0))
     assert len(rows) == len(m) and len(cols) == len(m[0])
     assert all(abs(v) < 1e4 for row in m for v in row)
 

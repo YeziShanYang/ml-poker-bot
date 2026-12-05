@@ -27,3 +27,4 @@ no-limit-2026/archive/
 holdem/training/jobs/
 *.tar.gz
 bigbadbots/data/
+bigbadbots/field/clones/

@@ -31,7 +31,7 @@ from b3 import gearup
 from b3.fight import FightBrain
 from b3.tables import ATTRIBUTES, Tables
 
-BOT_VERSION = "b3-v1"
+BOT_VERSION = "b3-v2"
 
 
 class B3Bot(BigBadBotsBot):
@@ -168,12 +168,30 @@ class B3Bot(BigBadBotsBot):
         if stats is None:
             stats = {k: 50.0 for k in ATTRIBUTES}
         fitting, _ = gearup.best_fitting(stats, list(state.slots), owned, self.tables.attr_range)
+        self.brain.my_effects = _effects(fitting.values())
+        self.brain.opp_effects = self._opp_effects(state)
         return Action.fit({index: part["id"] for index, part in fitting.items()})
+
+    def _opp_effects(self, state: FittingState) -> dict[str, float]:
+        """The opponent's part effects, assuming it fits every effect part it
+        won that its body has a slot for (its fitting is hidden)."""
+        _, slots = self._stats_and_slots(state.opp.body)
+        known = getattr(self, "_seen_lots", {})
+        won = [known.get(h.part) or self.tables.part(h.part) for h in state.history if h.winner == "opp"]
+        return _effects(p for p in won if p is not None and (not slots or p["slot"] in slots))
 
     # ------------------------------------------------------------------
     # Fight
     def act(self, state: FightState) -> Action:
         return Action.act(self.brain.decide(state))
+
+
+def _effects(parts) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for part in parts:
+        for key, amount in (part.get("effects") or {}).items():
+            out[key] = out.get(key, 0.0) + float(amount)
+    return out
 
 
 def main() -> None:

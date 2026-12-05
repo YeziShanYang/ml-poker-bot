@@ -21,6 +21,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 ALIASES = {
     "b3": f"{ROOT / 'bot' / 'bot.py'}:B3Bot",
+    "b3v1": f"{ROOT / 'field' / 'b3v1' / 'bot.py'}:B3Bot",
+    "librarian": f"{ROOT / 'field' / 'clone.py'}:TheLibrarian",
+    "shadowboxer": f"{ROOT / 'field' / 'clone.py'}:ShadowBoxer",
+    "nobrakes": f"{ROOT / 'field' / 'clone.py'}:NoBrakes",
+    "overthinker": f"{ROOT / 'field' / 'clone.py'}:Overthinker",
+    "librarian-s": f"{ROOT / 'field' / 'clone.py'}:TheLibrarianSampled",
+    "shadowboxer-s": f"{ROOT / 'field' / 'clone.py'}:ShadowBoxerSampled",
     "rusher": f"{ROOT / 'field' / 'rusher.py'}:Rusher",
     "zoner": f"{ROOT / 'field' / 'zoner.py'}:Zoner",
     "turtle": f"{ROOT / 'field' / 'turtle.py'}:Turtle",

@@ -10,6 +10,13 @@ tick is masked too.
 
 from __future__ import annotations
 
+import os
+
+# The arena reports frames_left as the rows left in the phase, this one
+# included. The platform's convention is not documented; a bot should not
+# depend on it, and ARENA_FRAMES_LEFT_SHIFT=-1 tests that.
+FRAMES_LEFT_SHIFT = int(os.environ.get("ARENA_FRAMES_LEFT_SHIFT", "0"))
+
 FIGHT_ACTIONS = ["idle", "move_in", "move_out", "block", "punch_high", "uppercut", "kick_high", "kick_low", "throw", "special"]
 CHIP_FIELDS = {"pot": 0, "to_call": 0, "min_raise": 0, "max_raise": 0, "your_stack": 0, "opponent_stacks": [0]}
 
@@ -119,7 +126,7 @@ def fighter_view(f, masked: bool) -> dict:
         "max_stamina": round(f.max_stamina, 2),
         "action": f.action,
         "phase": f.phase,
-        "frames_left": f.frames_left if f.phase is not None else 0,
+        "frames_left": max(0, f.frames_left + FRAMES_LEFT_SHIFT) if f.phase is not None else 0,
         "special_used": f.special_used,
         "last_attack": f.last_attack,
         "repeats": f.repeats,
