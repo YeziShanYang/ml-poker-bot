@@ -25,3 +25,4 @@ no-limit-2026/archive/
 
 # cluster launch files (contain cluster paths)
 holdem/training/jobs/
+*.tar.gz

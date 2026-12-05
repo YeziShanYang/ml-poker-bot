@@ -106,11 +106,13 @@ From the repository root, with the shared `.venv` (it has `chipzen-bot` 0.7.1):
 cd bigbadbots/bot && ../../.venv/bin/chipzen validate .
 ```
 
-Build and export the image for upload (from `bigbadbots/bot`):
+Build and export the image for upload (from `bigbadbots/bot`). Chipzen runs linux/amd64, so
+on an Apple-silicon machine the build needs `buildx` with `--platform` (the legacy builder
+fails partway through a cross-platform build):
 
 ```sh
-docker build -t b3-bot:v1 .
-docker run --rm --entrypoint id b3-bot:v1        # must not print uid=0
+docker buildx build --platform linux/amd64 --provenance=false --sbom=false -t b3-bot:v1 --load .
+docker run --rm --platform linux/amd64 --entrypoint id b3-bot:v1   # must not print uid=0
 docker save b3-bot:v1 | gzip > b3-bot-v1.tar.gz  # upload this on chipzen.ai as a Big Bad Bots bot
 ```
 

@@ -3,12 +3,12 @@
 # bytes shipped to the daemon and at worst leaks something the runtime
 # image shouldn't see.
 
-# Build / dependency artifacts
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-*.so
+# Build / dependency artifacts, at any depth (b3/ has its own __pycache__)
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/*.pyd
+**/*.so
 *.egg-info/
 build/
 dist/
