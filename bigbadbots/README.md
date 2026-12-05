@@ -38,7 +38,7 @@ bot/
   log_cap.py        the platform's log-cap wrapper, copied unchanged from the SDK starter
 sim/                the arena: gear-up, masked views, matches, win rates, replay fidelity
 field/              arena opponents: SDK starters, baselines, b3 v1, copies of platform bots
-tools/              replay crawler, frame measurements, clone profiles
+tools/              replay crawler, frame measurements, clone profiles, gear-up and live-decision replays
 tests/              pytest suite
 data/               crawled replays (not tracked)
 ```
@@ -72,10 +72,23 @@ A build's rating is its log-odds of winning a round, linear in the attributes. T
 come from a logistic regression of 490 recorded rounds on the two fighters' attribute
 differences, with a skill term per bot so a strong bot's habits are not credited to its body.
 Speed is worth the most (about 0.35 log-odds per 10 points), then stamina and reach. Health,
-power and guard are worth little against the bots in those rounds. The body pick uses that
-rating with the parts the leftover credits can plausibly buy. The auction bids to maximise
-(reservation - bid) x P(opponent bids less), with the opponent's bid distribution taken
-from its earlier bids. Fitting is exhaustive.
+power and guard are worth little against the bots in those rounds. Fitting is exhaustive.
+
+Credits left after the auction are worth nothing, so the bidder plans the lots still to come
+(`AuctionPlan` in `b3/gearup.py`). It values them by dynamic programming over its credits and
+which of its slots are still empty. Each future lot is drawn from the parts not yet shown,
+since an auction is six of the 24 parts with none repeated. A lot is worth what it adds to the bot's build,
+and also what it would add to the opponent's when the opponent would otherwise win it. The
+opponent's bid is modelled as a multiple of its credits per lot left. The prior is the
+platform's own distribution of that multiple (deciles of 2765 recorded bids, median 1.4 on a
+part the bidder can use), and each bid the opponent makes in the match is added with a
+log-normal spread. Each offered body is rated with its planned auction.
+
+`tools/auction_replay.py` replays the 466 recorded gear-ups with the bot in one seat and the
+recorded bids in the other. The bot's build ends up ahead of the opponent's by +1.03 log-odds
+per round on average, and ahead in 84.5% of gear-ups. The previous bidder managed +0.67 and
+72.7%, and left 375 credits unspent on average, because it priced every remaining credit as
+needed for later lots.
 
 ### Fight
 
@@ -106,9 +119,21 @@ wind-up and steps back twice escapes a punch unless it is slow or cornered. Hits
 punishing recovery, from walls, and from opponents that do not react. The recorded matches
 agree: whiffs outnumber hits more than two to one.
 
-The bot calibrates what `frames_left` counts from its own move starts. The protocol does not
-say whether the current row is included, and an arena run with the count shifted by one
-loses nothing.
+### The server's view
+
+The server shows each fighter on the row it plays next. That row is the head of its queue, or
+nothing when the queue is empty and its input on the coming tick will be taken. An opponent's
+move with n startup rows therefore shows as `attack` for n - 1 views, and for one more (its
+first active row) under the 1.3 reveal rule. `frames_left` counts rows of the shown phase,
+and the bot measures any constant offset from its own move starts.
+
+The protocol does not spell this out. `tools/replay_decisions.py` replays one of the bot's
+platform matches with the recorded inputs and asks the bot for its answer on every tick,
+seeded with the real match id. With this view, the code that played the bot's first two
+platform matches gives the answer it sent on 2968 of 2979 ticks. The ticks it misses are ten
+punishes against a dazed opponent or just after a blink, and one neutral tick. With the row
+just played, as the arena first had it, the figure was about 60%, and with the first active
+row revealed, 94.6%.
 
 ## Arena
 
@@ -128,25 +153,27 @@ The field:
 - `idler`, `random`, `masher` and `blocker`: baselines.
 - `b3v1`: the first version of this bot, which priced exchanges by hand instead of by rollout.
 - `librarian`, `shadowboxer`, `nobrakes` and `overthinker`: copies of platform bots. Each one
-  plays what the real bot chose in the same situation in its replays (`field/clone.py`). On
-  held-out matches the copy's choice matches the real bot's 55% to 69% of the time. Among
+  plays what the real bot chose in the same situation in its replays (`field/clone.py`), with
+  the situation read from the same view the copy gets in the arena. On held-out matches the
+  copy's choice matches the real bot's 58% to 71% of the time. Among
   themselves the copies rank in the same order as the real bots' platform records, but they
   lose to `zoner`, so they are weaker than the bots they copy. Build the profiles with
   `tools/clone_profile.py <name>` after crawling replays with `tools/fetch_replays.py`.
 
-v2 against the field, 40 games each:
+v2 against the field, 40 games each, in the arena with the server's view:
 
 | opponent | v2 win rate | 95% interval |
 |---|---|---|
-| librarian | 87.5% | 73.9 to 94.5 |
-| shadowboxer | 97.5% | 87.1 to 99.6 |
+| librarian | 85.0% | 70.9 to 92.9 |
+| shadowboxer | 95.0% | 83.5 to 98.6 |
 | nobrakes | 92.5% | 80.1 to 97.4 |
-| overthinker | 100% | 91.2 to 100 |
+| overthinker | 97.5% | 87.1 to 99.6 |
 | zoner | 100% | 91.2 to 100 |
-| rusher | 100% | 91.2 to 100 |
 | turtle | 90.0% | 76.9 to 96.0 |
-| masher | 100% | 91.2 to 100 |
 | b3v1 | 100% | 91.2 to 100 |
+
+Results from before the arena showed the next row are not comparable, because both sides then
+read the fight a row late.
 
 v1 had won 20% against `zoner` and 54% against `masher`. The arena runs the same engine the
 bot searches with, which flatters it to the degree that engine differs from the platform's.
@@ -191,4 +218,10 @@ docker save b3-bot:v2 | gzip > b3-bot-v2.tar.gz  # upload this on chipzen.ai as 
   next tick. Against an opponent that does not, attacks are worth more than the rollouts say.
   Measuring each opponent's reaction rate during a match would let the bot exploit it.
 - The copies of platform bots are weaker than the real ones, so arena results against them
-  overstate the bot's edge on the platform.
+  overstate the bot's edge on the platform. The real ShadowBoxer beat v2 1-2 in its second
+  platform match, and the copy loses 95% of the time.
+- Most damage v2 took in its two platform matches came from trades and from kicks hit during
+  their startup by faster punches (about 120 HP a match). Rollouts assume the opponent steps
+  away from a wind-up, and both platform bots hit slow ones during their startup instead.
+- Venom's damage over time mostly lands after the rollout horizon of 20 ticks, so the
+  rollouts count its stamina cost but little of its damage.
