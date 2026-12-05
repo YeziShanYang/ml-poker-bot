@@ -65,6 +65,18 @@ def left_bucket(n) -> int:
     return min(3, max(0, int(n or 0)))
 
 
+def situation(state, windup_ticks: int) -> list[str]:
+    """The keys (fine to coarse) for a fight state, given how many states in a
+    row the opponent has shown a wind-up. ``tools/clone_profile.py`` builds
+    the profile from the same function, fed the same view."""
+    me, opp = state.me, state.opp
+    cls = opp_class(opp.action, opp.phase)
+    left = left_bucket(windup_ticks if cls == "windup" else opp.frames_left)
+    rel = rel_bucket(state.distance, me.strike_range)
+    room = me.x - state.walls[0] if opp.x > me.x else state.walls[-1] - me.x
+    return keys(cls, left, rel, stamina_bucket(me.stamina), int(room < 1.0))
+
+
 class CloneBot(BigBadBotsBot):
     PROFILE = ""
     # "mode": play the bot's most frequent choice in the situation; "sample":
@@ -117,13 +129,9 @@ class CloneBot(BigBadBotsBot):
         self.windup_ticks = self.windup_ticks + 1 if cls == "windup" else 0
         if me.phase is not None:
             return Action.act("idle")
-        left = left_bucket(self.windup_ticks if cls == "windup" else opp.frames_left)
-        rel = rel_bucket(state.distance, me.strike_range)
-        room = me.x - state.walls[0] if opp.x > me.x else state.walls[-1] - me.x
-        corner = int(room < 1.0)
         table = self.profile["policy"]
         counts = None
-        for key in keys(cls, left, rel, stamina_bucket(me.stamina), corner):
+        for key in situation(state, self.windup_ticks):
             c = table.get(key)
             if c and sum(c.values()) >= MIN_COUNT:
                 counts = c

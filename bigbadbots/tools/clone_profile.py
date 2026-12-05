@@ -5,7 +5,11 @@
 
 Writes ``field/clones/<name>.json``, which ``field/clone.py`` plays. Every
 fight decision the bot made while free becomes one count, keyed by the
-situation it saw (``field/clone.py`` documents the key). The tool prints how
+situation it saw (``field/clone.py`` documents the key). The situation comes
+from replaying the recorded round through the arena engine and building the
+seat's view with ``sim/view.py``, so the profile and the clone read the same
+view. Rounds the engine cannot start (both seats dash on tick 0) are
+skipped. The tool prints how
 often the profile's most likely action matches the bot's actual choice on
 held-out matches, next to always guessing the bot's most common action.
 
@@ -26,55 +30,40 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "field"))
 sys.path.insert(0, str(ROOT))
 
-from clone import MIN_COUNT, keys, left_bucket, opp_class, rel_bucket, stamina_bucket  # noqa: E402
-from sim.rules import BODIES, PARTS  # noqa: E402
-
-ORDER = {"startup": 0, "active": 1, "recovery": 2}
-
-
-def continues(a0, p0, a1, p1) -> bool:
-    """Row (a1, p1) carries on the state of row (a0, p0)."""
-    if a0 is None or a1 is None or a0 != a1:
-        return False
-    if p0 in ("hitstun", "dazed"):
-        return p1 == p0
-    return ORDER.get(p1, -1) >= ORDER.get(p0, 9)
-
-
-def rows_left(actions, phases, t) -> int:
-    n, k = 1, t + 1
-    while k < len(actions) and actions[k] == actions[t] and phases[k] == phases[t]:
-        n += 1
-        k += 1
-    return n
-
+from chipzen.bigbadbots import parse_bigbadbots_turn_request  # noqa: E402
+from clone import MIN_COUNT, opp_class, situation  # noqa: E402
+from sim import view  # noqa: E402
+from sim.engine import Build, Engine  # noqa: E402
+from sim.fidelity import start_positions  # noqa: E402
+from sim.rules import BODIES, PARTS, RULE_SET  # noqa: E402
 
 def decisions(replay: dict, seat: int):
     """(key list, input) for each tick the seat was free to act."""
-    o = 1 - seat
-    attrs = replay["attributes"]
-    sr = 1.3 + 0.007 * attrs[seat]["reach"]
+    builds = [
+        Build(
+            body=replay["bodies"][s],
+            special=BODIES[replay["bodies"][s]][3],
+            attrs=replay["attributes"][s],
+            effects=replay["effects"][s],
+        )
+        for s in (0, 1)
+    ]
     for rnd in replay["rounds"]:
-        F = rnd["frames"]
-        A, P, X, S, I = F["action"], F["phase"], F["x"], F["stamina"], F["input"]
-        n = len(X[0])
-        masked_run = 0
-        for t in range(1, n):
-            prev = t - 1
-            # The opponent as the seat saw it after tick t-1.
-            oa, op = A[o][prev], P[o][prev]
-            first_active = op == "active" and not (prev > 0 and A[o][prev - 1] == oa and P[o][prev - 1] == "active")
-            is_masked = op == "startup" or (op == "active" and first_active and oa not in ("counter", "bulwark"))
-            masked_run = masked_run + 1 if is_masked else 0
-            free = A[seat][prev] is None or not continues(A[seat][prev], P[seat][prev], A[seat][t], P[seat][t])
-            if not free:
-                continue
-            cls = "windup" if is_masked else opp_class(oa, op)
-            left = left_bucket(masked_run if cls == "windup" else (rows_left(A[o], P[o], prev) if op else 0))
-            d = abs(X[1][prev] - X[0][prev])
-            rel = rel_bucket(d, sr)
-            room = X[seat][prev] if X[o][prev] > X[seat][prev] else 12.0 - X[seat][prev]
-            yield keys(cls, left, rel, stamina_bucket(S[seat][prev]), int(room < 1.0)), I[seat][t]
+        positions = start_positions(replay, rnd)
+        if positions is None:
+            continue
+        inputs = rnd["frames"]["input"]
+        engine = Engine(RULE_SET, builds)
+        engine.start_round(positions)
+        windup = 0
+        for t in range(len(inputs[0])):
+            state = parse_bigbadbots_turn_request(view.fight_request(engine, seat, t + 1, 1000))
+            windup = windup + 1 if opp_class(state.opp.action, state.opp.phase) == "windup" else 0
+            if state.me.phase is None:
+                yield situation(state, windup), inputs[seat][t]
+            engine.step([inputs[0][t], inputs[1][t]])
+            if engine.round_over():
+                break
 
 
 def gearup(replays: list[tuple[dict, int]]) -> dict:
