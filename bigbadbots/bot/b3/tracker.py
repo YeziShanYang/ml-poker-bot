@@ -1,0 +1,210 @@
+"""What the bot learns during a match, from one fight state to the next.
+
+Nothing here reads hidden information: every update compares the state just
+received with the one before it.
+
+- Timing. How many states a move spends in startup, for each side, measured
+  rather than trusted from the table (frame counts may scale with speed, and
+  the reveal rule shifts what the opponent's wind-up looks like).
+- Damage. Realised damage per listed damage point, for each side, from HP
+  drops on the tick a move is active.
+- The opponent's habits. Which move it winds up at each distance, and what it
+  does from neutral (idle, step in, step out, block, attack).
+- The round score. Damage dealt and taken, for the time-out tiebreak.
+"""
+
+from __future__ import annotations
+
+from .tables import ATTACKS, Tables
+
+NEUTRAL_ACTIONS = ("idle", "move_in", "move_out", "block", "attack")
+BUCKETS = 3  # close, mid, far
+EPS_MOVE = 1e-3
+
+
+def bucket_of(distance: float, reach: float) -> int:
+    if distance <= reach * 1.05:
+        return 0
+    if distance <= reach * 1.8:
+        return 1
+    return 2
+
+
+class Stat:
+    """A running mean with a prior, as (prior_mean, prior_weight)."""
+
+    __slots__ = ("total", "weight")
+
+    def __init__(self, prior_mean: float, prior_weight: float = 1.0):
+        self.total = prior_mean * prior_weight
+        self.weight = prior_weight
+
+    def add(self, value: float, weight: float = 1.0) -> None:
+        self.total += value * weight
+        self.weight += weight
+
+    @property
+    def mean(self) -> float:
+        return self.total / self.weight if self.weight > 0 else 0.0
+
+
+class Tracker:
+    def __init__(self, tables: Tables):
+        self.t = tables
+        reveal_offset = 1 if tables.intent_reveal == "after_hit" else 0
+        self.reveal_offset = reveal_offset
+        ids = list(ATTACKS) + list(tables.specials)
+        # States spent in startup, own fighter and opponent (opponent counts are
+        # stored net of the reveal offset, so both mean "true startup states").
+        self.my_startup = {m: Stat(float(self._startup_prior(m)), 1.0) for m in ids}
+        self.opp_startup = {m: Stat(float(self._startup_prior(m)), 1.0) for m in ids}
+        # Realised damage per listed damage point, unblocked and blocked.
+        self.my_dmg = Stat(tables.damage_scale, 2.0)
+        self.opp_dmg = Stat(tables.damage_scale, 2.0)
+        self.chip = Stat(tables.block_chip, 2.0)
+        # Opponent habits.
+        self.windup_counts = [dict.fromkeys(ids, 0.0) for _ in range(BUCKETS)]
+        self.neutral_counts = [dict.fromkeys(NEUTRAL_ACTIONS, 0.0) for _ in range(BUCKETS)]
+        self.my_last_action: str | None = None
+        self.match_stats = {"rounds": [], "windups": 0, "neutral_obs": 0}
+        self._new_round()
+        self.prev = None
+
+    def _startup_prior(self, move_id: str) -> int:
+        m = self.t.move(move_id)
+        return m.startup if m else 5
+
+    def _new_round(self) -> None:
+        self.dealt = 0.0
+        self.taken = 0.0
+        self.opp_windup_start: int | None = None
+        self.opp_windup_bucket = 0
+        self.opp_windup_stamina = 0.0
+        self.opp_windup_special_used = True
+        self.my_move: str | None = None
+        self.my_move_startup_states = 0
+        self.quiet_ticks = 0
+
+    # ------------------------------------------------------------------
+    def observe(self, s) -> None:
+        p = self.prev
+        if p is not None and (s.round != p.round or s.tick < p.tick):
+            self.match_stats["rounds"].append(self.round_summary(p))
+            self._new_round()
+            p = None
+        if p is not None:
+            self._observe_pair(p, s)
+        else:
+            if s.opp.phase == "startup":
+                self._start_windup(s, s)
+        self.prev = s
+
+    def _observe_pair(self, p, s) -> None:
+        me, opp = s.me, s.opp
+        # Damage this tick.
+        drop_opp = max(0.0, p.opp.hp - opp.hp)
+        drop_me = max(0.0, p.me.hp - me.hp)
+        self.dealt += drop_opp
+        self.taken += drop_me
+        self.quiet_ticks = 0 if (drop_opp > 0 or drop_me > 0) else self.quiet_ticks + 1
+        self._calibrate_damage(p, s, drop_opp, drop_me)
+
+        # My own startup length.
+        if me.phase == "startup" and me.action in self.my_startup:
+            if p.me.phase != "startup" or p.me.action != me.action:
+                self.my_move = me.action
+                self.my_move_startup_states = 1
+            else:
+                self.my_move_startup_states += 1
+        elif self.my_move is not None and p.me.phase == "startup":
+            if me.phase in ("active", "recovery"):
+                self.my_startup[self.my_move].add(float(self.my_move_startup_states))
+            self.my_move = None
+
+        # Opponent wind-ups.
+        if opp.phase == "startup" and p.opp.phase != "startup":
+            self._start_windup(p, s)
+        elif p.opp.phase == "startup" and opp.phase != "startup":
+            if opp.phase in ("active", "recovery") and opp.action in self.opp_startup:
+                shown = s.tick - (self.opp_windup_start if self.opp_windup_start is not None else s.tick)
+                self.opp_startup[opp.action].add(float(max(0, shown - self.reveal_offset)))
+                self.windup_counts[self.opp_windup_bucket][opp.action] += 1.0
+                self.match_stats["windups"] += 1
+            elif opp.phase == "hitstun" and opp.last_attack in self.opp_startup:
+                # Interrupted: the attempted move is named in last_attack.
+                self.windup_counts[self.opp_windup_bucket][opp.last_attack] += 1.0
+            self.opp_windup_start = None
+
+        # Opponent's neutral choice: it was free in p, so what it did shows in s.
+        if p.opp.phase is None and drop_me == 0 and drop_opp == 0:
+            reach = max(m.reach(p.opp.strike_range) for m in self.t.moves.values())
+            b = bucket_of(p.distance, reach)
+            self.neutral_counts[b][self._infer_neutral(p, s)] += 1.0
+            self.match_stats["neutral_obs"] += 1
+
+    def _start_windup(self, p, s) -> None:
+        self.opp_windup_start = s.tick
+        reach = max(m.reach(p.opp.strike_range) for m in self.t.moves.values())
+        self.opp_windup_bucket = bucket_of(p.distance, reach)
+        self.opp_windup_stamina = s.opp.stamina
+        self.opp_windup_special_used = s.opp.special_used
+
+    def _infer_neutral(self, p, s) -> str:
+        if s.opp.phase == "startup":
+            return "attack"
+        if s.opp.action == "block":
+            return "block"
+        toward = -(s.opp.x - p.opp.x) * p.facing
+        if toward > EPS_MOVE:
+            return "move_in"
+        if toward < -EPS_MOVE:
+            return "move_out"
+        return "idle"
+
+    def _calibrate_damage(self, p, s, drop_opp: float, drop_me: float) -> None:
+        # My hit: my move is active now or was active on the previous state.
+        for f_prev, f_now, drop, target_prev, stat in (
+            (p.me, s.me, drop_opp, p.opp, self.my_dmg),
+            (p.opp, s.opp, drop_me, p.me, self.opp_dmg),
+        ):
+            if drop <= 0:
+                continue
+            move_id = f_now.action if f_now.phase == "active" else (f_prev.action if f_prev.phase == "active" else None)
+            move = self.t.move(move_id)
+            if move is None or move.damage <= 0:
+                continue
+            if target_prev.action == "block":
+                self.chip.add(min(1.0, drop / max(1e-6, move.damage * stat.mean)), 0.5)
+            else:
+                ratio = drop / move.damage
+                if 0.1 < ratio < 20.0:
+                    stat.add(ratio, 0.5)
+
+    # ------------------------------------------------------------------
+    def windup_elapsed(self, s) -> int:
+        """States the opponent's current wind-up has shown, this one included."""
+        if self.opp_windup_start is None:
+            return 1
+        return s.tick - self.opp_windup_start + 1
+
+    def round_summary(self, s) -> dict:
+        return {
+            "round": s.round,
+            "tick": s.tick,
+            "dealt": round(self.dealt, 1),
+            "taken": round(self.taken, 1),
+            "my_hp": round(s.me.hp, 1),
+            "opp_hp": round(s.opp.hp, 1),
+        }
+
+    def summary(self) -> dict:
+        return {
+            "my_startup": {k: round(v.mean, 2) for k, v in self.my_startup.items() if v.weight > 1},
+            "opp_startup": {k: round(v.mean, 2) for k, v in self.opp_startup.items() if v.weight > 1},
+            "my_dmg_per_point": round(self.my_dmg.mean, 3),
+            "opp_dmg_per_point": round(self.opp_dmg.mean, 3),
+            "chip": round(self.chip.mean, 3),
+            "windups": [{k: v for k, v in b.items() if v} for b in self.windup_counts],
+            "neutral": [{k: v for k, v in b.items() if v} for b in self.neutral_counts],
+            "rounds": self.match_stats["rounds"],
+        }

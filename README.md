@@ -2,15 +2,19 @@
 
 ## Layout
 
-Two poker bots for different games. They share no code, and each folder has its own
-README, tests and evaluation tools.
+Bots for three different games. They share no code, and each folder has its own README and
+tests.
 
 | Folder | Game | Contents |
 | --- | --- | --- |
 | [`holdem/`](holdem/README.md) | Standard no-limit Texas hold'em, heads-up and 6-max freezeouts (Chipzen, Open Poker) | Transformer policy trained by self-play PPO, transformer range model, heads-up river solver, training pipeline, simulators and benchmarks |
+| [`bigbadbots/`](bigbadbots/README.md) | Big Bad Bots, Chipzen's robot-fighting game: a sealed-bid auction for parts, then a simultaneous-move fight at ten ticks a second | Rule-set driven bot: auction bidding against an opponent bid model, wind-up reads, neutral ticks solved as matrix games by regret matching+ |
 | [`no-limit-2026/`](no-limit-2026/README.md) | A three-card hold'em variant with a hidden discard, played as eight-player sit-and-gos at the No Limit 2026 tournament | The final bot, all 16 submitted versions, opponent models fitted from real hand histories, the tournament harness and test reports |
 
 ```
+bigbadbots/
+  bot/          Chipzen upload folder: bot.py, the b3 package, Dockerfile, log_cap.py
+  tests/
 holdem/
   bot/          Chipzen upload folder: bot.py, the nlhe package, models/, Dockerfile
   training/     PPO, range-model and data pipelines, cluster job scripts
@@ -46,4 +50,10 @@ kit (see [`no-limit-2026/README.md`](no-limit-2026/README.md), Setup):
 
 ```sh
 cd no-limit-2026 && python -m pytest tests
+```
+
+`bigbadbots/` uses the same `.venv` (see [`bigbadbots/README.md`](bigbadbots/README.md), Running):
+
+```sh
+.venv/bin/python -m pytest bigbadbots/tests
 ```
