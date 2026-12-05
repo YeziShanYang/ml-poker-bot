@@ -6,15 +6,22 @@ wind-up only as ``"attack"`` in ``"startup"`` with ``frames_left`` null and
 its stamina, special, last attack, repeats and buffs frozen at their values
 from before the move. Under ``intent_reveal: "after_hit"`` the first active
 tick is masked too.
+
+A fighter is shown on the row it plays next: the head of its queue, or free
+(action and phase null) when its queue is empty and its input on the coming
+tick will be taken. Replaying the bot's own platform matches with this view
+reproduces its recorded inputs on every tick where its choice is
+deterministic; showing the row just played instead reproduces about 60%.
 """
 
 from __future__ import annotations
 
 import os
 
-# The arena reports frames_left as the rows left in the phase, this one
-# included. The platform's convention is not documented; a bot should not
-# depend on it, and ARENA_FRAMES_LEFT_SHIFT=-1 tests that.
+# The arena reports frames_left as the rows of the shown phase from the shown
+# row on. The platform's constant is not documented (the bot's recorded inputs
+# do not tell n from n + 1); a bot should not depend on it, and
+# ARENA_FRAMES_LEFT_SHIFT=1 tests that.
 FRAMES_LEFT_SHIFT = int(os.environ.get("ARENA_FRAMES_LEFT_SHIFT", "0"))
 
 FIGHT_ACTIONS = ["idle", "move_in", "move_out", "block", "punch_high", "uppercut", "kick_high", "kick_low", "throw", "special"]
@@ -115,7 +122,23 @@ def fitting_request(g, seat: int, seq: int) -> dict:
     return _envelope(g.match_id, seat, seq, ["fit"], state, 1000)
 
 
+def next_row(f) -> tuple[str | None, str | None, int, bool]:
+    """(action, phase, rows of that phase from it on, is it the move's first
+    active row) for the row ``f`` plays next, or free."""
+    if f.free():
+        return None, None, 0, False
+    action, phase = f.queue[0]
+    run = 0
+    for row in f.queue:
+        if row != (action, phase):
+            break
+        run += 1
+    first = phase == "active" and action == f.move and not (f.phase == "active" and f.action == action)
+    return action, phase, run, first
+
+
 def fighter_view(f, masked: bool) -> dict:
+    action, phase, run, _ = next_row(f)
     view = {
         "body": f.body,
         "special": f.special,
@@ -124,9 +147,9 @@ def fighter_view(f, masked: bool) -> dict:
         "max_hp": round(f.max_hp, 2),
         "stamina": round(f.stamina, 2),
         "max_stamina": round(f.max_stamina, 2),
-        "action": f.action,
-        "phase": f.phase,
-        "frames_left": max(0, f.frames_left + FRAMES_LEFT_SHIFT) if f.phase is not None else 0,
+        "action": action,
+        "phase": phase,
+        "frames_left": max(0, run + FRAMES_LEFT_SHIFT) if phase is not None else 0,
         "special_used": f.special_used,
         "last_attack": f.last_attack,
         "repeats": f.repeats,
@@ -151,9 +174,10 @@ def fighter_view(f, masked: bool) -> dict:
 
 
 def is_masked(f, intent_reveal: str) -> bool:
-    if f.phase == "startup" and f.action not in ("hitstun", "dazed"):
+    action, phase, _, first = next_row(f)
+    if phase == "startup" and action not in ("hitstun", "dazed"):
         return True
-    return intent_reveal == "after_hit" and f.phase == "active" and f.first_active
+    return intent_reveal == "after_hit" and first
 
 
 def fight_request(e, seat: int, seq: int, timeout_ms: int) -> dict:

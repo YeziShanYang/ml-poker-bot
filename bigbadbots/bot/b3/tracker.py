@@ -20,6 +20,9 @@ from .tables import ATTACKS, Tables
 NEUTRAL_ACTIONS = ("idle", "move_in", "move_out", "block", "attack")
 BUCKETS = 3  # close, mid, far
 EPS_MOVE = 1e-3
+# A free fighter's stamina drop that means it held a block (0.3 a tick); a
+# larger drop is a special's cost.
+BLOCK_DROP = (0.05, 1.0)
 
 
 def bucket_of(distance: float, reach: float) -> int:
@@ -109,7 +112,8 @@ class Tracker:
         self.quiet_ticks = 0 if (drop_opp > 0 or drop_me > 0) else self.quiet_ticks + 1
         self._calibrate_damage(p, s, drop_opp, drop_me)
 
-        # My own startup length.
+        # My own startup length. The view shows my next row, so a move with n
+        # startup rows shows in startup n - 1 times.
         if me.phase == "startup" and me.action in self.my_startup:
             if p.me.phase != "startup" or p.me.action != me.action:
                 self.my_move = me.action
@@ -118,7 +122,7 @@ class Tracker:
                 self.my_move_startup_states += 1
         elif self.my_move is not None and p.me.phase == "startup":
             if me.phase in ("active", "recovery"):
-                self.my_startup[self.my_move].add(float(self.my_move_startup_states))
+                self.my_startup[self.my_move].add(float(self.my_move_startup_states + 1))
             self.my_move = None
 
         # Opponent wind-ups.
@@ -126,8 +130,9 @@ class Tracker:
             self._start_windup(p, s)
         elif p.opp.phase == "startup" and opp.phase != "startup":
             if opp.phase in ("active", "recovery") and opp.action in self.opp_startup:
+                # Masked for n - 1 startup views plus the reveal offset.
                 shown = s.tick - (self.opp_windup_start if self.opp_windup_start is not None else s.tick)
-                self.opp_startup[opp.action].add(float(max(0, shown - self.reveal_offset)))
+                self.opp_startup[opp.action].add(float(max(0, shown - self.reveal_offset + 1)))
                 self.windup_counts[self.opp_windup_bucket][opp.action] += 1.0
                 self.match_stats["windups"] += 1
             elif opp.phase == "hitstun" and opp.last_attack in self.opp_startup:
@@ -150,15 +155,18 @@ class Tracker:
         self.opp_windup_special_used = s.opp.special_used
 
     def _infer_neutral(self, p, s) -> str:
-        if s.opp.phase == "startup":
+        if s.opp.phase is not None:
             return "attack"
-        if s.opp.action == "block":
-            return "block"
         toward = -(s.opp.x - p.opp.x) * p.facing
         if toward > EPS_MOVE:
             return "move_in"
         if toward < -EPS_MOVE:
             return "move_out"
+        # The view has no blocking flag, but holding a block costs stamina
+        # (0.3 a tick) where standing still regenerates it.
+        drop = p.opp.stamina - s.opp.stamina
+        if BLOCK_DROP[0] < drop < BLOCK_DROP[1]:
+            return "block"
         return "idle"
 
     def _calibrate_damage(self, p, s, drop_opp: float, drop_me: float) -> None:

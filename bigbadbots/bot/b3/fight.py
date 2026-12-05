@@ -51,7 +51,9 @@ class FightBrain:
         self.world: search.World | None = None
         self.round = None
         self.cache: dict = {}
-        self.pending_rows: int | None = None
+        # My next row as the next view should show it, after a move start:
+        # (phase, rows of that phase), for measuring the frames_left offset.
+        self.pending_row: tuple[str, int] | None = None
         self.prev = None
 
     # ------------------------------------------------------------------
@@ -76,13 +78,15 @@ class FightBrain:
             p = None
         if p is not None:
             # Calibrate what frames_left counts, from my own move starts.
-            if self.pending_rows is not None and s.me.phase in ("startup", "active") and p.me.phase is None:
-                if s.me.frames_left is not None:
-                    self.world.vote_offset(self.pending_rows - int(s.me.frames_left))
+            pending = self.pending_row
+            if pending is not None and p.me.phase is None and s.me.phase == pending[0] and s.me.frames_left is not None:
+                self.world.vote_offset(int(s.me.frames_left) - pending[1])
+            # A daze set on tick t fills rows t+1.., so it first shows (as
+            # the next row) in the view for tick t+1.
             for i, (now, before) in enumerate(((s.me, p.me), (s.opp, p.opp))):
                 if now.phase == "dazed" and before.phase != "dazed":
-                    self.world.last_daze[i] = s.tick - 2
-        self.pending_rows = None
+                    self.world.last_daze[i] = s.tick - 1
+        self.pending_row = None
 
     def _note_choice(self, s, action: str) -> None:
         if s.me.phase is not None:
@@ -92,7 +96,17 @@ class FightBrain:
             buffs = s.me.buffs or {}
             charges = int(round(buffs.get("blink", 0) or buffs.get("frenzy", 0)))
             su = 1 if move in QUICK_MOVES and charges > 0 else STARTUP[move]
-            self.pending_rows = su if su > 0 else ACTIVE[move]
+            rec = self.world.e.fighters[0].recovery(move, int(s.tick))
+            rows = ["startup"] * su + ["active"] * ACTIVE[move] + ["recovery"] * rec
+            # rows[0] is played on this tick; the next view shows rows[1].
+            if len(rows) > 1:
+                phase = rows[1]
+                run = 0
+                for r in rows[1:]:
+                    if r != phase:
+                        break
+                    run += 1
+                self.pending_row = (phase, run)
 
     def _decide(self, s) -> str:
         if s.me.phase is not None:

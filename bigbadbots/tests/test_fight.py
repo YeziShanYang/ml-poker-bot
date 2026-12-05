@@ -38,7 +38,9 @@ def test_punishes_recovery_with_a_move_that_lands_in_time(tables):
     brain = FightBrain(tables)
     s = fight_state(
         me=fighter(x=4.0),
-        opp=fighter(x=5.4, action="uppercut", phase="recovery", frames_left=6, last_attack="uppercut"),
+        # Five recovery rows from the next one: an uppercut started now lands on
+        # the fifth, and one started a tick later would not.
+        opp=fighter(x=5.4, action="uppercut", phase="recovery", frames_left=5, last_attack="uppercut"),
     )
     choice = brain.decide(s)
     assert choice in ATTACK_SET
