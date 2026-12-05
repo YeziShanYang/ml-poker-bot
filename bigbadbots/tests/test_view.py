@@ -61,7 +61,25 @@ def test_frames_left_counts_the_shown_phase_from_the_shown_row():
     e = _engine()
     e.step(["kick_high", "idle"])
     s = _views(e, 0)
-    assert s.me.phase == "startup" and s.me.frames_left == STARTUP["kick_high"] - 1
+    # One row was played, and a seat's own count runs one above its opponent's.
+    assert s.me.phase == "startup" and s.me.frames_left == STARTUP["kick_high"] - 1 + view.OWN_EXTRA
+    assert _views(e, 1).opp.frames_left is None  # masked
+
+
+def test_the_brain_measures_the_opponents_offset_apart_from_its_own():
+    from b3.fight import FightBrain
+    from b3.tables import Tables
+
+    e = _engine(positions=(4.0, 8.0))
+    brain = FightBrain(Tables(RULE_SET))
+    brain.my_effects = brain.opp_effects = {}
+    for mine, theirs in (("kick_low", "punch_high"),) + (("idle", "idle"),) * 12:
+        s = _views(e, 0)
+        brain.decide(s)
+        brain._note_choice(s, mine)  # the move played, whatever the brain chose
+        e.step([mine, theirs])
+    assert brain.world.frames_offset(0) == view.OWN_EXTRA
+    assert brain.world.frames_offset(1) == 0
 
 
 def test_world_rebuilds_the_queue_from_the_view():

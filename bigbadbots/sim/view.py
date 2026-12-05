@@ -18,11 +18,16 @@ from __future__ import annotations
 
 import os
 
-# The arena reports frames_left as the rows of the shown phase from the shown
-# row on. The platform's constant is not documented (the bot's recorded inputs
-# do not tell n from n + 1); a bot should not depend on it, and
-# ARENA_FRAMES_LEFT_SHIFT=1 tests that.
+# frames_left is the rows of the shown phase from the shown row on, plus a
+# constant. The platform's constant is not documented, and the bot's recorded
+# inputs do not tell n from n + 1 (a bot should not depend on it, and
+# ARENA_FRAMES_LEFT_SHIFT=1 tests that). They do show that a seat's own count
+# runs one higher than its opponent's. Replaying the bot's four platform
+# matches, it skipped punishes the arena view says it would have taken, and
+# counting the opponent's rows one lower matches those inputs (15 more ticks,
+# none fewer). OWN_EXTRA puts that difference on the seat's own side.
 FRAMES_LEFT_SHIFT = int(os.environ.get("ARENA_FRAMES_LEFT_SHIFT", "0"))
+OWN_EXTRA = 1
 
 FIGHT_ACTIONS = ["idle", "move_in", "move_out", "block", "punch_high", "uppercut", "kick_high", "kick_low", "throw", "special"]
 CHIP_FIELDS = {"pot": 0, "to_call": 0, "min_raise": 0, "max_raise": 0, "your_stack": 0, "opponent_stacks": [0]}
@@ -137,8 +142,9 @@ def next_row(f) -> tuple[str | None, str | None, int, bool]:
     return action, phase, run, first
 
 
-def fighter_view(f, masked: bool) -> dict:
+def fighter_view(f, masked: bool, own: bool = False) -> dict:
     action, phase, run, _ = next_row(f)
+    shift = FRAMES_LEFT_SHIFT + (OWN_EXTRA if own else 0)
     view = {
         "body": f.body,
         "special": f.special,
@@ -149,7 +155,7 @@ def fighter_view(f, masked: bool) -> dict:
         "max_stamina": round(f.max_stamina, 2),
         "action": action,
         "phase": phase,
-        "frames_left": max(0, run + FRAMES_LEFT_SHIFT) if phase is not None else 0,
+        "frames_left": max(0, run + shift) if phase is not None else 0,
         "special_used": f.special_used,
         "last_attack": f.last_attack,
         "repeats": f.repeats,
@@ -187,7 +193,7 @@ def fight_request(e, seat: int, seq: int, timeout_ms: int) -> dict:
         "tick": e.tick,
         "round": e.round,
         "rounds_won": [e.rounds_won[seat], e.rounds_won[1 - seat]],
-        "me": fighter_view(me, masked=False),
+        "me": fighter_view(me, masked=False, own=True),
         "opp": fighter_view(opp, masked=is_masked(opp, e.intent_reveal)),
         "distance": round(abs(opp.x - me.x), 3),
         "facing": 1 if opp.x > me.x else -1,

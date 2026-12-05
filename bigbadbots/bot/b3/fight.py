@@ -99,6 +99,10 @@ class FightBrain:
             pending = self.pending_row
             if pending is not None and p.me.phase is None and s.me.phase == pending[0] and s.me.frames_left is not None:
                 self.world.vote_offset(int(s.me.frames_left) - pending[1])
+            # And the opponent's, from its last recovery row: the view before
+            # it is free shows one row of recovery left.
+            if p.opp.phase == "recovery" and s.opp.phase is None and p.opp.frames_left is not None and s.tick == p.tick + 1:
+                self.world.vote_offset(int(p.opp.frames_left) - 1, side=1)
             # A daze set on tick t fills rows t+1.., so it first shows (as
             # the next row) in the view for tick t+1.
             for i, (now, before) in enumerate(((s.me, p.me), (s.opp, p.opp))):

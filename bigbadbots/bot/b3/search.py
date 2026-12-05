@@ -302,27 +302,31 @@ class World:
         self.e = Engine(rules, [mine, theirs])
         self.e.start_round((0.0, 1.0))
         # The view shows each fighter's next row; frames_left - offset is the
-        # number of rows of that phase from it on. The platform's offset is
-        # measured from my own move starts (``fight.FightBrain``).
-        self.offset_votes: dict[int, int] = {}
+        # number of rows of that phase from it on. The platform's offsets are
+        # measured during the match (``fight.FightBrain``): mine from my own
+        # move starts, the opponent's from its last recovery row. They differ
+        # on the platform, by one. Until the opponent's is measured, mine
+        # stands in for it.
+        self.offset_votes: list[dict[int, int]] = [{}, {}]
         self.last_daze: list[int | None] = [None, None]
         # The tick each fighter's venom stops (the view does not show it).
         self.venom_until: list[int | None] = [None, None]
 
-    @property
-    def frames_offset(self) -> int:
-        if not self.offset_votes:
+    def frames_offset(self, side: int = 0) -> int:
+        votes = self.offset_votes[side] or self.offset_votes[0]
+        if not votes:
             return 0
-        return max(self.offset_votes, key=self.offset_votes.get)
+        return max(votes, key=votes.get)
 
-    def vote_offset(self, offset: int) -> None:
-        self.offset_votes[offset] = self.offset_votes.get(offset, 0) + 1
+    def vote_offset(self, offset: int, side: int = 0) -> None:
+        votes = self.offset_votes[side]
+        votes[offset] = votes.get(offset, 0) + 1
 
     def new_round(self) -> None:
         self.last_daze = [None, None]
         self.venom_until = [None, None]
 
-    def _load(self, f, v, tick: int, dealt: float, last_daze, age: int = 0, venom_until=None, venom_from: int = 0) -> None:
+    def _load(self, f, v, tick: int, dealt: float, last_daze, age: int = 0, venom_until=None, venom_from: int = 0, side: int = 0) -> None:
         f.x = float(v.x)
         f.hp = float(v.hp)
         f.max_hp = float(v.max_hp)
@@ -350,9 +354,9 @@ class World:
                 f.charges, f.charge_source = int(round(left)), name
         f.venom_left = max(0, venom_until - tick) if venom_until is not None else 0
         f.venom_from = venom_from if f.venom_left else None
-        self._load_rows(f, v.action, v.phase, v.frames_left, tick)
+        self._load_rows(f, v.action, v.phase, v.frames_left, tick, side)
 
-    def _load_rows(self, f, action, phase, frames_left, tick: int) -> None:
+    def _load_rows(self, f, action, phase, frames_left, tick: int, side: int = 0) -> None:
         f.first_active = False
         if phase is None:
             f.action = f.phase = f.move = None
@@ -362,7 +366,7 @@ class World:
         # The row just played is set to the same phase, except before a first
         # active row, where it was the last startup row (so the engine checks
         # the hit on the coming tick).
-        rows = max(1, int(frames_left if frames_left is not None else 1) - self.frames_offset)
+        rows = max(1, int(frames_left if frames_left is not None else 1) - self.frames_offset(side))
         if phase in ("hitstun", "dazed"):
             f.action, f.phase, f.move = phase, phase, None
             f.queue = [(phase, phase)] * rows
@@ -393,7 +397,7 @@ class World:
         e.done = False
         e.winner = None
         self._load(e.fighters[0], s.me, e.tick, dealt, self.last_daze[0], venom_until=self.venom_until[0], venom_from=1)
-        self._load(e.fighters[1], s.opp, e.tick, taken, self.last_daze[1], age=opp_age, venom_until=self.venom_until[1], venom_from=0)
+        self._load(e.fighters[1], s.opp, e.tick, taken, self.last_daze[1], age=opp_age, venom_until=self.venom_until[1], venom_from=0, side=1)
         return e
 
     def with_windup(self, base: Engine, s, move: str, elapsed: int) -> Engine | None:
