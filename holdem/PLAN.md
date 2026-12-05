@@ -56,6 +56,13 @@ separately:
   specialists went from about 66% and 76% match wins to about 96% and 99%; against the hardest
   copy the specialist went from 56% to 66%. Most copies leave a large margin to a policy that
   knows whom it faces, which the shared policy does not capture.
+- [ ] A training field that looks like the real one. The first v7 runs trained mostly against
+  self-play and their own snapshots. The heads-up run kept improving against those while its
+  match wins against the copies and the style bots slipped. The 6-max run, after only 50 PPO
+  iterations, was even with v6 in simulated tournaments but well behind it at tables of tight
+  bots and calling stations, which its field never contained. Copies of real bots should be
+  most of the field, with self-play and strong opponents kept as a minority for robustness.
+  6-max needs copies fitted from the recorded 6-max tables, and its rollouts need to be faster.
 - [ ] Known opponents. The bot sees each opponent's name at the start of a match, and the
   recorded matches hold thousands of hands for many bots. Start a known bot's opponent state
   from its own recorded hands (the same equal-weight average, extended across matches), and
