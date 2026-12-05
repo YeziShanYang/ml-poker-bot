@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass, field
 
 ATTACKS = ("punch_high", "kick_low", "kick_high", "uppercut", "throw")
 STRIKE_SPECIALS = ("lance", "venom", "dash_strike", "quake")
@@ -120,12 +119,14 @@ DASH_MAX = 3.0
 BLINK_OFFSET = 1.0
 
 
-@dataclass
 class Build:
-    body: str
-    special: str
-    attrs: dict
-    effects: dict = field(default_factory=dict)
+    """A fitted robot: body, special, attributes and part effects."""
+
+    def __init__(self, body: str, special: str, attrs: dict, effects: dict | None = None):
+        self.body = body
+        self.special = special
+        self.attrs = attrs
+        self.effects = dict(effects or {})
 
 
 class Fighter:
