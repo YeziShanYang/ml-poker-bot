@@ -123,7 +123,10 @@ class Tables:
         self.combat = combat
         self.damage_scale = _num(combat.get("damage_scale"), FALLBACK_COMBAT["damage_scale"])
         self.block_chip = _num(combat.get("block_chip"), FALLBACK_COMBAT["block_chip"])
-        self.intent_reveal = str(combat.get("intent_reveal", "on_active" if self.complete else "after_hit"))
+        # The platform masks the first active row in 1.3: replaying the bot's
+        # live matches, its recorded inputs match an after_hit view on 99.6%
+        # of ticks and an on_active one on 94.6%. The engine defaults the same way.
+        self.intent_reveal = str(combat.get("intent_reveal", "after_hit"))
         self.repeat_penalty = _first_num(combat, ("repeat_penalty", "repeat_damage_penalty", "repeat_mult"), 0.15)
         rounds = raw.get("rounds") if isinstance(raw.get("rounds"), dict) else {}
         self.round_ticks = int(_num(rounds.get("round_ticks"), 600))

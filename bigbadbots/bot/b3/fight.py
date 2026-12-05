@@ -23,7 +23,7 @@ from __future__ import annotations
 import math
 import random
 
-from . import search, solver
+from . import gearup, search, solver
 from .engine import ACTIVE, ATTACKS, QUICK_MOVES, STARTUP, Build
 from .tables import Tables
 from .tracker import NEUTRAL_ACTIONS, Tracker, bucket_of
@@ -48,6 +48,9 @@ class FightBrain:
         self.stats = {"busy": 0, "punish": 0, "read": 0, "neutral": 0, "exploit": 0}
         self.my_effects: dict[str, float] = {}
         self.opp_effects: dict[str, float] = {}
+        # (base stats, slots, parts won) of the opponent, set at fitting, to
+        # find which parts it fitted from the attributes it shows.
+        self.opp_gear: tuple | None = None
         self.world: search.World | None = None
         self.round = None
         self.cache: dict = {}
@@ -68,6 +71,11 @@ class FightBrain:
 
     def _sync_world(self, s) -> None:
         if self.world is None:
+            if self.opp_gear is not None:
+                stats, slots, parts = self.opp_gear
+                fitted = gearup.infer_fitting(stats, slots, parts, dict(s.opp.attrs), self.t.attr_range)
+                if fitted is not None:
+                    self.opp_effects = _effects(fitted)
             mine = Build(s.me.body, s.me.special, dict(s.me.attrs), dict(self.my_effects))
             theirs = Build(s.opp.body, s.opp.special, dict(s.opp.attrs), dict(self.opp_effects))
             self.world = search.World(self.t.raw, mine, theirs)
@@ -112,7 +120,9 @@ class FightBrain:
         if s.me.phase is not None:
             self.stats["busy"] += 1
             return "idle"
-        base = self.world.base(s, self.track.dealt, self.track.taken)
+        masked = s.opp.action == "attack"
+        age = self.track.windup_elapsed(s) if masked else 0
+        base = self.world.base(s, self.track.dealt, self.track.taken, opp_age=age)
         opp = s.opp
         if opp.phase is None:
             self.stats["neutral"] += 1
@@ -171,7 +181,13 @@ class FightBrain:
         return rows, cols, matrix
 
     def _signature(self, base) -> tuple:
-        out = [base.tick >= base.round_ticks - search.HORIZON - 2]
+        # Near the end of the round a rollout can reach the time-out, which
+        # the damage totals decide, so the key holds both.
+        left = base.round_ticks - base.tick
+        near = left <= search.HORIZON + 2
+        out = [left if near else -1]
+        if near:
+            out.extend(round(f.dealt, 1) for f in base.fighters)
         for f in base.fighters:
             out.extend(
                 (
@@ -237,6 +253,14 @@ class FightBrain:
             return equilibrium, 0.0
         mix = [(observed[i] + OPP_PRIOR_WEIGHT * equilibrium[i]) / (total + OPP_PRIOR_WEIGHT) for i in range(len(cols))]
         return mix, total
+
+
+def _effects(parts) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for part in parts:
+        for key, amount in (part.get("effects") or {}).items():
+            out[key] = out.get(key, 0.0) + float(amount)
+    return out
 
 
 def _sample(weights: list[float], rng: random.Random) -> int:

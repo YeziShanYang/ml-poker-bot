@@ -59,7 +59,8 @@ def can_start(f, inp: str) -> bool:
     if inp in ATTACKS:
         return f.stamina >= f.cost(inp)
     if inp == "special":
-        return (not f.special_used) and f.stamina >= f.cost(f.special)
+        # A special the engine does not model would raise in begin().
+        return (not f.special_used) and f.special in STARTUP and f.stamina >= f.cost(f.special)
     return True
 
 
@@ -215,7 +216,7 @@ class World:
     def new_round(self) -> None:
         self.last_daze = [None, None]
 
-    def _load(self, f, v, tick: int, dealt: float, last_daze) -> None:
+    def _load(self, f, v, tick: int, dealt: float, last_daze, age: int = 0) -> None:
         f.x = float(v.x)
         f.hp = float(v.hp)
         f.max_hp = float(v.max_hp)
@@ -231,9 +232,12 @@ class World:
         f.buff_until = {}
         f.crash_at = None
         f.charges, f.charge_source = 0, None
+        # ``age``: ticks since the shown buffs were frozen (a masked wind-up).
         for name, left in (v.buffs or {}).items():
             if name in ("overdrive", "stone_skin"):
-                f.buff_until[name] = tick + int(round(left))
+                if int(round(left)) - age <= 0:
+                    continue
+                f.buff_until[name] = tick + int(round(left)) - age
                 if name == "overdrive":
                     f.crash_at = f.buff_until[name] - 1
             elif name in ("blink", "frenzy"):
@@ -274,13 +278,15 @@ class World:
         else:
             f.queue = [(m, "recovery")] * rows
 
-    def base(self, s, dealt: float, taken: float) -> Engine:
+    def base(self, s, dealt: float, taken: float, opp_age: int = 0) -> Engine:
+        """The engine state for view ``s``. ``opp_age``: views the opponent's
+        frozen (masked) buffs have aged by."""
         e = self.e
         e.tick = int(s.tick)
         e.done = False
         e.winner = None
         self._load(e.fighters[0], s.me, e.tick, dealt, self.last_daze[0])
-        self._load(e.fighters[1], s.opp, e.tick, taken, self.last_daze[1])
+        self._load(e.fighters[1], s.opp, e.tick, taken, self.last_daze[1], age=opp_age)
         return e
 
     def with_windup(self, base: Engine, s, move: str, elapsed: int) -> Engine | None:

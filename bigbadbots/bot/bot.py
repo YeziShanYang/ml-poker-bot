@@ -205,11 +205,22 @@ class B3Bot(BigBadBotsBot):
         fitting, _ = gearup.best_fitting(stats, list(state.slots), owned, self.tables.attr_range)
         self.brain.my_effects = _effects(fitting.values())
         self.brain.opp_effects = self._opp_effects(state)
+        self.brain.opp_gear = self._opp_gear(state)
         return Action.fit({index: part["id"] for index, part in fitting.items()})
+
+    def _opp_gear(self, state: FittingState):
+        """(base stats, slots, parts won) of the opponent, or None."""
+        stats, slots = self._stats_and_slots(state.opp.body)
+        if stats is None or not slots:
+            return None
+        known = getattr(self, "_seen_lots", {})
+        won = [known.get(h.part) or self.tables.part(h.part) for h in state.history if h.winner == "opp"]
+        return stats, list(slots), [p for p in won if p is not None]
 
     def _opp_effects(self, state: FittingState) -> dict[str, float]:
         """The opponent's part effects, assuming it fits every effect part it
-        won that its body has a slot for (its fitting is hidden)."""
+        won that its body has a slot for (its fitting is hidden). The fight
+        replaces this with the fitting its shown attributes reproduce."""
         _, slots = self._stats_and_slots(state.opp.body)
         known = getattr(self, "_seen_lots", {})
         won = [known.get(h.part) or self.tables.part(h.part) for h in state.history if h.winner == "opp"]

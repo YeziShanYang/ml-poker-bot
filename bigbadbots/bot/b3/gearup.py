@@ -85,7 +85,8 @@ def rating(attrs: dict[str, float], effects: dict[str, float] | None = None) -> 
     """A build's strength in log-odds of winning a round, up to a constant."""
     value = sum(ATTRIBUTE_LOGODDS.get(k, 0.0) * float(attrs.get(k, 0.0)) for k in ATTRIBUTES)
     for key, amount in (effects or {}).items():
-        value += EFFECT_RATING.get(key, UNKNOWN_EFFECT_RATING if amount > 0 else -UNKNOWN_EFFECT_RATING) * amount
+        # An effect the table does not know counts a little, more being better.
+        value += EFFECT_RATING.get(key, UNKNOWN_EFFECT_RATING) * amount
     return value
 
 
@@ -124,6 +125,7 @@ def best_fitting(
         choices_per_type.append((indexes, candidates, options))
     best_fit: dict[int, dict] = {}
     best_value = rating(*apply_parts(stats, [], cap))
+    best_count = 0
     for combo in itertools.product(*(opts for _, _, opts in choices_per_type)):
         chosen: list[dict] = []
         fit: dict[int, dict] = {}
@@ -132,9 +134,35 @@ def best_fitting(
                 fit[slot_index] = candidates[pick]
                 chosen.append(candidates[pick])
         value = rating(*apply_parts(stats, chosen, cap))
-        if value > best_value + 1e-12:
-            best_value, best_fit = value, fit
+        # Ties go to the fitting with more parts: a part the rating scores at
+        # zero (health) still helps in the fight.
+        if value > best_value + 1e-12 or (value > best_value - 1e-12 and len(chosen) > best_count):
+            best_value, best_fit, best_count = value, fit, len(chosen)
     return best_fit, best_value
+
+
+def infer_fitting(stats: dict[str, float], slots: list[str], parts: list[dict], attrs: dict, cap) -> list[dict] | None:
+    """The parts the opponent fitted, from its shown attributes: the fitting of
+    ``parts`` (one per slot of its type) whose capped bonuses reproduce
+    ``attrs``, preferring more parts. None when none does."""
+    by_type: dict[str, int] = {}
+    for slot in slots:
+        by_type[slot] = by_type.get(slot, 0) + 1
+    per_type = []
+    for slot_type, n in by_type.items():
+        candidates = [p for p in parts if p.get("slot") == slot_type]
+        options = []
+        for k in range(0, min(n, len(candidates)) + 1):
+            options.extend(itertools.combinations(candidates, k))
+        per_type.append(options)
+    best = None
+    for combo in itertools.product(*per_type):
+        chosen = [p for group in combo for p in group]
+        shown, _ = apply_parts(stats, chosen, cap)
+        if all(abs(round(shown[k]) - float(attrs.get(k, shown[k]))) < 0.5 for k in ATTRIBUTES):
+            if best is None or len(chosen) > len(best):
+                best = chosen
+    return best
 
 
 def build_gain(stats: dict[str, float] | None, slots: list[str], owned: list[dict], lot: dict, cap) -> float:
