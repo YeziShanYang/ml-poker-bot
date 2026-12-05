@@ -63,7 +63,7 @@ class FightBrain:
         self.round = None
         self.cache: dict = {}
         # My next row as the next view should show it, after a move start:
-        # (phase, rows of that phase), for measuring the frames_left offset.
+        # (phase, rows left in the move), for measuring the frames_left offset.
         self.pending_row: tuple[str, int] | None = None
         self.prev = None
         self.counter = None
@@ -100,7 +100,7 @@ class FightBrain:
             if pending is not None and p.me.phase is None and s.me.phase == pending[0] and s.me.frames_left is not None:
                 self.world.vote_offset(int(s.me.frames_left) - pending[1])
             # And the opponent's, from its last recovery row: the view before
-            # it is free shows one row of recovery left.
+            # it is free shows one row left.
             if p.opp.phase == "recovery" and s.opp.phase is None and p.opp.frames_left is not None and s.tick == p.tick + 1:
                 self.world.vote_offset(int(p.opp.frames_left) - 1, side=1)
             # A daze set on tick t fills rows t+1.., so it first shows (as
@@ -131,15 +131,10 @@ class FightBrain:
             su = 1 if move in QUICK_MOVES and charges > 0 else STARTUP[move]
             rec = self.world.e.fighters[0].recovery(move, int(s.tick))
             rows = ["startup"] * su + ["active"] * ACTIVE[move] + ["recovery"] * rec
-            # rows[0] is played on this tick; the next view shows rows[1].
+            # rows[0] is played on this tick; the next view shows rows[1], with
+            # the rest of the move left.
             if len(rows) > 1:
-                phase = rows[1]
-                run = 0
-                for r in rows[1:]:
-                    if r != phase:
-                        break
-                    run += 1
-                self.pending_row = (phase, run)
+                self.pending_row = (rows[1], len(rows) - 1)
 
     def _decide(self, s) -> str:
         if s.me.phase is not None:

@@ -302,11 +302,12 @@ class World:
         self.e = Engine(rules, [mine, theirs])
         self.e.start_round((0.0, 1.0))
         # The view shows each fighter's next row; frames_left - offset is the
-        # number of rows of that phase from it on. The platform's offsets are
-        # measured during the match (``fight.FightBrain``): mine from my own
-        # move starts, the opponent's from its last recovery row. They differ
-        # on the platform, by one. Until the opponent's is measured, mine
-        # stands in for it.
+        # number of rows it has left until it is free, across all its
+        # remaining phases (the SDK's conformance fixtures and the platform
+        # matches agree, with offset 0). The offsets are still measured during
+        # the match (``fight.FightBrain``): mine from my own move starts, the
+        # opponent's from its last recovery row. Until the opponent's is
+        # measured, mine stands in for it.
         self.offset_votes: list[dict[int, int]] = [{}, {}]
         self.last_daze: list[int | None] = [None, None]
         # The tick each fighter's venom stops (the view does not show it).
@@ -362,14 +363,14 @@ class World:
             f.action = f.phase = f.move = None
             f.queue = []
             return
-        # The view shows the row played next, so all ``rows`` go in the queue.
-        # The row just played is set to the same phase, except before a first
-        # active row, where it was the last startup row (so the engine checks
-        # the hit on the coming tick).
-        rows = max(1, int(frames_left if frames_left is not None else 1) - self.frames_offset(side))
+        # The view shows the row played next, so all ``left`` rows go in the
+        # queue. The row just played is set to the same phase, except before a
+        # first active row, where it was the last startup row (so the engine
+        # checks the hit on the coming tick).
+        left = max(1, int(frames_left if frames_left is not None else 1) - self.frames_offset(side))
         if phase in ("hitstun", "dazed"):
             f.action, f.phase, f.move = phase, phase, None
-            f.queue = [(phase, phase)] * rows
+            f.queue = [(phase, phase)] * left
             return
         m = action
         if m not in STARTUP:
@@ -379,15 +380,20 @@ class World:
         rec = f.recovery(m, tick)
         f.action, f.phase, f.move = m, phase, m
         f.move_repeat = 1.0 - REPEAT_STEP * min(f.repeats, REPEAT_MAX) if m in ATTACKS else 1.0
+        # ``left`` covers the remaining phases. Split it with the move's active
+        # and recovery lengths, keeping the total as shown (the recovery
+        # estimate can be off, say from a part I did not see fitted).
         if phase == "startup":
-            f.queue = [(m, "startup")] * rows + [(m, "active")] * ACTIVE[m] + [(m, "recovery")] * rec
+            active = ACTIVE[m]
+            su = max(1, left - active - rec)
+            f.queue = [(m, "startup")] * su + [(m, "active")] * active + [(m, "recovery")] * max(0, left - su - active)
         elif phase == "active":
-            if rows >= ACTIVE[m] and STARTUP[m] > 0:
+            active = min(ACTIVE[m], max(1, left - rec))
+            if active >= ACTIVE[m] and STARTUP[m] > 0:
                 f.phase = "startup"
-                rows = ACTIVE[m]
-            f.queue = [(m, "active")] * rows + [(m, "recovery")] * rec
+            f.queue = [(m, "active")] * active + [(m, "recovery")] * (left - active)
         else:
-            f.queue = [(m, "recovery")] * rows
+            f.queue = [(m, "recovery")] * left
 
     def base(self, s, dealt: float, taken: float, opp_age: int = 0) -> Engine:
         """The engine state for view ``s``. ``opp_age``: views the opponent's

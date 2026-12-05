@@ -1,14 +1,19 @@
-"""The arena view shows each fighter's next row, as the platform does.
+"""The arena view shows each fighter's next row, as the platform does, with
+frames_left counting the rows left until the fighter is free.
 
 Replaying the bot's own platform matches showed which convention the server
-uses: with the next row, the bot's recorded inputs are reproduced on every
-tick where its choice is deterministic.
+uses: with the next row and that count, the bot's recorded inputs are
+reproduced on every tick.
 """
 
 from __future__ import annotations
 
+import json
 import sys
+from collections import defaultdict
 from pathlib import Path
+
+import chipzen
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -57,29 +62,65 @@ def test_a_fighter_whose_queue_is_empty_is_shown_free():
     assert _views(e, 0).me.phase is None
 
 
-def test_frames_left_counts_the_shown_phase_from_the_shown_row():
+def test_the_sdk_fixtures_count_frames_left_across_phases():
+    # The conformance fixtures are server requests from recorded matches. A
+    # fighter's count falls by one a tick through its whole move, phase
+    # changes included: it is the rows left until the fighter is free.
+    path = Path(chipzen.__file__).parent / "fixtures" / "bigbadbots" / "act.json"
+    seen = defaultdict(dict)
+    for pair in json.loads(path.read_text())["pairs"]:
+        state = pair["request"]["state"]
+        if state.get("phase") == "fight":
+            seen[(pair["source"], pair["request"]["seat"])][state["tick"]] = state["me"]
+    across = 0
+    for views in seen.values():
+        for t, me in views.items():
+            nxt = views.get(t + 1)
+            if nxt and me["action"] and me["action"] == nxt["action"] and me["action"] not in ("hitstun", "dazed"):
+                assert nxt["frames_left"] == me["frames_left"] - 1
+                across += me["phase"] != nxt["phase"]
+    assert across >= 2
+
+
+def test_frames_left_counts_the_rows_until_free():
     e = _engine()
     e.step(["kick_high", "idle"])
-    s = _views(e, 0)
-    # One row was played, and a seat's own count runs one above its opponent's.
-    assert s.me.phase == "startup" and s.me.frames_left == STARTUP["kick_high"] - 1 + view.OWN_EXTRA
-    assert _views(e, 1).opp.frames_left is None  # masked
+    for _ in range(20):
+        f = e.fighters[0]
+        me = _views(e, 0).me
+        assert me.frames_left == (len(f.queue) if f.queue else 0)
+        if not f.queue:
+            break
+        e.step(["idle", "idle"])
+    assert _views(e, 1).opp.phase is None
 
 
-def test_the_brain_measures_the_opponents_offset_apart_from_its_own():
+def test_the_world_rebuilds_my_queue_in_every_phase():
+    e = _engine()
+    e.step(["kick_high", "idle"])
+    world = search.World(RULE_SET, e.fighters[0].build, e.fighters[1].build)
+    while e.fighters[0].queue:
+        base = world.base(_views(e, 0), 0.0, 0.0)
+        assert base.fighters[0].queue == e.fighters[0].queue
+        e.step(["idle", "idle"])
+
+
+def test_the_brain_measures_a_frames_left_offset_on_both_sides(monkeypatch):
     from b3.fight import FightBrain
     from b3.tables import Tables
 
-    e = _engine(positions=(4.0, 8.0))
-    brain = FightBrain(Tables(RULE_SET))
-    brain.my_effects = brain.opp_effects = {}
-    for mine, theirs in (("kick_low", "punch_high"),) + (("idle", "idle"),) * 12:
-        s = _views(e, 0)
-        brain.decide(s)
-        brain._note_choice(s, mine)  # the move played, whatever the brain chose
-        e.step([mine, theirs])
-    assert brain.world.frames_offset(0) == view.OWN_EXTRA
-    assert brain.world.frames_offset(1) == 0
+    for shift in (0, 1):
+        monkeypatch.setattr(view, "FRAMES_LEFT_SHIFT", shift)
+        e = _engine(positions=(4.0, 8.0))
+        brain = FightBrain(Tables(RULE_SET))
+        brain.my_effects = brain.opp_effects = {}
+        for mine, theirs in (("kick_low", "punch_high"),) + (("idle", "idle"),) * 12:
+            s = _views(e, 0)
+            brain.decide(s)
+            brain._note_choice(s, mine)  # the move played, whatever the brain chose
+            e.step([mine, theirs])
+        assert brain.world.frames_offset(0) == shift
+        assert brain.world.frames_offset(1) == shift
 
 
 def test_world_rebuilds_the_queue_from_the_view():

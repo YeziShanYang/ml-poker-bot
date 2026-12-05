@@ -18,16 +18,15 @@ from __future__ import annotations
 
 import os
 
-# frames_left is the rows of the shown phase from the shown row on, plus a
-# constant. The platform's constant is not documented, and the bot's recorded
-# inputs do not tell n from n + 1 (a bot should not depend on it, and
-# ARENA_FRAMES_LEFT_SHIFT=1 tests that). They do show that a seat's own count
-# runs one higher than its opponent's. Replaying the bot's four platform
-# matches, it skipped punishes the arena view says it would have taken, and
-# counting the opponent's rows one lower matches those inputs (15 more ticks,
-# none fewer). OWN_EXTRA puts that difference on the seat's own side.
+# frames_left is the rows the fighter has left until it is free, counted from
+# the shown row and across all its remaining phases (startup, active and
+# recovery together), the same for both seats. The SDK's conformance fixtures
+# (``chipzen/fixtures/bigbadbots/act.json``) show it: a kick_low reads startup
+# 7, then active 5, then recovery 4 down to 1, then free. Replaying the bot's
+# six platform matches with this count reproduces every tick whose choice
+# depends on the opponent's frames_left. ARENA_FRAMES_LEFT_SHIFT adds a
+# constant, to test that the bot does not depend on it.
 FRAMES_LEFT_SHIFT = int(os.environ.get("ARENA_FRAMES_LEFT_SHIFT", "0"))
-OWN_EXTRA = 1
 
 FIGHT_ACTIONS = ["idle", "move_in", "move_out", "block", "punch_high", "uppercut", "kick_high", "kick_low", "throw", "special"]
 CHIP_FIELDS = {"pot": 0, "to_call": 0, "min_raise": 0, "max_raise": 0, "your_stack": 0, "opponent_stacks": [0]}
@@ -142,9 +141,8 @@ def next_row(f) -> tuple[str | None, str | None, int, bool]:
     return action, phase, run, first
 
 
-def fighter_view(f, masked: bool, own: bool = False) -> dict:
-    action, phase, run, _ = next_row(f)
-    shift = FRAMES_LEFT_SHIFT + (OWN_EXTRA if own else 0)
+def fighter_view(f, masked: bool) -> dict:
+    action, phase, _, _ = next_row(f)
     view = {
         "body": f.body,
         "special": f.special,
@@ -155,7 +153,7 @@ def fighter_view(f, masked: bool, own: bool = False) -> dict:
         "max_stamina": round(f.max_stamina, 2),
         "action": action,
         "phase": phase,
-        "frames_left": max(0, run + shift) if phase is not None else 0,
+        "frames_left": max(0, len(f.queue) + FRAMES_LEFT_SHIFT) if phase is not None else 0,
         "special_used": f.special_used,
         "last_attack": f.last_attack,
         "repeats": f.repeats,
@@ -193,7 +191,7 @@ def fight_request(e, seat: int, seq: int, timeout_ms: int) -> dict:
         "tick": e.tick,
         "round": e.round,
         "rounds_won": [e.rounds_won[seat], e.rounds_won[1 - seat]],
-        "me": fighter_view(me, masked=False, own=True),
+        "me": fighter_view(me, masked=False),
         "opp": fighter_view(opp, masked=is_masked(opp, e.intent_reveal)),
         "distance": round(abs(opp.x - me.x), 3),
         "facing": 1 if opp.x > me.x else -1,
