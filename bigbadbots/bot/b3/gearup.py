@@ -1,9 +1,10 @@
 """Gear-up: valuing builds, choosing a body, bidding, fitting.
 
 A build is scored by ``rating()``: its log-odds of winning a round, linear in
-the attributes, with weights fitted to recorded platform rounds. Speed is worth
-the most (shorter recovery, faster movement), then stamina and reach. Health,
-power and guard are worth little against the bots that played those rounds.
+the attributes. A part's worth uses weights that are each the median of three
+measurements assuming different opponents (``ATTRIBUTE_LOGODDS``): speed and
+reach are worth the most, then power and health. A body's own stats use the
+platform regression's weights (``BODY_LOGODDS``), which favour speed.
 
 Bidding is a first-price sealed-bid auction against a model of the opponent's
 bids, taken from its earlier bids. Credits left after the auction are worth
@@ -23,12 +24,47 @@ from collections import Counter
 
 from .tables import ATTRIBUTES, Tables
 
-# Log-odds of winning a round per attribute point, from a logistic regression of
-# 490 recorded platform rounds (231 matches, December 2026) on the two
-# fighters' attribute differences, with a skill term per bot so strong bots'
-# habits are not credited to their builds. Bootstrap means; health came out
-# at -0.005 +/- 0.007 per point and is set to 0.
+# Log-odds of winning a round per attribute point. Each weight is the median
+# of three measurements:
+#
+#   attribute  copy   noisy copy  platform   weight
+#   health     0.021  0.015       -0.004     0.015
+#   power      0.019  0.023        0.010     0.019
+#   speed      0.002  0.025        0.036     0.025
+#   reach      0.025  0.072        0.020     0.025
+#   guard      0.016  0.011        0.004     0.011
+#   stamina   -0.013  0.007        0.019     0.007
+#
+# "copy" is the bot against a copy of itself on the same base body, one seat
+# given extra of one stat (``tools/attribute_value.py``: +30 health, power,
+# guard and speed, +16 reach, +20 stamina; about 390 rounds each, standard
+# error about 0.1 log-odds a run). "noisy copy" is the same with both seats
+# playing a random input on 15% of their free ticks. "platform" is a logistic
+# regression of 527 recorded rounds on the two fighters' attribute
+# differences, with a skill term per bot (standard error about 0.01 a point).
+# A careful copy leaves few openings, so speed buys almost nothing there and
+# a flat edge in health or power converts directly into wins. The noisy copy
+# leaves openings that speed and reach punish. The platform rounds cannot
+# separate health, power and guard from 0. Each source is the outlier on
+# some stat, and the median ignores whichever one it is. The copy's stamina
+# value is negative in two independent runs, so the bot misuses a larger
+# stamina pool.
 ATTRIBUTE_LOGODDS = {
+    "health": 0.015,
+    "power": 0.019,
+    "speed": 0.025,
+    "reach": 0.025,
+    "guard": 0.011,
+    "stamina": 0.007,
+}
+
+# A body's own stats are scored with these instead. Bodies differ in every
+# stat at once and by large amounts, and one stat's worth on a fixed body does
+# not carry over: rated with the weights above, a golem's health and power
+# made up for its speed of 22 and reach of 35, and against long-reach builds
+# it lost 9 of 14 arena games. These are the platform regression's weights
+# (490 rounds), which were fitted on differences between whole builds.
+BODY_LOGODDS = {
     "health": 0.0,
     "power": 0.006,
     "speed": 0.035,
@@ -81,9 +117,10 @@ KERNEL_SD = 0.5
 BID_GRID = (0.4, 0.8, 1.2, 1.7, 2.4, 3.4)
 
 
-def rating(attrs: dict[str, float], effects: dict[str, float] | None = None) -> float:
+def rating(attrs: dict[str, float], effects: dict[str, float] | None = None, weights: dict[str, float] | None = None) -> float:
     """A build's strength in log-odds of winning a round, up to a constant."""
-    value = sum(ATTRIBUTE_LOGODDS.get(k, 0.0) * float(attrs.get(k, 0.0)) for k in ATTRIBUTES)
+    weights = weights or ATTRIBUTE_LOGODDS
+    value = sum(weights.get(k, 0.0) * float(attrs.get(k, 0.0)) for k in ATTRIBUTES)
     for key, amount in (effects or {}).items():
         # An effect the table does not know counts a little, more being better.
         value += EFFECT_RATING.get(key, UNKNOWN_EFFECT_RATING) * amount
@@ -209,7 +246,7 @@ def slot_type_share(tables: Tables, slots: list[str]) -> float:
 def body_score(body, credits: int, lots: int, tables: Tables) -> float:
     """Rating of a body with the parts its leftover credits can plausibly buy."""
     stats = {k: float(v) for k, v in body.stats.items()}
-    base = rating(stats)
+    base = rating(stats, weights=BODY_LOGODDS)
     left = credits - body.cost
     if left < 0:
         return -math.inf
@@ -227,7 +264,7 @@ def choose_body(offer, credits: int, lots: int, tables: Tables) -> str:
                 scored.append((-math.inf, b.id))
                 continue
             stats = {k: float(v) for k, v in b.stats.items()}
-            scored.append((rating(stats) + planned_body_value(b, credits, lots, tables), b.id))
+            scored.append((rating(stats, weights=BODY_LOGODDS) + planned_body_value(b, credits, lots, tables), b.id))
     else:
         scored = [(body_score(b, credits, lots, tables), b.id) for b in offer]
     affordable = [s for s in scored if s[0] > -math.inf]

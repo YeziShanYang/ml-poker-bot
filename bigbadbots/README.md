@@ -38,7 +38,8 @@ bot/
   log_cap.py        the platform's log-cap wrapper, copied unchanged from the SDK starter
 sim/                the arena: gear-up, masked views, matches, win rates, replay fidelity
 field/              arena opponents: SDK starters, baselines, b3 v1, copies of platform bots
-tools/              replay crawler, frame measurements, clone profiles, gear-up and live-decision replays
+tools/              replay crawler, frame measurements, clone profiles, gear-up and live-decision replays,
+                    attribute values in self-play
 tests/              pytest suite
 data/               crawled replays (not tracked)
 ```
@@ -68,11 +69,35 @@ outcome depends on the start jitter, which the replay only gives to 0.01.
 
 ### Gear-up
 
-A build's rating is its log-odds of winning a round, linear in the attributes. The weights
-come from a logistic regression of 490 recorded rounds on the two fighters' attribute
-differences, with a skill term per bot so a strong bot's habits are not credited to its body.
-Speed is worth the most (about 0.35 log-odds per 10 points), then stamina and reach. Health,
-power and guard are worth little against the bots in those rounds. Fitting is exhaustive.
+A build's rating is its log-odds of winning a round, linear in the attributes. Part values
+use one weight per attribute, the median of three measurements that assume different
+opponents (log-odds per point):
+
+| attribute | copy | noisy copy | platform | weight |
+|---|---|---|---|---|
+| health | 0.021 | 0.015 | -0.004 | 0.015 |
+| power | 0.019 | 0.023 | 0.010 | 0.019 |
+| speed | 0.002 | 0.025 | 0.036 | 0.025 |
+| reach | 0.025 | 0.072 | 0.020 | 0.025 |
+| guard | 0.016 | 0.011 | 0.004 | 0.011 |
+| stamina | -0.013 | 0.007 | 0.019 | 0.007 |
+
+"Copy" is the bot against a copy of itself on the same base body, with one seat given extra
+of one stat (`tools/attribute_value.py`, about 390 rounds a run, standard error about 0.1
+log-odds a run). "Noisy copy" is the same with both seats playing a random input on 15% of
+their free ticks. "Platform" is a logistic regression of 527 recorded rounds on the two
+fighters' attribute differences, with a skill term per bot (standard error about 0.01 a
+point). Each source is the outlier on some stat. Against a careful copy, speed buys almost
+nothing and a flat edge in health or power converts straight into wins. Against the noisy
+copy, speed and reach punish the openings. The platform rounds cannot tell health, power and
+guard from 0. The median ignores whichever source is the outlier.
+
+A body's own stats are scored with the platform regression's weights instead, which favour
+speed (0.035 a point) and give health 0. The per-stat weights were measured by moving one stat
+on a fixed body, and they do not carry over to bodies that differ in every stat at once. Rated
+with them, a golem's health and power made up for its speed of 22 and reach of 35, and the
+bot picked it in 14 of 40 games against the copy of TheLibrarian and lost 9 of those 14 to
+longer-reach builds. Fitting is exhaustive.
 
 Credits left after the auction are worth nothing, so the bidder plans the lots still to come
 (`AuctionPlan` in `b3/gearup.py`). It values them by dynamic programming over its credits and
@@ -84,11 +109,18 @@ platform's own distribution of that multiple (deciles of 2765 recorded bids, med
 part the bidder can use), and each bid the opponent makes in the match is added with a
 log-normal spread. Each offered body is rated with its planned auction.
 
-`tools/auction_replay.py` replays the 466 recorded gear-ups with the bot in one seat and the
-recorded bids in the other. The bot's build ends up ahead of the opponent's by +1.03 log-odds
-per round on average, and ahead in 84.5% of gear-ups. The previous bidder managed +0.67 and
-72.7%, and left 375 credits unspent on average, because it priced every remaining credit as
-needed for later lots.
+`tools/auction_replay.py` replays the recorded gear-ups with the bot in one seat and the
+recorded bids in the other. With the old regression weights (health 0, power 0.006), the
+bot's build ended up ahead of the opponent's by +1.03 log-odds per round on 466 gear-ups,
+scored by those same weights. It let the opponent buy health and power parts cheaply. In one
+platform match it spent all 440 credits on reflex and capacitor, and TheLibrarian then took
+hammer and fury (+40 power) for 1 credit each while the bot's arms slot stayed empty. With
+the current weights it is ahead by +0.45 on 492 gear-ups, scored by the current weights, and
+leaves 133 credits unspent on average. The previous bidder, which priced every remaining
+credit as needed for later lots, managed +0.67 and left 375.
+
+Head-to-head against the same bot with the old weights, the current weights won 62.9% of 120
+games, and 59.2% of 120 with both seats noisy as above.
 
 Counting denial is worth its complexity. On the same replays, leaving the opponent's gain out
 of the plan drops the edge to +0.93 and leaves 281 credits unspent. Weighting it at half or
@@ -112,7 +144,12 @@ Each tick falls into one of four cases.
 3. The opponent is winding up a hidden move, which shows only as `attack` until after it hits.
    The bot builds one engine state per move it could be, weighted by the opponent's own
    wind-ups at this distance, minus moves it cannot afford or whose startup has run out. It
-   plays the answer with the best expected rollout.
+   plays the answer with the best expected rollout. Wind-ups are counted in bands at each
+   basic strike's reach (1.0, 1.12 and 1.2 times strike range, then 1.6). On recorded
+   matches, fighters mostly start the strike that reaches from where they stand: 80-86%
+   punches inside punch reach, 71-77% low kicks out to the low kick's reach. Counted this
+   way, the top guess on 20,665 recorded wind-ups is right 73.2% of the time, against 55.6%
+   with one bucket out to the longest reach.
 4. The opponent is busy with a move the bot can see (recovery, hitstun, a daze). The bot plays
    the best rollout against it.
 
@@ -269,7 +306,10 @@ docker save b3-bot:v2 | gzip > b3-bot-v2.tar.gz  # upload this on chipzen.ai as 
   (`tools/fetch_replays.py`, then the checks in `sim/fidelity.py`), and the bot logs the
   rule set it was given in `B3CFG`.
 - The evaluation weights in `b3/search.py` (round win, stamina, spacing, walls, engagement) are
-  set by reasoning and checked in the arena, not tuned.
+  set by reasoning and checked in the arena, not tuned. Stamina is priced at 0.1 a point, and
+  that looks too cheap. Given 20 more stamina than its copy, the bot won 44 of 113 decided rounds
+  in one diagnostic and fewer than half in two attribute runs. It spent the larger pool
+  on out-of-range pokes, whiffing 19% more often while landing fewer hits.
 - The reactive rule in rollouts assumes the opponent sees and answers every wind-up on the
   next tick. Against an opponent that does not, attacks are worth more than the rollouts say.
   The tracker logs each opponent's first answers (`reactions` in `B3END`), but the rollouts
