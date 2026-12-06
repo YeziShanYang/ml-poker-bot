@@ -78,3 +78,19 @@ def test_strategy_column_multiplies_in_with_a_floor():
     assert np.allclose(rng.w[:10], 0.5) and np.allclose(rng.w[10:], FLOOR)
     rng.reset("new hand")
     assert np.all(rng.w == 1.0)
+
+
+@pytest.mark.parametrize("mode", ["exact", "estimate"])
+def test_bot_with_river_resolve_plays_heads_up(mode):
+    from bot import TransformerBot
+    from field.styles import make
+    from sim.harness import play_match
+    bot = TransformerBot(models=MODELS, seed=1, solver=True, fixed_work=True, summary=False, query=False,
+                         equity_samples=64, tournament=False, tournament_table=False, river_ranges=mode)
+    out = play_match([bot, make("tag", 2)], seed=8, starting_stack=1000, small_blind=5, big_blind=10, max_hands=40)
+    s = bot.stats
+    assert out["errors"][0] == 0 and s["errors"] == 0 and s["solver_failed"] == 0
+    assert s["solver_used"] > 0
+    assert (bot.own_range is not None) == (mode == "exact")
+    if mode == "exact":
+        assert bot.river_fractions == (0.33, 0.75, 1.25, 2.0) and not bot.river_exploit

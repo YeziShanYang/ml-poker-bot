@@ -11,10 +11,13 @@ Decision flow (`TransformerBot.decide`):
    specialist when models/hu/specialists/index.json lists their name. A policy trained with
    the all-in rule (`nlhe.actions.allin_allowed`) carries it in its weight file and
    samples from the same restricted action set here; `allin_rule` overrides that.
-3. Heads-up on the river, `nlhe.river` estimates both players' ranges from the
-   betting and re-solves the remaining betting with CFR, biased toward the
-   opponent's observed tendencies as far as the evidence supports. The solver's
-   action replaces the policy's when the solve completes within the time budget.
+3. With the solver on (`SOLVER`, off by default), heads-up on the river `nlhe.river`
+   re-solves the remaining betting with CFR and its action replaces the policy's when
+   the solve completes within the time budget. In a hand dealt heads-up our range comes
+   from Bayes over our own pipeline (`nlhe.own_range`, updated after each decision),
+   the opponent's from the range model's read, with the policy's raise sizes
+   (`river_ranges="exact"`); `river_ranges="estimate"` is the earlier re-solve, with
+   both ranges from `nlhe.ranges` and a tilt toward the opponent's tendencies.
    With `GUARDS` on (off by default), `nlhe.guards` then plays a raise size that
    would leave less than half the street's effective stack behind as all-in, and,
    in large pots where no betting can follow a call, calls instead of folding when
@@ -72,6 +75,9 @@ SOLVER_MAX_OFFSET = 1.0
 # policy playing alone and 58-103 bb/100 against four field bots, paired on the same
 # cards, and it won fewer freezeouts (PLAN.md, Rules after the policy).
 SOLVER = False
+OWN_RANGE_SAMPLES = 128   # deals behind the recomputed flop and turn features for our own range
+OWN_RANGE_BUDGET_S = 2.5  # our range update after each heads-up decision ends by this point of the 5 s
+RIVER_FRACTIONS = (0.33, 0.75, 1.25, 2.0)  # the policy's raise sizes (nlhe.actions.FRACTIONS)
 PUSHFOLD_MAX_BB = 0  # effective stack (bb) at or below which the jam/fold table decides; 0 is off
 PUSHFOLD_SPOTS = ("jam", "call")  # button first to act, big blind facing an all-in
 FIXED_SOLVER_ITERATIONS = 200  # fixed-work (reproducible) evaluation mode
@@ -124,7 +130,7 @@ class TransformerBot(Bot):
                  tournament_check=TOURNAMENT_CHECK,
                  guards=GUARDS, raise_prior=RAISE_PRIOR, equity_samples=EQUITY_SAMPLES, seeded_features=True,
                  tendency_inputs=True, hu_models=None, allin_rule=None, hu_equity_samples=None,
-                 hu_specialists=True):
+                 hu_specialists=True, river_ranges="exact", river_fractions=None, river_exploit=None):
         models = Path(models) if models else HERE / "models"
         # The transformer policy decides. The hand-query network (a distilled copy of it),
         # when present, computes our own range for the river solver in one batched pass
@@ -232,6 +238,7 @@ class TransformerBot(Bot):
         self.verbose = verbose
         self.summary = summary  # print counters at match end (shows in the Chipzen match log)
         self.river = None
+        self.own_range, self.river_fractions, self.river_exploit = None, None, True
         if solver:
             try:
                 from nlhe.river import RiverPlayer
@@ -242,6 +249,15 @@ class TransformerBot(Bot):
                     self.river.ranges = QueryRangeEstimator(self.policy, self.query_model)
                 if fixed_work:
                     self.river.fixed_iterations = FIXED_SOLVER_ITERATIONS
+                # "exact": our range by Bayes over our own pipeline (nlhe.own_range), the opponent's from
+                # the range model's read, the policy's bet sizes and no tendency tilt; "estimate": the
+                # earlier re-solve (RangeEstimator, two sizes, tilt).
+                if river_ranges == "exact":
+                    from nlhe.own_range import OwnRange
+                    self.own_range = OwnRange(samples=OWN_RANGE_SAMPLES)
+                self.river_fractions = (RIVER_FRACTIONS if river_ranges == "exact" else None) \
+                    if river_fractions is None else tuple(river_fractions)
+                self.river_exploit = (river_ranges != "exact") if river_exploit is None else bool(river_exploit)
             except Exception as exc:  # noqa: BLE001 - run without the solver rather than not at all
                 print(f"river solver unavailable: {exc!r}", file=sys.stderr)
         self.tracker = Tracker()
@@ -518,35 +534,70 @@ class TransformerBot(Bot):
             if call is not None:
                 self.stats["price_calls"] += 1
                 name, amount = "call", 0
-        if self.river is not None and o.street in (1, 2) and len(o.active) == 2:
+        exact = self.own_range is not None and self.river is not None and len(o.live) == 2
+        if exact:
+            self.own_range.reset((tuple(o.start_stacks), o.dealer, o.hole))
+        if self.river is not None and not exact and o.street in (1, 2) and len(o.active) == 2:
             try:  # score the betting now so the river decision has time to solve
                 self.river.warm(o, self.tracker, sb, self.ante, deadline=start + WARM_BUDGET_S)
             except Exception:  # noqa: BLE001
                 self.stats["errors"] += 1
-        if self.river is not None and o.street == 3 and len(o.active) == 2:
+        solved = None
+        if self.river is not None and o.street == 3 and len(o.active) == 2 and (not exact or len(o.live) == 2):
             self.stats["solver_eligible"] += 1
             opp = [s for s in o.active if s != o.seat][0]
             offsets = tendency_bias(self.tracker.rates(opp), self.tracker.rates(o.seat), 3)
             if max(abs(offsets[0]), abs(offsets[1])) > SOLVER_MAX_OFFSET:
                 self.stats["solver_skipped_unbalanced"] += 1
-                return legal_action(state, *self._tournament_review(o, name, amount, opponent_range))
-            try:
-                solved = self.river.decide(o, self.tracker, sb, self.ante,
-                                           deadline=start + DECISION_BUDGET_S,
-                                           opponent_range=opponent_range)
-            except Exception as exc:  # noqa: BLE001
-                solved = None
-                if self.verbose:
-                    print(f"river solver error: {exc!r}", file=sys.stderr)
-            if solved is None:
-                self.stats["solver_failed"] += 1
             else:
-                self.stats["solver_used"] += 1
-                self.last["solver"] = self.river.last
-                if solved[0] != name or (name == "raise" and solved[1] != amount):
-                    self.stats["solver_changed"] += 1
-                name, amount = solved
-        return legal_action(state, *self._tournament_review(o, name, amount, opponent_range))
+                try:
+                    own = None
+                    if exact:
+                        deadline = None if self.river.fixed_iterations else start + DECISION_BUDGET_S * 0.5
+                        self.own_range.flush(deadline)
+                        own = self.own_range.weights(o.board, o.hole)
+                    solved = self.river.decide(o, self.tracker, sb, self.ante,
+                                               deadline=start + DECISION_BUDGET_S,
+                                               opponent_range=opponent_range, own=own,
+                                               fractions=self.river_fractions, exploit=self.river_exploit)
+                except Exception as exc:  # noqa: BLE001
+                    solved = None
+                    if self.verbose:
+                        print(f"river solver error: {exc!r}", file=sys.stderr)
+                if solved is None:
+                    self.stats["solver_failed"] += 1
+                else:
+                    self.stats["solver_used"] += 1
+                    self.last["solver"] = self.river.last
+                    if solved[0] != name or (name == "raise" and solved[1] != amount):
+                        self.stats["solver_changed"] += 1
+                    name, amount = solved
+        action = legal_action(state, *self._tournament_review(o, name, amount, opponent_range))
+        if exact:
+            try:
+                self._note_own_action(o, action, solved, policy, opponent, seats, start)
+            except Exception as exc:  # noqa: BLE001 - the range stays wider; the decision stands
+                self.stats["errors"] += 1
+                if self.verbose:
+                    print(f"own range update failed: {exc!r}", file=sys.stderr)
+        return action
+
+    def _note_own_action(self, o, action, solved, policy, opponent, seats, start):
+        """Queue our range update for the action sent (nlhe.own_range); outside fixed-work evaluation it
+        runs now, inside this decision's time budget."""
+        from nlhe.own_range import sent_key
+        sent = sent_key(action.action, action.amount)
+        column = (self.river.last or {}).get("column") if solved is not None else None
+        if column is not None and sent == sent_key(*solved):
+            self.own_range.add_strategy(column)
+        else:
+            opp = next(s for s in o.live if s != o.seat)
+            self.own_range.add_policy(policy, o, sent, opponent, seats, self._range_now,
+                                      tuple(x.copy() for x in self.memory.tokens(opp)),
+                                      self.calibrator.weights(opp).copy(),
+                                      tuple(self.tracker.fourbets(opp)) if self.raise_prior else None)
+        if not self.river.fixed_iterations:
+            self.own_range.flush(start + OWN_RANGE_BUDGET_S)
 
     def _tournament_review(self, o, name, amount, opponent_range):
         """The action, or fold / check when committing the stack lowers the match-win chance."""

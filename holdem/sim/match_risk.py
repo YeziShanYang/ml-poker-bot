@@ -543,6 +543,9 @@ def main():
     ap.add_argument("--pairs-scale", type=float, default=1.0, help="multiplies the default pairs per opponent")
     ap.add_argument("--policy", default=None)
     ap.add_argument("--no-solver", action="store_true", help="the bot under test plays the river with its policy")
+    ap.add_argument("--river-ranges", choices=("exact", "estimate"), default="exact",
+                    help="river re-solve ranges: our own by Bayes over our pipeline and the read (exact), or the "
+                         "earlier RangeEstimator re-solve (estimate)")
     ap.add_argument("--query-ranges", default=str(HOLDEM / "bot" / "models" / "query.npz"),
                     help="hand-query model for the solver's own range; 'none' replays the policy instead")
     ap.add_argument("--tournament", type=float, default=0.0,
@@ -583,6 +586,7 @@ def main():
         results = [tuple(r) for r in json.loads(Path(args.load).read_text())["results"]]
     else:
         hero = {"kind": "transformer", "policy": args.policy, "solver": not args.no_solver, "fixed_work": True,
+                "river_ranges": args.river_ranges,
                 "query_ranges": None if args.query_ranges == "none" else args.query_ranges,
                 "tournament": args.tournament or None,
                 "tournament_model": args.tournament_model, "tournament_table": args.tournament_table,
@@ -604,7 +608,8 @@ def main():
         with mp.get_context("spawn").Pool(args.workers) as pool:
             results = pool.map(run_pair, jobs, chunksize=1)
         if args.out:
-            meta = {"policy": args.policy, "seed": args.seed,
+            meta = {"policy": args.policy, "seed": args.seed, "solver": not args.no_solver,
+                    "river_ranges": args.river_ranges,
                     "tournament": args.tournament,
                     "tournament_model": args.tournament_model,
                     "tournament_table": args.tournament_table,

@@ -46,11 +46,13 @@ def action_groups(o, n_actions):
 
 
 class OwnRange:
-    def __init__(self, samples=128, prune=0.03):
+    def __init__(self, samples=128, prune=0.03, seed=None):
         self.samples = samples
         self.prune = prune
+        self.rng = np.random.default_rng(seed)
         self.key = None
         self.w = np.ones(C.N_COMBOS)
+        self.pending = []
         self.complete = True  # every scored decision covered every live combo
         self.seconds = 0.0
 
@@ -58,7 +60,30 @@ class OwnRange:
         if key != self.key:
             self.key = key
             self.w = np.ones(C.N_COMBOS)
+            self.pending = []
             self.complete = True
+
+    def add_policy(self, policy, o, sent, opponent=None, seats=None, range_model=None, memory=None,
+                   calib_weights=None, fourbets=None):
+        """Queue `observe_policy` for a decision the policy made (arguments as there)."""
+        self.pending.append(("policy", (policy, o, sent, opponent, seats, range_model, memory, calib_weights,
+                                        fourbets)))
+
+    def add_strategy(self, column):
+        self.pending.append(("strategy", column))
+
+    def flush(self, deadline=None):
+        """Apply queued updates in order. An update not started by `deadline` stays queued; one cut
+        short by it leaves its unscored combos as they were."""
+        while self.pending:
+            if deadline is not None and time.perf_counter() > deadline:
+                return False
+            kind, args = self.pending.pop(0)
+            if kind == "strategy":
+                self.observe_strategy(args)
+            else:
+                self.observe_policy(*args, rng=self.rng, deadline=deadline)
+        return True
 
     def observe_policy(self, policy, o, sent, opponent=None, seats=None, range_model=None, memory=None,
                        calib_weights=None, fourbets=None, rng=None, deadline=None):

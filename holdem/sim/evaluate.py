@@ -81,6 +81,7 @@ def _bot_factory(spec, seed):
                                tendency_inputs=spec.get("tendency_inputs", True),
                                hu_models=spec.get("hu_models"),
                                allin_rule=spec.get("allin_rule"),
+                               river_ranges=spec.get("river_ranges", "exact"),
                                **_tournament_args(spec))
             if spec.get("query"):
                 from nlhe.policy import QueryPolicy

@@ -40,6 +40,14 @@ def _hand_key(o):
     return (tuple(o.start_stacks), o.dealer, o.hole, tuple(o.board[:3]))
 
 
+def _sampled_share(strategy, k):
+    """Per combo, the chance action k is played once actions under PRUNE are dropped, as for our hand."""
+    p = np.where(strategy >= PRUNE, strategy, 0.0)
+    total = p.sum(axis=0)
+    p = np.where(total > 0, p / np.where(total > 0, total, 1.0), strategy)
+    return p[k]
+
+
 class RiverPlayer:
     def __init__(self, policy):
         self.policy = policy
@@ -61,10 +69,12 @@ class RiverPlayer:
             deadline = None
         self.ranges.ranges(o, tracker, small_blind, ante, seats, deadline=deadline)
 
-    def decide(self, o, tracker, small_blind, ante, deadline, opponent_range=None):
+    def decide(self, o, tracker, small_blind, ante, deadline, opponent_range=None, own=None, fractions=None,
+               exploit=True):
         """`opponent_range` (1,326 probabilities, e.g. from the range model) replaces the
-        Bayes estimate of the opponent's range when given; ours is always Bayes over our
-        own policy, which we know exactly."""
+        Bayes estimate of the opponent's range when given. `own` (1,326 weights, from
+        `nlhe.own_range`) replaces the estimate of ours. `fractions` replaces BET_FRACTIONS,
+        and exploit=False solves without the tendency tilt."""
         if len(o.active) != 2 or len(o.board) != 5:
             return None
         me = o.seat
@@ -72,16 +82,16 @@ class RiverPlayer:
         self.ranges.reset(_hand_key(o))
         now = time.perf_counter()
         range_deadline = None if self.fixed_iterations else now + (deadline - now) * (1 - SOLVE_SHARE)
-        seats = [me] if opponent_range is not None else [me, opp]
-        weights = self.ranges.ranges(o, tracker, small_blind, ante, seats, deadline=range_deadline)
-        mine = weights[me]
+        seats = ([] if own is not None else [me]) + ([] if opponent_range is not None else [opp])
+        weights = self.ranges.ranges(o, tracker, small_blind, ante, seats, deadline=range_deadline) if seats else {}
+        mine = own if own is not None else weights[me]
         theirs = opponent_range if opponent_range is not None else weights[opp]
         combo = C.COMBO_INDEX[o.hole[0], o.hole[1]]
         if mine[combo] <= 0 or theirs.sum() <= 0:
             return None
         rates_them = tracker.rates(opp)
         fold_bias, aggressive_bias = tendency_bias(rates_them, tracker.rates(me), 3)
-        exploit = EXPLOIT_MAX * float(rates_them[-1])
+        exploit = EXPLOIT_MAX * float(rates_them[-1]) if exploit else 0.0
         increment = o.min_raise - o.current_bet if o.current_bet > 0 else o.bb
         level = o.bets[me] == o.bets[opp]
         remaining = deadline - time.perf_counter()
@@ -95,7 +105,7 @@ class RiverPlayer:
             bets=(o.bets[me], o.bets[opp]),
             stacks=(o.stacks[me], o.stacks[opp]),
             raises_so_far=o.raises_street,
-            bet_fractions=BET_FRACTIONS,
+            bet_fractions=BET_FRACTIONS if fractions is None else tuple(fractions),
             min_raise_increment=max(1, increment),
             opponent_checked=level and opp in o.acted_street,
             iterations=self.fixed_iterations or 300,
@@ -113,6 +123,7 @@ class RiverPlayer:
             "iterations": solution.iterations, "seconds": solution.elapsed_s,
             "exploitability_frac": solution.exploitability_frac, "exploit_weight": exploit,
             "bias": (fold_bias, aggressive_bias), "action": (kind, amount),
+            "column": _sampled_share(np.asarray(solution.strategy, dtype=float), k),
         }
         if kind == "raise":
             return "raise", int(amount)
