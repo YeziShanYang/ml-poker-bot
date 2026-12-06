@@ -66,8 +66,22 @@ def test_bot_reads_the_opponent_through_the_copy():
                          copies=COPIES)
     assert bot.opp_range is not None
     bot.copy_keys = {"*": model.bots[0]}
+    sent = []
+    real = bot._decide
+
+    def decide(state, start):
+        action = real(state, start)
+        if len(state.board) < 5:  # before the river the policy's choice is what goes out
+            from nlhe.actions import to_chipzen
+            from nlhe.obs import observe
+            want = to_chipzen(observe(state, bot.big_blind), bot.last["choice"])
+            sent.append(action.action == want[0] and (want[0] != "raise" or action.amount == want[1]))
+        return action
+
+    bot._decide = decide
     out = play_match([bot, CloneBot(model, model.bots[0], seed=2)], seed=9, starting_stack=1000, small_blind=5,
                      big_blind=10, max_hands=40)
     assert out["errors"][0] == 0 and bot.stats["errors"] == 0 and bot.stats["solver_failed"] == 0
     assert bot.stats["solver_used"] > 0
     assert bot.opp_range.done  # the opponent's actions were scored
+    assert sent and all(sent)

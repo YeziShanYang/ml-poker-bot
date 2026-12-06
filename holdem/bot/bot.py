@@ -552,8 +552,8 @@ class TransformerBot(Bot):
                 try:
                     opp = next(s for s in o.live if s != o.seat)
                     self.opp_range.reset(key)
-                    name = str(self.names.get(opp) or "").strip()
-                    index = self.opp_range.model.bot_index(self.copy_keys.get(name, self.copy_keys.get("*")))
+                    who = str(self.names.get(opp) or "").strip()
+                    index = self.opp_range.model.bot_index(self.copy_keys.get(who, self.copy_keys.get("*")))
                     self.opp_range.update(o, opp, index, sb, self.ante, self.start_bb or bb, self.hand_number)
                 except Exception as exc:  # noqa: BLE001 - the read stands in for this hand
                     self.stats["errors"] += 1
