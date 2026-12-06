@@ -10,12 +10,13 @@ the run histories until then).
 
 - 6-max policy: v6, trained on tables of three to six players.
 - Heads-up policy: the copy-trained checkpoint (`hu_copies_s929`, iteration 250) at 2,000
-  equity deals, used for every hand dealt heads-up.
+  equity deals, used for every hand dealt heads-up. From v6.3, a per-opponent specialist's
+  weights replace it when the opponent's name is in `models/hu/specialists/index.json`.
 - Range models: one per format, retrained in v6.
 - After the policy: the all-in check against a match-win model, which compares an all-in
   with checking when checking is free and with folding otherwise. The guards, the
   push/fold table and the river solver are off.
-- Chipzen image: v6.2.
+- Chipzen image: v6.2; v6.3 (v6.2 plus the specialists) is built.
 - CFR opponent: `cfr_bot`, with blueprints at 7, 10, 15, 25, 40, 60 and 100 big blinds.
 
 ## Standing decisions
@@ -63,6 +64,15 @@ separately:
   specialists went from about 66% and 76% match wins to about 96% and 99%; against the hardest
   copy the specialist went from 56% to 66%. Most copies leave a large margin to a policy that
   knows whom it faces, which the shared policy does not capture.
+- [x] Per-opponent heads-up specialists for the current season's bots (2026-12-06, runs
+  `hu_spec_top_s951`, `hu_spec_check_s952`, `hu_spec_rest_s953`). One specialist per bot,
+  trained against a copy fitted on all of that bot's recorded matches; the bot picks it by the
+  opponent's name. Against those copies the specialists gained about 13 points over the
+  copy-trained policy for the strongest bots and about 20 for the rest. A transfer check
+  (trained against a copy fitted on half of a bot's matches, scored against a copy fitted on
+  the other half) kept about 70% of the gain and never fell below the starting policy; for the
+  two strongest bots the gain was small even against the training copy. Packed into image
+  v6.3, leaving out the specialists whose transfer check showed no gain.
 - [ ] A training field that looks like the real one. The first v7 runs trained mostly against
   self-play and their own snapshots. The heads-up run kept improving against those while its
   match wins against the copies and the style bots slipped. The 6-max run, after only 50 PPO
