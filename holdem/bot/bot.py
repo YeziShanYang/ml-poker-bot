@@ -6,7 +6,9 @@ Decision flow (`TransformerBot.decide`):
 1. `nlhe.obs.observe` rebuilds the state from the SDK's `GameState`.
 2. The transformer scores the abstract actions from the hand's token sequence,
    the current numeric facts and the opponents' match tendencies; an action is
-   sampled from its mixed strategy (actions under 3% dropped). A policy trained with
+   sampled from its mixed strategy (actions under 3% dropped). Hands dealt to two
+   players use the heads-up policy in models/hu/, with the weights of the opponent's
+   specialist when models/hu/specialists/index.json lists their name. A policy trained with
    the all-in rule (`nlhe.actions.allin_allowed`) carries it in its weight file and
    samples from the same restricted action set here; `allin_rule` overrides that.
 3. Heads-up on the river, `nlhe.river` estimates both players' ranges from the
@@ -121,7 +123,8 @@ class TransformerBot(Bot):
                  tournament=TOURNAMENT, tournament_margin=TOURNAMENT_MARGIN, tournament_table=TOURNAMENT_TABLE,
                  tournament_check=TOURNAMENT_CHECK,
                  guards=GUARDS, raise_prior=RAISE_PRIOR, equity_samples=EQUITY_SAMPLES, seeded_features=True,
-                 tendency_inputs=True, hu_models=None, allin_rule=None, hu_equity_samples=None):
+                 tendency_inputs=True, hu_models=None, allin_rule=None, hu_equity_samples=None,
+                 hu_specialists=True):
         models = Path(models) if models else HERE / "models"
         # The transformer policy decides. The hand-query network (a distilled copy of it),
         # when present, computes our own range for the river solver in one batched pass
@@ -196,6 +199,25 @@ class TransformerBot(Bot):
             if range_model and (hu_models / "range.npz").exists():
                 from nlhe.range_model import RangeModel
                 self.hu_range_model = RangeModel(hu_models / "range.npz")
+        self.hu_model = self.hu_policy.model if self.hu_policy is not None else None
+        # Per-opponent heads-up weights: specialists/index.json in the heads-up folder (or the folder
+        # `hu_specialists` names) maps a display name to a weight file beside it. In a hand dealt to
+        # two players whose opponent's name is listed, the heads-up policy plays that file's weights
+        # (same architecture; the range model, deal count and all-in rule stay the heads-up folder's).
+        # A file loads the first time its opponent is faced and stays cached.
+        self.hu_specialists, self.hu_specialist_dir, self._specialist_cache = {}, None, {}
+        if self.hu_policy is not None and hu_specialists:
+            folder = (Path(hu_specialists) if isinstance(hu_specialists, (str, Path))
+                      else hu_models / "specialists")
+            if (folder / "index.json").exists():
+                try:
+                    index = json.loads((folder / "index.json").read_text())
+                    if not isinstance(index, dict):
+                        raise ValueError("not a JSON object")
+                    self.hu_specialists = {str(k).strip(): v for k, v in index.items() if isinstance(v, str)}
+                    self.hu_specialist_dir = folder
+                except Exception as exc:  # noqa: BLE001 - play with the heads-up policy alone
+                    print(f"heads-up specialists off: {folder / 'index.json'} unreadable ({exc!r})", file=sys.stderr)
         # Each policy follows the all-in rule in its own weights unless `allin_rule` overrides it.
         self.set_allin_rule(allin_rule)
         self._range_now = self.range_model
@@ -237,18 +259,59 @@ class TransformerBot(Bot):
                       "solver_skipped_unbalanced": 0,
                       "solver_changed": 0, "solver_failed": 0, "tournament_checked": 0, "tournament_vetoes": 0,
                       "commit_allin": 0, "price_calls": 0, "raise_prior": 0, "hu_policy": 0,
-                      "max_ms": 0.0, "total_ms": 0.0}
+                      "hu_specialist": 0, "max_ms": 0.0, "total_ms": 0.0}
 
     def set_allin_rule(self, rule=None):
         """The all-in rule of the main and heads-up policies (nlhe.actions.allin_allowed).
 
         None: each policy plays the rule its weights were trained with (none for weights
         without one). False or "off": no rule. (K, B), "K,B" or "on" (the defaults): that
-        rule for both policies."""
+        rule for both policies. A heads-up specialist plays the heads-up policy's rule."""
         forced = None if rule is None else parse_allin_rule(rule)
-        for policy in (self.policy, self.hu_policy):
+        for policy, model in ((self.policy, getattr(self.policy, "model", None)), (self.hu_policy, self.hu_model)):
             if policy is not None:
-                policy.allin_rule = getattr(policy.model, "allin_rule", None) if rule is None else forced
+                policy.allin_rule = getattr(model, "allin_rule", None) if rule is None else forced
+
+    def _specialist(self, seat):
+        """The heads-up specialist's weights for the opponent in `seat`, or None.
+
+        Looks up the opponent's display name (surrounding whitespace stripped, case kept) in the
+        index and loads the file on first use. A file that fails to load is logged once and cached
+        as None, so the heads-up policy plays. Never raises."""
+        if not self.hu_specialists:
+            return None
+        try:
+            file = self.hu_specialists.get(str(self.names.get(seat) or "").strip())
+            if file is None:
+                return None
+            if file not in self._specialist_cache:
+                self._specialist_cache[file] = self._load_specialist(file)
+            return self._specialist_cache[file]
+        except Exception as exc:  # noqa: BLE001
+            print(f"heads-up specialist lookup failed for seat {seat} ({exc!r})", file=sys.stderr)
+            return None
+
+    def _load_specialist(self, file):
+        """A specialist's weights, checked against the heads-up policy's architecture, or None."""
+        try:
+            from nlhe.transformer import Transformer
+            if Path(file).name != file:
+                raise ValueError("the index names a path, not a file in the specialists folder")
+            model = Transformer(self.hu_specialist_dir / file)
+            base = self.hu_model
+            if (model.d, model.heads, model.layers) != (base.d, base.heads, base.layers):
+                raise ValueError("model size differs from the heads-up policy")
+            if model.w.keys() != base.w.keys():
+                raise ValueError("weight names differ from the heads-up policy")
+            for k, v in model.w.items():
+                if v.shape != base.w[k].shape:
+                    raise ValueError(f"{k} has shape {v.shape}, the heads-up policy {base.w[k].shape}")
+                if not np.isfinite(v).all():
+                    raise ValueError(f"{k} holds non-finite values")
+            return model
+        except Exception as exc:  # noqa: BLE001 - the heads-up policy plays instead
+            print(f"heads-up specialist {file} not loaded ({exc!r}); the heads-up policy plays", file=sys.stderr)
+            return None
 
     # ------------------------------------------------------------ match hooks
     def on_match_start(self, match_info):
@@ -271,6 +334,8 @@ class TransformerBot(Bot):
             mine = [s.get("seat") for s in seats if s.get("is_self")]
             if mine:
                 self.my_seat = int(mine[0])
+        if len(seats) == 2:  # a heads-up match: load the opponent's specialist before the first decision
+            self._specialist(next((s.get("seat") for s in seats if s.get("seat") != self.my_seat), None))
 
     def on_reconnected(self, message):
         self.on_match_start(message)
@@ -335,6 +400,7 @@ class TransformerBot(Bot):
               f"all-ins checked {s['tournament_checked']} vetoed {s['tournament_vetoes']}, "
               f"raises played all in {s['commit_allin']}, folds overruled on price {s['price_calls']}, "
               f"4-bet reads with the prior {s['raise_prior']}, "
+              f"heads-up policy {s['hu_policy']} (specialist {s['hu_specialist']}), "
               f"mean {s['total_ms'] / n:.1f} ms, max {s['max_ms']:.1f} ms", file=sys.stderr)
         try:
             lines = [result_line(results or {}, self.my_seat)]
@@ -427,6 +493,10 @@ class TransformerBot(Bot):
             policy, self._range_now = self.hu_policy, self.hu_range_model or self.range_model
             self._samples_now = self.hu_equity_samples
             self.stats["hu_policy"] += 1
+            special = self._specialist(next(s for s in o.live if s != o.seat))
+            policy.model = self.hu_model if special is None else special
+            if special is not None:
+                self.stats["hu_specialist"] += 1
         reader = self._reader if self._range_now is not None else None
         probs, value, enc, ranges = policy.evaluate(o, opponent, reader, seats=seats)
         choice = policy.choose(probs)

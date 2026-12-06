@@ -127,7 +127,9 @@ The read then becomes numbers for the policy, by plain computation:
    percentage points.
 4. The action goes to the server. Any error checks or folds.
 
-Hands dealt heads-up use `models/hu/` for both transformers. The range transformer never
+Hands dealt heads-up use `models/hu/` for both transformers. When
+`models/hu/specialists/index.json` lists the opponent's display name, the policy plays that
+opponent's specialist weights in place of `models/hu/policy.npz`. The range transformer never
 picks an action: it shapes the decision through the policy's inputs and through the all-in
 check. The policy's sampled action is the decision unless the all-in check replaces it.
 

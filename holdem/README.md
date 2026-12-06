@@ -93,7 +93,12 @@ docker save holdem-transformer:v1 | gzip > holdem-transformer.tar.gz
 ```
 
 The image copies the whole `models/` folder, so a heads-up policy in `models/hu/` ships with
-it. Remote play from this machine instead: `chipzen run-external holdem/bot/bot.py`, with an
+it. Per-opponent heads-up weights go in `models/hu/specialists/`, where `index.json` maps an
+opponent's display name to a weight file in that folder. In a hand dealt to two players, the
+heads-up policy plays the listed opponent's weights. `training/specialists_pack.py` writes the
+folder from a specialists run.
+
+Remote play from this machine instead: `chipzen run-external holdem/bot/bot.py`, with an
 external-API token in `chipzen.toml`.
 
 ## Playing on Open Poker
