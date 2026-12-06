@@ -337,6 +337,8 @@ def run_pair(job):
     out = []
     for hero_seat in (0, 1):
         hero_bot = make_hero()
+        if hero.get("copy_known") and opponent["name"].startswith("clone:") and getattr(hero_bot, "opp_range", None):
+            hero_bot.copy_keys = {"*": opponent["name"][len("clone:"):]}
         marks = track_veto_counts(hero_bot)
         bots = [hero_bot, make_opp()] if hero_seat == 0 else [make_opp(), hero_bot]
         m = play_match(bots, seed=seed, starting_stack=STARTING_STACK, max_hands=1000, first_dealer=0, record=True,
@@ -546,6 +548,12 @@ def main():
     ap.add_argument("--river-ranges", choices=("exact", "estimate"), default="exact",
                     help="river re-solve ranges: our own by Bayes over our pipeline and the read (exact), or the "
                          "earlier RangeEstimator re-solve (estimate)")
+    ap.add_argument("--river-opponent", choices=("read", "copy"), default="read",
+                    help="the exact re-solve's opponent range: the range model's read, or Bayes over a copy network")
+    ap.add_argument("--copies", default=None, help="copy network for --river-opponent copy")
+    ap.add_argument("--copy-known", action="store_true",
+                    help="against clone:<key> opponents, the bot's copy network plays <key>'s own vector "
+                         "(else the population vector)")
     ap.add_argument("--query-ranges", default=str(HOLDEM / "bot" / "models" / "query.npz"),
                     help="hand-query model for the solver's own range; 'none' replays the policy instead")
     ap.add_argument("--tournament", type=float, default=0.0,
@@ -586,7 +594,8 @@ def main():
         results = [tuple(r) for r in json.loads(Path(args.load).read_text())["results"]]
     else:
         hero = {"kind": "transformer", "policy": args.policy, "solver": not args.no_solver, "fixed_work": True,
-                "river_ranges": args.river_ranges,
+                "river_ranges": args.river_ranges, "river_opponent": args.river_opponent,
+                "copies": args.copies, "copy_known": args.copy_known,
                 "query_ranges": None if args.query_ranges == "none" else args.query_ranges,
                 "tournament": args.tournament or None,
                 "tournament_model": args.tournament_model, "tournament_table": args.tournament_table,
@@ -609,7 +618,8 @@ def main():
             results = pool.map(run_pair, jobs, chunksize=1)
         if args.out:
             meta = {"policy": args.policy, "seed": args.seed, "solver": not args.no_solver,
-                    "river_ranges": args.river_ranges,
+                    "river_ranges": args.river_ranges, "river_opponent": args.river_opponent,
+                    "copies": args.copies, "copy_known": args.copy_known,
                     "tournament": args.tournament,
                     "tournament_model": args.tournament_model,
                     "tournament_table": args.tournament_table,

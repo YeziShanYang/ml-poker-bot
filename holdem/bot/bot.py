@@ -130,7 +130,8 @@ class TransformerBot(Bot):
                  tournament_check=TOURNAMENT_CHECK,
                  guards=GUARDS, raise_prior=RAISE_PRIOR, equity_samples=EQUITY_SAMPLES, seeded_features=True,
                  tendency_inputs=True, hu_models=None, allin_rule=None, hu_equity_samples=None,
-                 hu_specialists=True, river_ranges="exact", river_fractions=None, river_exploit=None):
+                 hu_specialists=True, river_ranges="exact", river_fractions=None, river_exploit=None,
+                 river_opponent="read", copies=None):
         models = Path(models) if models else HERE / "models"
         # The transformer policy decides. The hand-query network (a distilled copy of it),
         # when present, computes our own range for the river solver in one batched pass
@@ -239,6 +240,8 @@ class TransformerBot(Bot):
         self.summary = summary  # print counters at match end (shows in the Chipzen match log)
         self.river = None
         self.own_range, self.river_fractions, self.river_exploit = None, None, True
+        self.opp_range, self.copy_keys = None, {}
+        self.start_bb = 0
         if solver:
             try:
                 from nlhe.river import RiverPlayer
@@ -258,6 +261,12 @@ class TransformerBot(Bot):
                 self.river_fractions = (RIVER_FRACTIONS if river_ranges == "exact" else None) \
                     if river_fractions is None else tuple(river_fractions)
                 self.river_exploit = (river_ranges != "exact") if river_exploit is None else bool(river_exploit)
+                # The opponent's range for the exact re-solve: the range model's read ("read"), or Bayes
+                # over the copy network ("copy": `copies` or copies.npz beside the heads-up policy, with
+                # copies.json mapping display names to the network's bot keys; anyone unlisted plays the
+                # population vector; a "*" entry names the key for every opponent, for evaluations).
+                if river_ranges == "exact" and river_opponent == "copy":
+                    self._load_copies(copies, hu_models if self.hu_policy is not None else models)
             except Exception as exc:  # noqa: BLE001 - run without the solver rather than not at all
                 print(f"river solver unavailable: {exc!r}", file=sys.stderr)
         self.tracker = Tracker()
@@ -334,6 +343,7 @@ class TransformerBot(Bot):
         config = match_info.get("game_config") or {}
         self.small_blind = int(config.get("small_blind", 0) or 0)
         self.big_blind = int(config.get("big_blind", 0) or 0)
+        self.start_bb = self.big_blind
         self.ante = int(config.get("ante", 0) or 0)
         self.tracker = Tracker()
         self.memory = MatchMemory(self.policy.tables.preflop)
@@ -536,7 +546,20 @@ class TransformerBot(Bot):
                 name, amount = "call", 0
         exact = self.own_range is not None and self.river is not None and len(o.live) == 2
         if exact:
-            self.own_range.reset((tuple(o.start_stacks), o.dealer, o.hole))
+            key = (tuple(o.start_stacks), o.dealer, o.hole)
+            self.own_range.reset(key)
+            if self.opp_range is not None:
+                try:
+                    opp = next(s for s in o.live if s != o.seat)
+                    self.opp_range.reset(key)
+                    name = str(self.names.get(opp) or "").strip()
+                    index = self.opp_range.model.bot_index(self.copy_keys.get(name, self.copy_keys.get("*")))
+                    self.opp_range.update(o, opp, index, sb, self.ante, self.start_bb or bb, self.hand_number)
+                except Exception as exc:  # noqa: BLE001 - the read stands in for this hand
+                    self.stats["errors"] += 1
+                    self.opp_range.key = None
+                    if self.verbose:
+                        print(f"opponent copy range failed: {exc!r}", file=sys.stderr)
         if self.river is not None and not exact and o.street in (1, 2) and len(o.active) == 2:
             try:  # score the betting now so the river decision has time to solve
                 self.river.warm(o, self.tracker, sb, self.ante, deadline=start + WARM_BUDGET_S)
@@ -556,6 +579,8 @@ class TransformerBot(Bot):
                         deadline = None if self.river.fixed_iterations else start + DECISION_BUDGET_S * 0.5
                         self.own_range.flush(deadline)
                         own = self.own_range.weights(o.board, o.hole)
+                        if self.opp_range is not None and self.opp_range.key is not None:
+                            opponent_range = self.opp_range.weights(o.board, o.hole)
                     solved = self.river.decide(o, self.tracker, sb, self.ante,
                                                deadline=start + DECISION_BUDGET_S,
                                                opponent_range=opponent_range, own=own,
@@ -581,6 +606,20 @@ class TransformerBot(Bot):
                 if self.verbose:
                     print(f"own range update failed: {exc!r}", file=sys.stderr)
         return action
+
+    def _load_copies(self, copies, folder):
+        """The copy network and display-name index for the opponent's range (nlhe.opp_range)."""
+        from nlhe.copy_model import CloneModel
+        from nlhe.opp_range import CopyRange
+        path = Path(copies) if copies else Path(folder) / "copies.npz"
+        if not path.exists():
+            print(f"opponent copies not found at {path}; the re-solve uses the read", file=sys.stderr)
+            return
+        names = path.with_suffix(".json")
+        self.copy_keys = json.loads(names.read_text()) if names.exists() else {}
+        self.opp_range = CopyRange(CloneModel(path, HERE / "models" / "tables.npz"
+                                              if not (Path(folder) / "tables.npz").exists()
+                                              else Path(folder) / "tables.npz"))
 
     def _note_own_action(self, o, action, solved, policy, opponent, seats, start):
         """Queue our range update for the action sent (nlhe.own_range); outside fixed-work evaluation it

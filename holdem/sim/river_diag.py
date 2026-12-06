@@ -182,33 +182,9 @@ class CloneStrategy:
         self.seed = seed
 
     def probs(self, row, o, holes, rng, samples, both_orders=True):
-        from field.clone_bot import features, legal as legal_classes
-        from nlhe import evaluator as E
-        from nlhe.hand_probs import blocked_by, equity_vs_random
-        holes = np.asarray(holes, dtype=np.int64)
-        board = list(o.board)
-        n = len(holes)
-        if board:
-            eq = equity_vs_random(holes, board, None, rng, CLONE_EQUITY_SAMPLES)
-            values = E.combo_values(board)
-            mine = E.evaluate(np.concatenate([holes, np.broadcast_to(np.array(board), (n, len(board)))], axis=1))
-            live = (values >= 0)[None] & ~blocked_by(holes)
-            pct = ((values[None] < mine[:, None]) * live).sum(1) / live.sum(1) \
-                + 0.5 * ((values[None] == mine[:, None]) * live).sum(1) / live.sum(1)
-        nums, classes, hists = [], [], []
-        for j, h in enumerate(holes):
-            oh = copy.copy(o)
-            oh.hole = (int(h[0]), int(h[1]))
-            num, cls, hist = features(oh, row["start_bb"], row["hand_number"], float(eq[j]) if board else 0.0,
-                                      self.model.pre_eq, strength=(float(pct[j]), int(mine[j])) if board else None)
-            nums.append(num)
-            classes.append(cls)
-            hists.append(hist)
-        logits = self.model.logits(np.stack(nums), classes, np.stack(hists), [self.bot.bot] * n)
-        mask = legal_classes(o)
-        z = np.where(mask[None], logits, -np.inf)
-        z = np.exp(z - z.max(axis=1, keepdims=True))
-        return z / z.sum(axis=1, keepdims=True)
+        from nlhe.opp_range import copy_probs
+        return copy_probs(self.model, self.bot.bot, o, holes, row["start_bb"], row["hand_number"], rng,
+                          CLONE_EQUITY_SAMPLES)
 
     def groups(self, row, o):
         """{(kind, amount): [classes]}; a raise class sends one size drawn as the copy would draw it."""
