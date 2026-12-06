@@ -9,12 +9,13 @@ the run histories until then).
 ## Current setup
 
 - 6-max policy: v6, trained on tables of three to six players.
-- Heads-up policy: v6 heads-up, used for every hand dealt heads-up.
+- Heads-up policy: the copy-trained checkpoint (`hu_copies_s929`, iteration 250) at 2,000
+  equity deals, used for every hand dealt heads-up.
 - Range models: one per format, retrained in v6.
 - After the policy: the all-in check against a match-win model, which compares an all-in
   with checking when checking is free and with folding otherwise. The guards, the
   push/fold table and the river solver are off.
-- Chipzen image: v6.1.
+- Chipzen image: v6.2.
 - CFR opponent: `cfr_bot`, with blueprints at 7, 10, 15, 25, 40, 60 and 100 big blinds.
 
 ## Standing decisions
@@ -50,6 +51,12 @@ separately:
   4-bet prior, match memory and rules after the policy go.
 - [ ] Width 128. Each format starts from its opponent model and a distillation of its best
   current policy, then PPO on the real objective.
+- [x] First heads-up v7 run (2026-12-05, run `hu_v7_s1031`, 315 PPO iterations over 23 hours).
+  Distillation matched the copy-trained policy, and PPO then wandered around that level with
+  no trend. The selected checkpoint ended about 2 points below the copy-trained policy on the
+  held-out copies and behind it against the rival and the PHH bot. It did no better against
+  the training copies either: the shared policy did not learn to exploit even the opponents
+  it trained against. The critic's error rose through training. Not shipped.
 - [x] Specialists trained against single fixed copies, as a measure of how much those copies
   can be exploited (2026-12-04, run `hu_specialists_s939`). Starting from the copy-trained
   heads-up policy and training only against one held-out copy for under three hours, two
@@ -167,8 +174,9 @@ Training setup
   though the reference intervals remain wide. Training-copy gains were similar, which does
   not establish a shared-policy ceiling. Fixed-opponent specialists and identity-conditioned
   controls should test how much additional exploitation is achievable.
-- [ ] Ship the `hu_copies_s929` checkpoint as the heads-up policy at 2,000 equity deals, after a
-  check at deployment settings.
+- [x] Ship the `hu_copies_s929` checkpoint as the heads-up policy at 2,000 equity deals (image
+  v6.2, 2026-12-05). The v7 run's confirmation seeds put it about 2.5 points above v6 on the
+  held-out copies.
 - [ ] Continue `hu_copies_s929` from its last checkpoint; the selected checkpoint was the last.
 - [ ] Six-max copies, once the heads-up use shows a gain. The recorded set has about 300
   six-max matches.
