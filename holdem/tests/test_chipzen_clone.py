@@ -100,3 +100,33 @@ def test_copies_play_legally(tmp_path):
                              max_hands=150, escalate_every=20, levels=(1, 1.5, 2, 3, 4, 6, 8))
             assert out["errors"] == [0, 0]
     assert CloneBot(model, "missing", 0).key == "?"
+
+
+def test_heads_up_view_renumbers_the_last_two_seats():
+    hj = {"starting_stacks": [{"seat": 1, "starting_stack": 0}, {"seat": 2, "starting_stack": 900},
+                              {"seat": 5, "starting_stack": 1100}],
+          "streets": [{"street": "preflop", "actions": [{"seat": 5, "action_type": "post_small_blind", "amount": 10},
+                                                        {"seat": 2, "action_type": "post_big_blind", "amount": 20},
+                                                        {"seat": 5, "action_type": "fold", "amount": 0}]}],
+          "hole_cards": {"2": ["As", "Kd"], "5": ["7c", "2h"]}, "stacks_after": {"1": 0, "2": 910, "5": 1090}}
+    view, bots = CC._heads_up_view(hj, [2, 5], {1: 7, 2: 8, 5: 9})
+    assert [(s["seat"], s["starting_stack"]) for s in view["starting_stacks"]] == [(0, 900), (1, 1100)]
+    assert [a["seat"] for a in view["streets"][0]["actions"]] == [1, 0, 1]
+    assert view["hole_cards"] == {"0": ["As", "Kd"], "1": ["7c", "2h"]}
+    assert view["stacks_after"] == {"0": 910, "1": 1090}
+    assert bots == {0: 8, 1: 9}
+    assert hj["streets"][0]["actions"][0]["seat"] == 5  # the original is left alone
+    same, same_bots = CC._heads_up_view(hj, [0, 1], {0: 3, 1: 4})
+    assert same is hj and same_bots == {0: 3, 1: 4}
+
+
+def test_deploy_split_halves_are_disjoint_by_match():
+    d = {"bot": np.array([0, 0, 0, 0, 1, 1, 1]), "match": np.array([0, 1, 2, 3, 1, 2, 4])}
+    full, held = CC.deploy_split(d)
+    assert held == [] and set(full.tolist()) <= {0, 1}
+    a, _ = CC.deploy_split(d, "A")
+    b, _ = CC.deploy_split(d, "B")
+    kept_a, kept_b = a != 4, b != 4
+    assert not (kept_a & kept_b).any() and (kept_a | kept_b).all()
+    assert d["match"][kept_a & (d["bot"] == 0)].tolist() == [0, 2]
+    assert d["match"][kept_b & (d["bot"] == 1)].tolist() == [2]

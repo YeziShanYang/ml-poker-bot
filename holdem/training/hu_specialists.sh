@@ -24,6 +24,10 @@
 #
 # Stages write their output file or <stage>.done, so a rerun resumes. Run from the repository root:
 #   COPIES=<key>,<key>,<key> bash holdem/training/hu_specialists.sh
+#
+# Transfer check: with EVAL_CLONE_MODEL set to a copy network fitted on other matches of the same
+# bots (chipzen_clone.py train --half A/B), every evaluation plays that network's copy instead, so
+# the result shows how much of a specialist's gain carries over to data it never trained against.
 set -euo pipefail
 COPIES=${COPIES:?COPIES must list the copy keys, comma-separated}
 SEED=${SEED:-939}
@@ -34,14 +38,12 @@ RUNS=holdem/training/runs
 MODELS=holdem/bot/models
 RANGE=$RUNS/v6_hu_s616/range.npz
 START=${START:-$RUNS/hu_copies_s929/policy/policy_0250.npz}
-SPLIT=${SPLIT:-$RUNS/chipzen_clone/split.json}
 export CLONE_MODEL=${CLONE_MODEL:-$RUNS/chipzen_clone/clone.npz}
+EVAL_CLONE_MODEL=${EVAL_CLONE_MODEL:-$CLONE_MODEL}
 ITERS=${ITERS:-150}
 PPO_SECONDS=${PPO_SECONDS:-10800}
 JOB_END=${JOB_END:-}               # epoch seconds
 EVAL_RESERVE=${EVAL_RESERVE:-3600}
-PPO_SAMPLES=${PPO_SAMPLES:-4000}
-PPO_TABLES=${PPO_TABLES:-$(( (160 * PPO_SAMPLES + 6000) / 12000 ))}
 SNAPSHOT=${SNAPSHOT:-5}
 TRAIN_EQ=${TRAIN_EQ:-2000}
 CURVE=${CURVE:-0010 0025 0050 0075 0100 0125 0150}
@@ -54,20 +56,22 @@ IFS=, read -r -a KEYS <<< "$COPIES"
 N=${#KEYS[@]}
 PER=$(( CPUS / N > 0 ? CPUS / N : 1 ))                  # workers per specialist
 TORCH_THREADS=${TORCH_THREADS:-$(( PER / 2 > 0 ? PER / 2 : 1 ))}
+PPO_SAMPLES=${PPO_SAMPLES:-$(( 40000 / PER ))}            # per worker: about 40,000 decisions per iteration
+PPO_TABLES=${PPO_TABLES:-$(( (160 * PPO_SAMPLES + 6000) / 12000 ))}
 mkdir -p "$OUT/models"
 log() { echo "[$(date '+%m-%d %H:%M:%S')] $*" | tee -a "$OUT/summary.txt"; }
 short() { echo "${1:0:8}"; }
 
-# 0. preflight: every input must exist, every copy must be in the split with its own vector
-need=("$RANGE" "$START" "$CLONE_MODEL" "$SPLIT" $MODELS/tournament.npz $MODELS/tournament_table.npz)
+# 0. preflight: every input must exist
+need=("$RANGE" "$START" "$CLONE_MODEL" "$EVAL_CLONE_MODEL" $MODELS/tournament.npz $MODELS/tournament_table.npz)
 for f in "${need[@]}"; do [ -f "$f" ] || { log "missing input $f"; exit 1; }; done
-[ -f "$OUT/split.json" ] || cp "$SPLIT" "$OUT/split.json"
-cmp -s "$SPLIT" "$OUT/split.json" || { log "$SPLIT differs from the run's split.json"; exit 1; }
-$PY - "$OUT/split.json" "${KEYS[@]}" <<'EOF' || { log "a copy key is not in the split"; exit 1; }
+# every copy needs its own vector in both copy networks (a bot without one plays the population copy)
+$PY - "$CLONE_MODEL" "$EVAL_CLONE_MODEL" "${KEYS[@]}" <<'EOF' || { log "a copy key has no own vector"; exit 1; }
 import json, sys
-d = json.load(open(sys.argv[1]))
-known = set(d["heldout"]) | set(d["train"])
-missing = [k for k in sys.argv[2:] if k not in known]
+import numpy as np
+nets, keys = sys.argv[1:3], sys.argv[3:]
+missing = [(n, k) for n in nets for k in keys if k not in json.loads(str(np.load(n)["meta"]))["bots"]]
+print("\n".join(f"{n}: no vector for {k}" for n, k in missing))
 sys.exit(1 if missing else 0)
 EOF
 if [ ! -f "$OUT/manifest.json" ]; then
@@ -144,7 +148,7 @@ HERO_FIXED=(--no-solver --tournament 0.02 --tournament-model $MODELS/tournament.
             --tournament-table $MODELS/tournament_table.npz --raise-prior --equity-samples "$TRAIN_EQ")
 run_mr() {  # MODEL_DIR KEY SEED PAIRS OUT
     [ -f "$5" ] && return 0
-    $PY holdem/sim/match_risk.py --opponents "clone:$2" --pairs "$4" --levels chipzen "${HERO_FIXED[@]}" \
+    CLONE_MODEL=$EVAL_CLONE_MODEL $PY holdem/sim/match_risk.py --opponents "clone:$2" --pairs "$4" --levels chipzen "${HERO_FIXED[@]}" \
         --models "$1" --workers "$PER" --seed "$3" --out "$5" > "${5%.json}.txt" 2>&1
     log "$(short "$2"): $(basename "$5") done"
 }

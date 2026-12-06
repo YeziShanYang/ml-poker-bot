@@ -26,6 +26,19 @@ def rows_of(path, key):
     return merged([path]).get("clone:" + key, {}) if path.exists() else {}
 
 
+def summary_row(run, key, names):
+    """One table row: the starting policy and the selected specialist on the confirmation seeds."""
+    e = run / key[:8] / "eval"
+    pf = run / key[:8] / "primary.json"
+    primary = json.loads(pf.read_text()).get("primary") if pf.exists() else None
+    start = rows_of(e / "conf_start.json", key)
+    spec = rows_of(e / f"conf_{primary}.json", key) if primary else {}
+    s = pct(*rate(start)[:2]) if start else "-"
+    p = pct(*rate(spec)[:2]) if spec else "-"
+    d = pts(*diff(spec, start)[:2]) if start and spec else "-"
+    return f"| {names.get(key, key[:8])} | {s} | {p} | {d} | {primary or '-'} |"
+
+
 def copy_section(run, key, names, md):
     d = run / key[:8]
     e = d / "eval"
@@ -79,12 +92,19 @@ def main():
     manifest = json.loads((run / "manifest.json").read_text())
     split = json.loads((run / "split.json").read_text()) if (run / "split.json").exists() else {}
     names = split.get("names", {})
+    if (run / "names.json").exists():  # {copy key: display name}, kept beside the run, not in the code
+        names.update(json.loads((run / "names.json").read_text()))
     md = ["# Heads-up specialists against fixed copies\n",
           f"- Start: {manifest['initialization']}; opponents: {manifest['opponents']}; {manifest['sessions']}.",
           f"- Reads: {manifest['read_settings']}. Rewards: {manifest['reward_flags']}.",
           f"- Selection: {manifest['selection']}.",
           "- Win rates are luck-adjusted duplicate freezeout match wins on Chipzen's blind levels; every policy "
           "plays the same decks within a seed set. Intervals are 95% and cover evaluation noise only.\n"]
+    if len(manifest["copies"]) > 3:
+        md.append("| copy | starting policy | selected specialist | difference | checkpoint |")
+        md.append("|---|---|---|---|---|")
+        md.extend(summary_row(run, key, names) for key in manifest["copies"])
+        md.append("")
     for key in manifest["copies"]:
         copy_section(run, key, names, md)
     text = "\n".join(md)

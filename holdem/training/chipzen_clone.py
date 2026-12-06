@@ -66,12 +66,31 @@ TABLES = HOLDEM / "bot" / "models" / "tables.npz"
 HOLDOUT = 6          # whole target bots held out
 TEST_SHARE = 0.2
 STARTING_STACK = 1000
+HU_PHASE_FROM = "2026-11-08"  # build --hu-phase: first multi-seat matches with heads-up order
 
 
 # ----------------------------------------------------------------------------- build
 
 def _pre_eq():
     return np.load(TABLES)["preflop_equity"][:, 0]
+
+
+def _heads_up_view(hj, live, seat_bots):
+    """The hand with its two live seats renumbered 0 and 1 (in seat order), and {0/1: bot index}.
+    Heads-up matches already use seats 0 and 1; at a multi-seat table this is a hand dealt to the
+    last two players."""
+    if live == [0, 1]:
+        return hj, seat_bots
+    m = {live[0]: 0, live[1]: 1}
+    hj = dict(hj)
+    hj["starting_stacks"] = [dict(s, seat=m[int(s["seat"])]) for s in hj.get("starting_stacks") or []
+                             if int(s.get("seat", -1)) in m]
+    hj["streets"] = [dict(st, actions=[dict(a, seat=m.get(a.get("seat"), a.get("seat"))) for a in st.get("actions") or []])
+                     for st in hj.get("streets") or []]
+    hj["hole_cards"] = {str(m[int(k)]): v for k, v in (hj.get("hole_cards") or {}).items() if int(k) in m}
+    if hj.get("stacks_after"):
+        hj["stacks_after"] = {str(m[int(k)]): v for k, v in hj["stacks_after"].items() if int(k) in m}
+    return hj, {m[s]: b for s, b in seat_bots.items() if s in m}
 
 
 def parse_match(job):
@@ -96,12 +115,14 @@ def parse_match(job):
     start_bb = None
     for hj in data.get("hands") or []:
         try:
-            stacks = [0, 0]
-            for s in hj.get("starting_stacks") or []:
-                if s.get("seat") in (0, 1):
-                    stacks[s["seat"]] = int(s["starting_stack"])
-            if min(stacks) <= 0:
+            live = sorted(int(s["seat"]) for s in hj.get("starting_stacks") or [] if int(s.get("starting_stack") or 0) > 0)
+            if len(live) != 2:
+                counts["not_heads_up"] += len(live) > 2
                 continue
+            hj, hand_bots = _heads_up_view(hj, live, seat_bots)
+            stacks = [0, 0]
+            for s in hj["starting_stacks"]:
+                stacks[s["seat"]] = int(s["starting_stack"])
             counts["hands"] += 1
             bb = int(hj["blinds"]["big_blind"])
             start_bb = start_bb or bb
@@ -122,7 +143,7 @@ def parse_match(job):
                     problem = "out_of_turn"
                     break
                 total = hand.bet[s] + int(a.get("amount", 0)) if kind == "raise" else 0
-                if s in shown and s in seat_bots:
+                if s in shown and s in hand_bots:
                     gs = GameState.from_turn_request(hand.request(s), your_seat=s, dealer_seat=hand.dealer)
                     o = observe(gs, 0)
                     num, cls, hist = features(o, start_bb, hand.hand_number, 0.0, pre_eq)
@@ -131,7 +152,7 @@ def parse_match(job):
                     mask[lab] = True
                     frac = raise_fraction(o, total) if FIRST_RAISE <= lab < ALLIN else np.nan
                     hand_rows.append({"num": num, "cls": cls, "hist": hist.astype(np.float16), "mask": mask,
-                                      "label": lab, "frac": frac, "bot": seat_bots[s], "seat": s,
+                                      "label": lab, "frac": frac, "bot": hand_bots[s], "seat": s,
                                       "street": o.street, "facing": facing_bucket(o), "hand": hand.hand_number,
                                       "match": mi, "_eq": (o.hole, o.board) if o.board else None})
                 usable = hand.act(s, kind, total)
@@ -160,7 +181,7 @@ def parse_match(job):
             continue
         rows += hand_rows
         if len(shown) == 2:
-            records.append({"m": mi, "bots": [seat_bots.get(0, -1), seat_bots.get(1, -1)], "n": hand.hand_number,
+            records.append({"m": mi, "bots": [hand_bots.get(0, -1), hand_bots.get(1, -1)], "n": hand.hand_number,
                             "bb": bb, "dealer": dealer, "start": list(hand.start_stacks),
                             "end": list(hand.stacks), "hole": {s: [int(c) for c in shown[s]] for s in shown},
                             "full_board": [int(c) for c in hand.full_board],
@@ -182,7 +203,11 @@ def build(args):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     manifest = json.loads((replays / "manifest.json").read_text())
-    matches = sorted((m for m, v in manifest["matches"].items() if v.get("seats") == 2),
+    # Multi-seat tables reduced to two players acted in dead-button order (small blind first after
+    # the flop) until early November 2026 and in heads-up order since; only the later ones are used.
+    matches = sorted((m for m, v in manifest["matches"].items()
+                      if v.get("seats") == 2 or (args.hu_phase and (v.get("seats") or 0) > 2
+                                                 and (v.get("completed_at") or "") >= HU_PHASE_FROM)),
                      key=lambda m: manifest["matches"][m].get("completed_at") or "")
     if args.limit:
         matches = matches[:: max(1, len(matches) // args.limit)][: args.limit]
@@ -278,13 +303,31 @@ def _net(n_bots, width, emb):
     return Net()
 
 
+def deploy_split(d, half=None):
+    """Splits for copies that are played against rather than scored: no test matches and no
+    held-out bots, 5% of matches for validation. half "A" or "B" keeps alternate matches of each
+    bot (in completion order), so two copies of a bot fitted on disjoint data can check that a
+    policy trained against one also beats the other. Rows left out get split 4."""
+    bots, match = d["bot"], d["match"]
+    split = np.zeros(len(bots), dtype=np.int8)
+    if half:
+        for b in np.unique(bots):
+            rows = bots == b
+            ms = np.unique(match[rows])
+            keep = ms[0::2] if half == "A" else ms[1::2]
+            split[rows & ~np.isin(match, keep)] = 4
+    val = ((match.astype(np.int64) * 2654435761) % 20 == 0) & (split == 0)
+    split[val] = 1
+    return split, []
+
+
 def train(args):
     import torch
     torch.manual_seed(args.seed)
     torch.set_num_threads(args.threads)
     out = Path(args.out)
     d, info = load_data(out)
-    split, pick = make_splits(d, info)
+    split, pick = deploy_split(d, args.half) if (args.all or args.half) else make_splits(d, info)
     nb = len(info["bots"])
     tr = split == 0
     if args.frac < 1:
@@ -363,8 +406,8 @@ def train(args):
     sd = {k: x.numpy() for k, x in net.state_dict().items()}
     meta = {"bots": [keys[b] for b in own], "sizes": sz, "classes": CLASS_NAMES, "frac": args.frac,
             "curve": curve, "min_own": args.min_own, "cap": args.cap, "held_out": [keys[b] for b in pick],
-            "train_rows": int(tr.sum())}
-    name = "clone.npz" if args.frac >= 1 else f"clone_{args.frac:g}.npz"
+            "train_rows": int(tr.sum()), "data": "all" if args.all and not args.half else (f"half {args.half}" if args.half else "split")}
+    name = args.name or ("clone.npz" if args.frac >= 1 else f"clone_{args.frac:g}.npz")
     np.savez(out / name, cls_emb=sd["cls_emb.weight"], bot_emb=sd["bot_emb.weight"],
              hist_w=sd["hist.weight"].T, hist_b=sd["hist.bias"], w1=sd["l1.weight"].T, b1=sd["l1.bias"],
              w2=sd["l2.weight"].T, b2=sd["l2.bias"], w3=sd["l3.weight"].T, b3=sd["l3.bias"],
@@ -920,6 +963,12 @@ def main():
     ap.add_argument("--width", type=int, default=384)
     ap.add_argument("--emb", type=int, default=32)
     ap.add_argument("--drop", type=float, default=0.25, help="chance a bot's vector is replaced by the population's")
+    ap.add_argument("--hu-phase", action="store_true",
+                    help="build: also use hands dealt to the last two players of multi-seat matches")
+    ap.add_argument("--all", action="store_true", help="train: every match (no test matches or held-out bots)")
+    ap.add_argument("--half", choices=("A", "B"), default=None,
+                    help="train: alternate matches of each bot (implies no test matches or held-out bots)")
+    ap.add_argument("--name", default=None, help="train: output file name in --out")
     ap.add_argument("--min-own", type=int, default=150, help="training decisions a bot needs for its own vector")
     ap.add_argument("--cap", type=float, default=8000, help="decisions per bot at full weight in the loss")
     ap.add_argument("--threads", type=int, default=8)
