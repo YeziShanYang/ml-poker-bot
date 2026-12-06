@@ -46,6 +46,11 @@ its results are distilled back into the policy at the end:
   (run it with exact ranges in self-play, where both strategies are known), then fix the
   ranges, add protection against a wrong opponent range, and test on complete matches against
   held-out opponents. This decides whether the steps below go ahead.
+  Diagnosis (2026-12-06, `sim/river_diag.py`): valued exactly at each river decision, the
+  re-solve beats the policy when it knows the opponent's true range, and loses with the range
+  model's read, which is far from the true range. Our own range and the bet sizes make no
+  measurable difference. The re-solve now takes the opponent's range from a copy of that bot
+  when one exists; complete matches against known bots decide whether it ships.
 - [ ] A river value network that predicts every hand's value at the start of a river from the
   pot, the board and both ranges, trained on river spots solved by the river solver. Checked
   against solved spots it did not train on.
