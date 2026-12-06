@@ -35,6 +35,26 @@ the run histories until then).
 
 Ordered by expected effect on the deployed bot.
 
+Search, heads-up first. The per-opponent specialists found little to exploit in the strongest
+bots, so results against them depend on how well the bot plays in general. Search at decision
+time, in the style of DeepStack, computes its strategy from the networks' ranges and values, and
+its results are distilled back into the policy at the end:
+
+- [ ] River re-solve done right. At the river the showdown value is exact, so the search needs
+  only the two ranges: ours from our own policy's action probabilities for every hand, the
+  opponent's from the range model. First find out why the earlier re-solve lost to the policy
+  (run it with exact ranges in self-play, where both strategies are known), then fix the
+  ranges, add protection against a wrong opponent range, and test on complete matches against
+  held-out opponents. This decides whether the steps below go ahead.
+- [ ] A river value network that predicts every hand's value at the start of a river from the
+  pot, the board and both ranges, trained on river spots solved by the river solver. Checked
+  against solved spots it did not train on.
+- [ ] Turn search with that network at the river-card leaves, within Chipzen's budget (5 s per
+  decision on half a CPU, NumPy only).
+- [ ] A flop network and flop search, if the turn pays off. Preflop stays with the policy.
+- [ ] Distill the searched strategies into the policy.
+- [ ] Six-max search, later.
+
 v7, a redesign built alongside the current architecture, one model per format, each trained
 separately:
 
@@ -201,14 +221,6 @@ Stronger opponents
   training on the current abstraction no longer helps.
 - [ ] A CFR blueprint near 30 big blinds. Hands at 20 and 30 big blinds share the 25 bb tree.
 - [ ] Play Chipzen's leading bot and study the replays.
-
-Search
-
-- [ ] Heads-up river search done correctly. Fix how both players' ranges are rebuilt and
-  handled, show that it improves complete hands, then distill the solved river strategies into
-  the policy so play improves without searching at decision time.
-- [ ] Turn search with learned continuation values, after river search works.
-- [ ] Six-max search, later.
 
 ## Tried
 
