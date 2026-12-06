@@ -42,6 +42,41 @@ def bucket_of(distance: float, reach: float) -> int:
     return 2
 
 
+# Wind-ups are counted in finer bands: one per strike's reach (as a multiple
+# of strike_range), so the counts separate "a punch reaches" from "only the
+# kicks do". On recorded 1.3 matches a fighter starting a strike from neutral
+# picks the one that reaches from there most of the time (80-86% punches
+# inside punch reach, 71-77% low kicks out to the low kick's reach, 73% high
+# kicks out to the high kick's), where the old close bucket mixed all three.
+# Reach multiples closer than this are one band.
+WINDUP_BAND_MERGE = 0.06
+# Beyond this multiple nothing reaches without walking in.
+WINDUP_FAR = 1.6
+
+
+def windup_edges(tables: Tables) -> tuple[float, ...]:
+    mults = sorted(
+        m.reach_mult for mid, m in tables.moves.items() if mid in ATTACKS and m.fixed_range is None and m.reach_mult > 0
+    )
+    edges: list[float] = []
+    for r in mults:
+        if edges and r - edges[-1] < WINDUP_BAND_MERGE:
+            edges[-1] = r
+        else:
+            edges.append(r)
+    if not edges or edges[-1] < WINDUP_FAR:
+        edges.append(WINDUP_FAR)
+    return tuple(edges)
+
+
+def windup_band(distance: float, strike_range: float, edges: tuple[float, ...]) -> int:
+    rel = distance / max(1e-6, strike_range)
+    for i, e in enumerate(edges):
+        if rel <= e + 1e-9:
+            return i
+    return len(edges)
+
+
 class Stat:
     """A running mean with a prior, as (prior_mean, prior_weight)."""
 
@@ -75,7 +110,8 @@ class Tracker:
         self.opp_dmg = Stat(tables.damage_scale, 2.0)
         self.chip = Stat(tables.block_chip, 2.0)
         # Opponent habits.
-        self.windup_counts = [dict.fromkeys(ids, 0.0) for _ in range(BUCKETS)]
+        self.windup_edges = windup_edges(tables)
+        self.windup_counts = [dict.fromkeys(ids, 0.0) for _ in range(len(self.windup_edges) + 1)]
         self.neutral_counts = [dict.fromkeys(NEUTRAL_ACTIONS, 0.0) for _ in range(BUCKETS)]
         # The opponent's first answer to a wind-up of mine, by distance over
         # its strike range (REACT_EDGES). These answers go to the end-of-match
@@ -202,8 +238,7 @@ class Tracker:
 
     def _start_windup(self, p, s) -> None:
         self.opp_windup_start = s.tick
-        reach = max(m.reach(p.opp.strike_range) for m in self.t.moves.values())
-        self.opp_windup_bucket = bucket_of(p.distance, reach)
+        self.opp_windup_bucket = self.windup_band(p.distance, p.opp.strike_range)
         self.opp_windup_stamina = s.opp.stamina
         self.opp_windup_special_used = s.opp.special_used
 
@@ -242,6 +277,9 @@ class Tracker:
                     stat.add(ratio, 0.5)
 
     # ------------------------------------------------------------------
+    def windup_band(self, distance: float, strike_range: float) -> int:
+        return windup_band(distance, strike_range, self.windup_edges)
+
     def windup_elapsed(self, s) -> int:
         """States the opponent's current wind-up has shown, this one included."""
         if self.opp_windup_start is None:

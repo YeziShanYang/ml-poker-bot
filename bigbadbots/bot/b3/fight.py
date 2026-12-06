@@ -278,7 +278,7 @@ class FightBrain:
         if n <= 0:
             return equilibrium, 0.0
         attack_cols = [i for i, c in enumerate(cols) if c not in NEUTRAL_ACTIONS]
-        windups = tr.windup_counts[b]
+        windups = tr.windup_counts[tr.windup_band(s.distance, s.opp.strike_range)]
         observed = [0.0] * len(cols)
         for i, c in enumerate(cols):
             if c in ("idle", "move_in", "move_out", "block"):
