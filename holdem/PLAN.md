@@ -40,7 +40,7 @@ bots, so results against them depend on how well the bot plays in general. Searc
 time, in the style of DeepStack, computes its strategy from the networks' ranges and values, and
 its results are distilled back into the policy at the end:
 
-- [ ] River re-solve done right. At the river the showdown value is exact, so the search needs
+- [x] River re-solve done right. At the river the showdown value is exact, so the search needs
   only the two ranges: ours from our own policy's action probabilities for every hand, the
   opponent's from the range model. First find out why the earlier re-solve lost to the policy
   (run it with exact ranges in self-play, where both strategies are known), then fix the
@@ -55,6 +55,11 @@ its results are distilled back into the policy at the end:
   points. Not shipped. In self-play, where the true range follows from the history, the policy
   loses about 1.5 big blinds per river decision to the exact-range re-solve, mostly calling and
   folding badly against bets, so the river is a learnable weakness of the policy.
+  A safe re-solve (Maxmargin, or the CFR-D gadget, with the policy as blueprint;
+  `nlhe/safe_resolve.py`) needs no opponent range. It never did worse than the policy against a
+  best response, and improved the worst case by about 3 big blinds per opponent hand. Against
+  the true opponent it lost 0.2 to 0.5 big blinds per river decision, both in self-play and
+  against held-out copies. It also took up to 8 s per decision on the Mac. Off.
 - [ ] Exact river values in training. In training both players' hands and strategies are
   known, so each of our river decisions can be valued exactly against the opponent's true range
   and strategy. Train on those values instead of sampled outcomes, which teaches the policy the
