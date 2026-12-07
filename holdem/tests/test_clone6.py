@@ -7,7 +7,10 @@ import json
 
 import numpy as np
 
-from field.clone6_bot import HIST6, HIST_F6, N_NUM6, CloneBot6, act_order, load_model
+from field.clone6_bot import (HIST6, HIST_F6, N_NUM6, RATES_COL6, REQ_COL6, CloneBot6, act_order, load_model,
+                              opponent_weights, preflop_rank, range_equity)
+from nlhe import evaluator as E
+from nlhe.opponents import Tracker
 from field.styles import make
 from nlhe import cards as C
 from sim import chipzen_event as EV
@@ -88,6 +91,11 @@ def test_parser_labels_every_multi_player_decision(tmp_path):
         assert 0.0 <= row["num"][C6.EQ_COL6] <= 1.0 and 0.0 <= row["num"][C6.EQM_COL6] <= 1.0
         assert row["multi"] == (row["live"] >= 3)
     assert len(records) == sum(1 for r in t["records"] if sum(1 for x in r["start"] if x > 0) >= 3)
+    # tracked rates start at the prior and move once hands complete; the range equity is a share
+    prior = Tracker().rates(-1)
+    assert all(np.allclose(r["num"][RATES_COL6:RATES_COL6 + 6], prior) for r in rows if r["hand"] == 1)
+    assert any(not np.allclose(r["num"][RATES_COL6:RATES_COL6 + 6], prior) for r in rows if r["hand"] > 10)
+    assert all(0.0 <= r["num"][REQ_COL6] <= 1.0 for r in rows)
     # style statistics read the parser's records and the replica's alike
     for recs in (records, t["records"]):
         total = {k: [0.0, 0] for k in C6.STYLE6}
@@ -162,3 +170,48 @@ def test_event_runs_rounds_to_one_winner(tmp_path):
     assert all(r["place"] > n_final for r in res.values() if not r["final"])
     summary = EV.summarize([out], "a")
     assert summary["events"] == 1
+
+
+def test_protocol_history_feeds_the_tracker_like_the_engine():
+    bots = [make(nm, 1 + i) for i, nm in enumerate(("lag", "tag", "lag", "tag"))]
+    t = EV.play_table(bots, [1000] * 4, 0, 1, seed=8, record=True, max_hands=30)
+    replay = to_replay(t["records"], 4)
+    a, b = Tracker(), Tracker()
+    for r, hj in zip(t["records"], replay["hands"]):
+        a.update(r["history"])
+        b.update(C6.protocol_history(hj))
+    for s in range(4):
+        assert np.allclose(a.seat_row(s), b.seat_row(s))
+
+
+def test_ranges_and_range_equity():
+    pre = np.load(TABLES)["preflop_equity"]
+    rank = preflop_rank(pre[:, 0])
+    aa = C.COMBO_INDEX[C.parse("As"), C.parse("Ah")]
+    assert rank[aa] < 0.01 and rank.max() < 1.0
+    rng = np.random.default_rng(0)
+    hole = [C.parse("Ah"), C.parse("Kh")]
+    flat = range_equity(hole, [], [np.ones(1326)], 3000, rng)
+    assert abs(flat - E.equity_vs_random(hole, [], 1, 3000, rng)) < 0.03
+    top = 1.0 / (1.0 + np.exp(-(0.05 - rank) / 0.03))
+    assert range_equity(hole, [], [top], 3000, rng) < flat - 0.08
+    # an opener's range is narrower than a caller's at the same tracked rates
+    from chipzen import GameState
+    from nlhe.engine import Hand
+    from nlhe.obs import observe
+    hand = Hand([1000] * 6, 0, 5, 10, 0, list(range(52)), 1)
+    hand.act(3, "raise", 30)
+    hand.act(4, "call", 0)
+    o = observe(GameState.from_turn_request(hand.request(hand.actor), your_seat=hand.actor, dealer_seat=0), 0)
+    rates = Tracker().rates(-1)
+    w_open, w_call = opponent_weights(o, 3, rates, rank), opponent_weights(o, 4, rates, rank)
+    assert w_open.sum() < w_call.sum()
+    assert w_open[aa] > 0.9 and w_call[aa] > 0.9
+
+
+def test_copies_track_opponents_over_a_match(tmp_path):
+    model = load_model(random_model(tmp_path / "c.npz"), TABLES)
+    bots = [CloneBot6(model, k, 10 + i) for i, k in enumerate(("a", "b", "?"))]
+    EV.play_table(bots, [1000] * 3, 0, 1, seed=2, max_hands=40)
+    assert all(b.tracker.counts for b in bots)
+    assert bots[0].tracker.counts.keys() == bots[1].tracker.counts.keys()

@@ -85,6 +85,7 @@ def play_table(bots, stacks, start_level, stop, seed, names=None, first_dealer=N
     deck_rng = np.random.default_rng(stable_seed(seed, "deck"))
     dealer = live[(seed // 7) % len(live)] if first_dealer is None else first_dealer
     out_hand, out_chips = {}, {}
+    showdowns = {s: [0, 0] for s in range(len(stacks))}  # [won, reached] in hands dealt to three or more
     records = []
     hands, level = 0, start_level
     while sum(1 for x in stacks if x > 0) > stop and hands < max_hands:
@@ -96,6 +97,11 @@ def play_table(bots, stacks, start_level, stop, seed, names=None, first_dealer=N
         for s in range(len(stacks)):
             if stacks[s] > 0 and hand.stacks[s] <= 0:
                 out_hand[s], out_chips[s] = hands, stacks[s]
+        at_end = [s for s in range(len(stacks)) if stacks[s] > 0 and s not in hand.folded]
+        if len(at_end) >= 2 and sum(1 for x in stacks if x > 0) >= 3:
+            for s in at_end:
+                showdowns[s][0] += hand.stacks[s] > stacks[s]
+                showdowns[s][1] += 1
         if record:
             records.append({"n": hands, "bb": bb, "dealer": dealer, "start": list(stacks), "end": list(hand.stacks),
                             "hole": {s: [int(c) for c in cs] for s, cs in hand.hole.items()},
@@ -109,7 +115,7 @@ def play_table(bots, stacks, start_level, stop, seed, names=None, first_dealer=N
     busted = sorted(out_hand, key=lambda s: (-out_hand[s], -out_chips[s]))
     place = {s: i + 1 for i, s in enumerate(alive + busted)}
     out = {"end": stacks, "place": place, "hands": hands, "level": level, "errors": [s.errors for s in seats],
-           "decide_ms": [s.decide_ms for s in seats]}
+           "decide_ms": [s.decide_ms for s in seats], "showdowns": showdowns}
     if record:
         out["records"] = records
     return out
@@ -148,6 +154,20 @@ def draw_entrants(rng, n, attendance, fixed, hero):
     w = np.array([attendance[k] for k in pool], dtype=float)
     take = rng.choice(len(pool), size=n - len(out), replace=False, p=w / w.sum())
     return out + [pool[i] for i in take]
+
+
+def out_places(groups, places_left):
+    """Event places of the players out in a round: `groups` maps a table place to the players
+    who finished there; `places_left` players started the round. They take the places below
+    everyone still in, better table places first, sharing the places of their group (mean)."""
+    out = {}
+    nxt = places_left - sum(len(v) for v in groups.values())
+    for tp in sorted(groups):
+        group = groups[tp]
+        for k in group:
+            out[k] = nxt + 1 + (len(group) - 1) / 2
+        nxt += len(group)
+    return out
 
 
 # ----------------------------------------------------------------------------- event
@@ -196,7 +216,8 @@ def run_event(job):
     entrants = draw_entrants(rng, sum(sizes), job["attendance"], job["fixed"], spec is not None)
     order = rng.permutation(len(entrants))
     seated = [entrants[i] for i in order]
-    res = {k: {"round": 1, "place": None, "advanced": False, "final": False, "won": False} for k in entrants}
+    res = {k: {"round": 1, "place": None, "advanced": False, "final": False, "won": False, "r1_share": None,
+               "sd": [0, 0]} for k in entrants}
     hero_ms, hero_errors = [], 0
     tables, pos = [], 0
     for n in sizes:
@@ -220,9 +241,14 @@ def run_event(job):
         out_by_table_place = defaultdict(list)
         advancers = []
         for keys, t in results:
+            table_chips = max(1, sum(t["end"]))
             for s, k in enumerate(keys):
                 chips[k] = t["end"][s]
                 res[k]["round"] = rnd
+                res[k]["sd"][0] += t["showdowns"][s][0]
+                res[k]["sd"][1] += t["showdowns"][s][1]
+                if rnd == 1:
+                    res[k]["r1_share"] = t["end"][s] / table_chips
                 if final:
                     res[k]["place"] = t["place"][s]
                     res[k]["final"] = True
@@ -235,13 +261,8 @@ def run_event(job):
                     out_by_table_place[t["place"][s]].append(k)
         if final:
             break
-        # players out in this round take the places below everyone still in, by table place
-        nxt = places_left - sum(len(v) for v in out_by_table_place.values())
-        for tp in sorted(out_by_table_place):
-            group = out_by_table_place[tp]
-            for k in group:
-                res[k]["place"] = nxt + 1 + (len(group) - 1) / 2
-            nxt += len(group)
+        for k, pl in out_places(out_by_table_place, places_left).items():
+            res[k]["place"] = pl
         places_left = len(advancers)
         level, rnd = next_level, rnd + 1
         perm = rng.permutation(len(advancers))
@@ -298,7 +319,54 @@ def per_bot(events):
             c[k]["first_round"] += multi
             c[k]["final"] += r["final"]
             c[k]["won"] += r["won"]
+            c[k]["place_sum"] += r["place"]
+            c[k]["field_sum"] += sum(e["sizes"])
+            if multi and r.get("r1_share") is not None:
+                c[k]["r1_share_sum"] += r["r1_share"]
+            sd = r.get("sd") or [0, 0]
+            c[k]["sd_won"] += sd[0]
+            c[k]["sd_n"] += sd[1]
     return {k: dict(v) for k, v in c.items()}
+
+
+METRICS = (("advance", "first-round advance"), ("r1_share", "chip share when a first-round table ends"),
+           ("place", "mean place (per entrant)"), ("rel_place", "mean place / field size"),
+           ("sd_won", "showdowns won (3+ players)"))
+
+
+def bot_metrics(c):
+    """Rates of one bot's counts (`per_bot`, or the real records in field.json)."""
+    n = max(1, c.get("entries", 0))
+    fr = max(1, c.get("first_round", c.get("entries", 0)))
+    out = {"advance": c.get("advanced", 0) / fr, "r1_share": c.get("r1_share_sum", 0.0) / fr,
+           "place": c.get("place_sum", 0.0) / n, "rel_place": c.get("place_sum", 0.0) / max(1, c.get("field_sum", 1)),
+           "sd_won": c.get("sd_won", 0) / c["sd_n"] if c.get("sd_n") else float("nan"),
+           "sd_n": c.get("sd_n", 0), "final": c.get("final", 0) / n, "won": c.get("won", 0) / n}
+    return out
+
+
+def real_vs_replica(real, replica, min_entries=5):
+    """Rows (key, entries, real metrics, replica metrics) for bots with `min_entries` real
+    entries that played in the replica, and per metric: Spearman correlation, mean gap (real
+    minus replica) and mean absolute gap."""
+    rows = []
+    for k, r in real.items():
+        if r.get("entries", 0) >= min_entries and k in replica:
+            rows.append((k, r["entries"], bot_metrics(r), bot_metrics(replica[k])))
+    summary = {}
+    for m, _label in METRICS + (("final", ""), ("won", "")):
+        pairs = [(a[m], b[m]) for _k, _n, a, b in rows if not (math.isnan(a[m]) or math.isnan(b[m]))]
+        if len(pairs) >= 4:
+            x, y = np.array(pairs).T
+            summary[m] = {"spearman": _spearman(x, y), "gap": float((x - y).mean()), "abs_gap": float(np.abs(x - y).mean()),
+                          "n": len(pairs)}
+    if rows:
+        won = sum(r[2]["sd_won"] * r[2]["sd_n"] for r in rows if r[2]["sd_n"])
+        n = sum(r[2]["sd_n"] for r in rows)
+        rep = [replica[k] for k, *_ in rows]
+        summary["sd_pooled"] = {"real": won / max(1, n), "real_n": n,
+                                "replica": sum(c.get("sd_won", 0) for c in rep) / max(1, sum(c.get("sd_n", 0) for c in rep))}
+    return rows, summary
 
 
 def _fmt(x, pct=True):
@@ -331,23 +399,26 @@ def report_lines(data, names=None, real=None):
                      f"{np.average([e['hero_ms_mean'] for e in ev], weights=[max(1, e['hero_decisions']) for e in ev]):.0f} ms")
     pb = per_bot(ev)
     if real:
-        rows = []
-        for k, r in real.items():
-            if r.get("entries", 0) >= 5 and k in pb:
-                c = pb[k]
-                rows.append((k, r["advanced"] / r["entries"], c["advanced"] / max(1, c["first_round"]),
-                             r["final"] / r["entries"], c["final"] / max(1, c["entries"]),
-                             r["won"] / r["entries"], c["won"] / max(1, c["entries"]), r["entries"]))
+        rows, summary = real_vs_replica(real, pb)
         if rows:
-            rows.sort(key=lambda x: -x[1])
-            lines.append(f"\nreal vs replica, bots with 5+ recorded entries ({len(rows)}):")
-            lines.append(f"{'bot':<24}{'entries':>8}  {'advance real/copy':>18}  {'final real/copy':>16}  {'won real/copy':>14}")
-            for k, ra, ca, rf, cf, rw, cw, n in rows:
-                lines.append(f"{names.get(k, k)[:22]:<24}{n:>8}  {ra:8.2f}/{ca:<9.2f}  {rf:7.2f}/{cf:<8.2f}  {rw:6.2f}/{cw:<7.2f}")
-            if len(rows) >= 4:
-                lines.append(f"rank correlation (Spearman) real vs copy: advance {_spearman([x[1] for x in rows], [x[2] for x in rows]):.2f}, "
-                             f"final {_spearman([x[3] for x in rows], [x[4] for x in rows]):.2f}, "
-                             f"won {_spearman([x[5] for x in rows], [x[6] for x in rows]):.2f}")
+            rows.sort(key=lambda x: -x[2]["advance"])
+            lines.append(f"\nreal / replica, bots with 5+ recorded entries ({len(rows)}):")
+            lines.append(f"{'bot':<22}{'entries':>8} {'advance':>12} {'r1 share':>12} {'place/field':>12} "
+                         f"{'sd won (n real)':>20} {'final':>12} {'won':>12}")
+            for k, n, a, b in rows:
+                lines.append(f"{names.get(k, k)[:20]:<22}{n:>8} {a['advance']:5.2f}/{b['advance']:<6.2f} "
+                             f"{a['r1_share']:5.2f}/{b['r1_share']:<6.2f} {a['rel_place']:5.2f}/{b['rel_place']:<6.2f} "
+                             f"{a['sd_won']:5.2f}/{b['sd_won']:<5.2f}({a['sd_n']:>4}) "
+                             f"{a['final']:5.2f}/{b['final']:<6.2f} {a['won']:5.2f}/{b['won']:<6.2f}")
+            for m, label in METRICS + (("final", "finals reached"), ("won", "events won")):
+                if m in summary:
+                    x = summary[m]
+                    lines.append(f"{label}: Spearman {x['spearman']:.2f}, mean gap real - replica {x['gap']:+.3f}, "
+                                 f"mean absolute gap {x['abs_gap']:.3f} ({x['n']} bots)")
+            if "sd_pooled" in summary:
+                x = summary["sd_pooled"]
+                lines.append(f"showdowns won, pooled over these bots: real {x['real']:.3f} ({x['real_n']} showdowns), "
+                             f"replica {x['replica']:.3f}")
     return lines
 
 

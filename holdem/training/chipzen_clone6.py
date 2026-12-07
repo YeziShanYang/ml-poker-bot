@@ -55,7 +55,7 @@ for _p in (HOLDEM / "bot", HOLDEM):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from field.clone6_bot import EQ_COL6, EQM_COL6, features6  # noqa: E402
+from field.clone6_bot import EQ_COL6, EQM_COL6, features6, opponent_inputs, preflop_rank  # noqa: E402
 from training import chipzen_clone as CC  # noqa: E402
 
 TABLES = CC.TABLES
@@ -88,6 +88,27 @@ def bot_keys(manifest_matches):
 
 # ----------------------------------------------------------------------------- build
 
+def protocol_history(hj):
+    """A replay hand's actions as the protocol's `action_history` (a raise's amount is the
+    street total, a call's or a blind's the chips added): what `nlhe.opponents.Tracker` reads
+    from every completed hand in live play."""
+    out = []
+    for street in hj.get("streets") or []:
+        phase = street.get("street") or street.get("name") or "preflop"
+        bets = defaultdict(int)
+        for a in street.get("actions") or []:
+            kind, s, added = a.get("action_type"), a.get("seat"), int(a.get("amount") or 0)
+            if kind == "raise":
+                bets[s] += added
+                amount = bets[s]
+            else:
+                if kind in ("call", "post_small_blind", "post_big_blind"):
+                    bets[s] += added
+                amount = added
+            out.append({"seat": s, "action": kind, "amount": amount, "phase": phase})
+    return out
+
+
 def parse_match6(job):
     """Rows and multi-player hand records for one match.
     job: (path, match index, {seat: bot index}, seed, take heads-up hands, bots whose heads-up
@@ -97,6 +118,7 @@ def parse_match6(job):
     from nlhe import features as F
     from nlhe.engine import Hand
     from nlhe.obs import observe
+    from nlhe.opponents import Tracker
     from sim.chipzen_replay import BLIND_ACTIONS, _dealer, _deck
 
     path, mi, seat_bots, seed, take_hu, hu_bots = job
@@ -110,86 +132,31 @@ def parse_match6(job):
     rng = np.random.default_rng(seed)
     tables = np.load(TABLES)
     pre_table = tables["preflop_equity"]
+    pre_rank = preflop_rank(pre_table[:, 0])
+    tracker = Tracker()  # every completed hand's public actions, as live play sees them
     n = max([int(p["seat"]) for p in data.get("metadata", {}).get("players") or []] + [1]) + 1
     start_bb = None
     for hj in data.get("hands") or []:
+        if start_bb is None:
+            try:
+                start_bb = int(hj["blinds"]["big_blind"])
+            except (KeyError, ValueError, TypeError):
+                pass
         try:
-            stacks = [0] * n
-            for s in hj.get("starting_stacks") or []:
-                stacks[int(s["seat"])] = int(s["starting_stack"])
-            live = [s for s in range(n) if stacks[s] > 0]
-            bb = int(hj["blinds"]["big_blind"])
-            start_bb = start_bb or bb
-            multi = len(live) >= 3
-            if not multi and not take_hu:
-                counts["heads_up_skipped"] += 1
-                continue
-            if len(live) < 2:
-                continue
-            counts["hands_multi" if multi else "hands_hu"] += 1
-            deck, shown = _deck(hj, n, rng)
-            dealer = _dealer(hj, live)
-            hand = Hand(stacks, dealer, int(hj["blinds"]["small_blind"]), bb, 0, deck, int(hj["hand_number"]))
-        except (KeyError, ValueError, TypeError, IndexError):
-            counts["dropped"] += 1
+            done = protocol_history(hj)
+        except (KeyError, ValueError, TypeError):
+            done = []
+        try:
+            rows_hand = _parse_hand(hj, n, rng, take_hu, seat_bots, hu_bots, pre_table, pre_rank, tracker, start_bb,
+                                    mi, counts, Hand, GameState, observe, BLIND_ACTIONS, _dealer, _deck)
+        finally:
+            tracker.update(done)
+        if rows_hand is None:
             continue
-        hand_rows, problem = [], None
-        for street in hj.get("streets") or []:
-            for a in street.get("actions") or []:
-                kind = a.get("action_type")
-                if kind in BLIND_ACTIONS:
-                    continue
-                s = a.get("seat")
-                if hand.done or s != hand.actor:
-                    problem = "out_of_turn"
-                    break
-                total = hand.bet[s] + int(a.get("amount", 0)) if kind == "raise" else 0
-                keep = s in shown and s in seat_bots and (multi or seat_bots[s] in hu_bots)
-                if keep:
-                    gs = GameState.from_turn_request(hand.request(s), your_seat=s, dealer_seat=hand.dealer)
-                    o = observe(gs, 0)
-                    n_opp = max(1, sum(1 for x in o.active if x != s))
-                    num, cls, hist = features6(o, start_bb, hand.hand_number, 0.0, 0.0, pre_table)
-                    lab = CC.label(o, kind, total)
-                    mask = CC.legal(o)
-                    mask[lab] = True
-                    frac = CC.raise_fraction(o, total) if CC.FIRST_RAISE <= lab < CC.ALLIN else np.nan
-                    hand_rows.append({"num": num, "cls": cls, "hist": hist.astype(np.float16), "mask": mask,
-                                      "label": lab, "frac": frac, "bot": seat_bots[s], "seat": s,
-                                      "street": o.street, "facing": CC.facing_bucket(o), "hand": hand.hand_number,
-                                      "match": mi, "multi": int(multi), "live": len(o.live),
-                                      "_eq": (o.hole, o.board, n_opp) if o.board else None})
-                usable = hand.act(s, kind, total)
-                entry = hand.history[-1]
-                if not usable:
-                    problem = "rejected"
-                    break
-                if (kind == "raise" and entry["amount"] != total) or (
-                        kind == "call" and entry["amount"] != int(a.get("amount", 0))):
-                    problem = "amount"
-                    break
-            if problem:
-                break
-        if problem is None and not hand.done:
-            problem = "unfinished"
-        after = hj.get("stacks_after") or {}
-        if problem is None and after:
-            active = hand._active()
-            known = all(s in shown for s in active) if len(active) >= 2 else True
-            actual = [int(after.get(str(i), after.get(i, 0)) or 0) for i in range(n)]
-            if known and actual != list(hand.stacks):
-                problem = "stacks"
-        if problem is not None:
-            counts["dropped"] += 1
-            counts[problem] += 1
-            continue
+        hand_rows, record, start_bb = rows_hand
         rows += hand_rows
-        if multi:
-            records.append({"m": mi, "bots": [seat_bots.get(s, -1) for s in range(n)], "n": hand.hand_number,
-                            "bb": bb, "dealer": dealer, "start": list(hand.start_stacks), "end": list(hand.stacks),
-                            "hole": {s: [int(c) for c in shown[s]] for s in shown},
-                            "full_board": [int(c) for c in hand.full_board],
-                            "history": [dict(e) for e in hand.history]})
+        if record is not None:
+            records.append(record)
     need = [i for i, r in enumerate(rows) if r["_eq"] is not None]
     if need:
         eq = F.equity_batch([rows[i]["_eq"] for i in need], F.Tables(TABLES), rng, CC.EQUITY_SAMPLES)
@@ -200,6 +167,91 @@ def parse_match6(job):
         r.pop("_eq")
     counts["rows"] += len(rows)
     return rows, records, counts
+
+
+def _parse_hand(hj, n, rng, take_hu, seat_bots, hu_bots, pre_table, pre_rank, tracker, start_bb, mi, counts,
+                Hand, GameState, observe, BLIND_ACTIONS, _dealer, _deck):
+    """One replay hand: (its rows, its record or None, the match's first big blind), or None
+    when the hand is skipped or does not replay. `tracker` holds the completed hands before it."""
+    try:
+        stacks = [0] * n
+        for s in hj.get("starting_stacks") or []:
+            stacks[int(s["seat"])] = int(s["starting_stack"])
+        live = [s for s in range(n) if stacks[s] > 0]
+        bb = int(hj["blinds"]["big_blind"])
+        start_bb = start_bb or bb
+        multi = len(live) >= 3
+        if not multi and not take_hu:
+            counts["heads_up_skipped"] += 1
+            return None
+        if len(live) < 2:
+            return None
+        counts["hands_multi" if multi else "hands_hu"] += 1
+        deck, shown = _deck(hj, n, rng)
+        dealer = _dealer(hj, live)
+        hand = Hand(stacks, dealer, int(hj["blinds"]["small_blind"]), bb, 0, deck, int(hj["hand_number"]))
+    except (KeyError, ValueError, TypeError, IndexError):
+        counts["dropped"] += 1
+        return None
+    hand_rows, problem = [], None
+    for street in hj.get("streets") or []:
+        for a in street.get("actions") or []:
+            kind = a.get("action_type")
+            if kind in BLIND_ACTIONS:
+                continue
+            s = a.get("seat")
+            if hand.done or s != hand.actor:
+                problem = "out_of_turn"
+                break
+            total = hand.bet[s] + int(a.get("amount", 0)) if kind == "raise" else 0
+            keep = s in shown and s in seat_bots and (multi or seat_bots[s] in hu_bots)
+            if keep:
+                gs = GameState.from_turn_request(hand.request(s), your_seat=s, dealer_seat=hand.dealer)
+                o = observe(gs, 0)
+                n_opp = max(1, sum(1 for x in o.active if x != s))
+                opponents = opponent_inputs(o, tracker, pre_rank, rng)
+                num, cls, hist = features6(o, start_bb, hand.hand_number, 0.0, 0.0, pre_table, opponents=opponents)
+                lab = CC.label(o, kind, total)
+                mask = CC.legal(o)
+                mask[lab] = True
+                frac = CC.raise_fraction(o, total) if CC.FIRST_RAISE <= lab < CC.ALLIN else np.nan
+                hand_rows.append({"num": num, "cls": cls, "hist": hist.astype(np.float16), "mask": mask,
+                                  "label": lab, "frac": frac, "bot": seat_bots[s], "seat": s,
+                                  "street": o.street, "facing": CC.facing_bucket(o), "hand": hand.hand_number,
+                                  "match": mi, "multi": int(multi), "live": len(o.live),
+                                  "_eq": (o.hole, o.board, n_opp) if o.board else None})
+            usable = hand.act(s, kind, total)
+            entry = hand.history[-1]
+            if not usable:
+                problem = "rejected"
+                break
+            if (kind == "raise" and entry["amount"] != total) or (
+                    kind == "call" and entry["amount"] != int(a.get("amount", 0))):
+                problem = "amount"
+                break
+        if problem:
+            break
+    if problem is None and not hand.done:
+        problem = "unfinished"
+    after = hj.get("stacks_after") or {}
+    if problem is None and after:
+        active = hand._active()
+        known = all(s in shown for s in active) if len(active) >= 2 else True
+        actual = [int(after.get(str(i), after.get(i, 0)) or 0) for i in range(n)]
+        if known and actual != list(hand.stacks):
+            problem = "stacks"
+    if problem is not None:
+        counts["dropped"] += 1
+        counts[problem] += 1
+        return None
+    record = None
+    if multi:
+        record = {"m": mi, "bots": [seat_bots.get(s, -1) for s in range(n)], "n": hand.hand_number,
+                  "bb": bb, "dealer": dealer, "start": list(hand.start_stacks), "end": list(hand.stacks),
+                  "hole": {s: [int(c) for c in shown[s]] for s in shown},
+                  "full_board": [int(c) for c in hand.full_board],
+                  "history": [dict(e) for e in hand.history]}
+    return hand_rows, record, start_bb
 
 
 def build(args):
@@ -338,9 +390,13 @@ def _minutes(ts):
     return int(ts[11:13]) * 60 + int(ts[14:16])
 
 
-def event_results(events):
-    """Per bot: entries, first-round advances, finals reached, wins, over complete multi-table
-    events (every first-round table present: the first round's players fill the later rounds)."""
+def event_results(events, showdowns=None):
+    """Per bot over complete multi-table events (every first-round table present: the first
+    round's players fill the later rounds): entries, first-round advances, finals reached, wins,
+    the sum of its chip shares when its first-round table ended, the sum of its event places
+    (`sim.chipzen_event.out_places`, as the replica scores them) and of the field sizes, and,
+    with `showdowns` ({table match id: {bot: [won, reached]}}), its showdowns at those tables."""
+    from sim.chipzen_event import out_places
     res = defaultdict(Counter)
     complete = 0
     for ev in events:
@@ -356,19 +412,64 @@ def event_results(events):
             continue
         complete += 1
         winner = min(final[0]["place"], key=final[0]["place"].get)
+        field = sum(len(t["players"]) for t in r1)
+        places, left = {}, field
+        for rnd in ev["rounds"][:-1]:
+            groups, alive = defaultdict(list), 0
+            for t in rnd:
+                for k in t["players"]:
+                    if k in t["alive"]:
+                        alive += 1
+                    else:
+                        groups[t["place"][k]].append(k)
+            places.update(out_places(groups, left))
+            left = alive
+        places.update(final[0]["place"])
         for t in r1:
+            chips = max(1, sum(t["end"].values()))
             for k in t["players"]:
                 c = res[k]
                 c["entries"] += 1
+                c["first_round"] += 1
                 c["advanced"] += k in t["alive"]
                 c["final"] += k in final[0]["players"]
                 c["won"] += k == winner
+                c["r1_share_sum"] += t["end"].get(k, 0) / chips
+                c["place_sum"] += places.get(k, field)
+                c["field_sum"] += field
         for rnd in ev["rounds"][1:-1]:
             for t in rnd:
                 for k in t["players"]:
                     res[k]["r2_entries"] += 1
                     res[k]["r2_advanced"] += k in t["alive"]
+        if showdowns:
+            for rnd in ev["rounds"]:
+                for t in rnd:
+                    for k, (w, n) in (showdowns.get(t["match"]) or {}).items():
+                        res[k]["sd_won"] += w
+                        res[k]["sd_n"] += n
     return res, complete
+
+
+def table_showdowns(out):
+    """{match id: {bot key: [showdowns won, reached]}} over the multi-player hands in
+    records.json.gz (hands dealt to three or more; won = more chips after the hand)."""
+    d, info = CC.load_data(out)
+    keys, matches = info["bots"], info["matches"]
+    del d
+    out_sd = defaultdict(lambda: defaultdict(lambda: [0, 0]))
+    for r in json.load(gzip.open(Path(out) / "records.json.gz", "rt")):
+        folded = {int(e["seat"]) for e in r["history"] if e["action"] == "fold"}
+        at_end = [s for s in range(len(r["start"])) if r["start"][s] > 0 and s not in folded]
+        if len(at_end) < 2:
+            continue
+        for s in at_end:
+            b = r["bots"][s]
+            if b >= 0:
+                c = out_sd[matches[r["m"]]][keys[b]]
+                c[0] += r["end"][s] > r["start"][s]
+                c[1] += 1
+    return {m: dict(v) for m, v in out_sd.items()}
 
 
 def events_cmd(args):
@@ -377,7 +478,8 @@ def events_cmd(args):
     events = rebuild_events(args.replays)
     (out / "events.json").write_text(json.dumps(events))
     recent = [e for e in events if e["hour"] == 12 and e["date"] >= args.since]
-    res, complete = event_results(recent)
+    sd = table_showdowns(out) if (out / "records.json.gz").exists() else None
+    res, complete = event_results(recent, sd)
     attend = Counter()
     sizes = Counter()
     for ev in recent:
