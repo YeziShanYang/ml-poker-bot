@@ -317,6 +317,10 @@ def report_lines(data, names=None, real=None):
         s = summarize(data["events"], key)
         if not s:
             continue
+        if data["format"] == "table":
+            lines.append(f"{label:<10} tables {s['events']}  won {_fmt(s['won'])}  "
+                         f"place {_fmt(s['place'], False)} of {s['field_size']:.1f}")
+            continue
         lines.append(f"{label:<10} events {s['events']}  won {_fmt(s['won'])}  final {_fmt(s['final'])}  "
                      f"first-round advance {_fmt(s['advanced'])}  won given final {_fmt(s['won_given_final'])}  "
                      f"place {_fmt(s['place'], False)} of {s['field_size']:.1f}")
