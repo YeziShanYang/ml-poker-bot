@@ -230,9 +230,12 @@ Training setup
   (`field/clone6_bot.py`, fitted on 360 recorded tables plus the same bots' heads-up
   decisions) match the real bots' action frequencies but win fewer showdowns. In the event
   replica (`sim/chipzen_event.py`) the strongest real bot's copy wins far less often than the
-  real bot, and v6 wins far more often than its live record. The replica is fit for paired
-  comparisons only. Next: in-match opponent statistics and equity against a likely range as
-  copy inputs, then refit and recheck against the real per-bot results.
+  real bot, and v6 wins far more often than its live record. Adding in-match opponent
+  statistics and equity against a likely range as copy inputs improved the fit a little but
+  not the strength: the copies still win far fewer showdowns than the real bots. The replica
+  is fit for paired comparisons only. Cloning copies how often a bot acts, not its edge. One
+  option is fine-tuning each copy with reinforcement learning while a penalty keeps it close
+  to the cloned policy, with the penalty set so its replica results match the real ones.
 - [ ] All-in rule retest. Training with the all-in offered only near the largest regular size
   or at short stacks halved all-ins without hurting results, but the run it was tested in lost
   to v3 for other reasons. Retest inside a run that does not degrade.
