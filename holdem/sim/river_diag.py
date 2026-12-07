@@ -287,21 +287,43 @@ class Walker:
     range, we continue with the policy."""
 
     def __init__(self, hero_strategy, hero_row, opp_strategy, opp_row, hero, opp, hero_hole, opp_holes, opp_w,
-                 board, bb, rng, samples):
+                 board, bb, rng, samples, tree=None):
         self.hs, self.hr, self.os, self.orow = hero_strategy, hero_row, opp_strategy, opp_row
         self.hero, self.opp, self.hero_hole = hero, opp, tuple(hero_hole)
         self.opp_holes, self.opp_w, self.board, self.bb = opp_holes, opp_w, board, bb
         self.rng, self.samples = rng, samples
         self.nodes = 0
+        # tree = (solver, full sigmas): we continue with that re-solved strategy wherever the betting is
+        # on its tree (an opponent raise off the tree maps to the nearest size), else with the policy
+        self.tree = tree
+        self._strat = {}
+
+    def tree_child(self, node, o, act):
+        """The re-solve tree node an action at tree node `node` leads to, or None."""
+        if self.tree is None or node is None:
+            return None
+        nd = self.tree[0].nodes[node]
+        if nd.get("kind") != 0:  # not a decision
+            return None
+        keys = [legal(o, kind, amount) for kind, amount in nd["actions"]]
+        if act in keys:
+            return nd["children"][keys.index(act)]
+        if act[0] != "raise":
+            return None
+        raises = [(k, a) for k, a in enumerate(keys) if a[0] == "raise"]
+        if not raises:
+            return None
+        k = min(raises, key=lambda e: abs(np.log(max(1, e[1][1])) - np.log(max(1, act[1]))))[0]
+        return nd["children"][k]
 
     def child(self, hand, seat, action):
         h = copy.deepcopy(hand)
         h.act(seat, action[0], action[1])
         return h
 
-    def value(self, hand, reach):
+    def value(self, hand, reach, node=None):
         """(len(opp_holes),) our chips per opponent combo from this state; `reach` is the opponent's
-        probability of reaching it per combo (for pruning only)."""
+        probability of reaching it per combo (for pruning only); `node` the re-solve tree node here."""
         if hand.done:
             return payoff(hand, self.hero, self.opp, self.hero_hole, self.opp_holes, self.board)
         seat = hand.actor
@@ -315,9 +337,21 @@ class Walker:
                 pc = p[:, classes].sum(axis=1)
                 if (self.opp_w * reach * pc).sum() < BRANCH_MIN * mass:
                     continue
-                out += pc * self.value(self.child(hand, seat, act), reach * pc)
+                out += pc * self.value(self.child(hand, seat, act), reach * pc, self.tree_child(node, o, act))
             return out
         o.hole = self.hero_hole
+        if node is not None and self.tree is not None and self.tree[0].nodes[node].get("kind") == 0:
+            if node not in self._strat:
+                from nlhe import cards as C
+                col = self.tree[0].node_strategy(node, self.tree[1])[:, C.COMBO_INDEX[self.hero_hole]]
+                col = np.where(col >= PRUNE, col, 0.0)
+                self._strat[node] = col / col.sum()
+            nd = self.tree[0].nodes[node]
+            for (kind, amount), child, pc in zip(nd["actions"], nd["children"], self._strat[node]):
+                if pc > 0:
+                    act = legal(o, kind, amount)
+                    out += pc * self.value(self.child(hand, seat, act), reach, child)
+            return out
         p = self.hs.probs(self.hr, o, np.array([self.hero_hole]), self.rng, self.samples, both_orders=False)[0]
         for act, classes in self.hs.groups(self.hr, o).items():
             pc = p[classes].sum()
@@ -326,7 +360,9 @@ class Walker:
         return out
 
     def q(self, hand, action):
-        v = self.value(self.child(hand, self.hero, action), np.ones(len(self.opp_holes)))
+        o = view_of(hand, self.hero, self.bb)
+        v = self.value(self.child(hand, self.hero, action), np.ones(len(self.opp_holes)),
+                       self.tree_child(0 if self.tree is not None else None, o, action))
         return float((self.opp_w * v).sum() / self.opp_w.sum()) / self.bb
 
 
@@ -411,7 +447,7 @@ def spot_result(seed, rec, hero_rows, opp_rows, hero_bot, strategies, hero, sb, 
         plays[name], exploit[name] = root_strategy(sol, o, true_ours)
     t_solve = time.perf_counter() - t1
     hand = rebuild(rec, len(o.history), sb)
-    safety, safe_seconds = {}, {}
+    safety, safe_seconds, safe_trees = {}, {}, {}
     if opts.get("safe"):
         from nlhe.safe_resolve import SafeResolve
         sr = SafeResolve(o, hand, src["ours", "exact"],
@@ -430,6 +466,7 @@ def spot_result(seed, rec, hero_rows, opp_rows, hero_bot, strategies, hero, sb, 
             out = sr.run(gadget, w, opts.get("safe_iterations", 400))
             safe_seconds[name] = out["seconds"]
             plays[name], _ = root_strategy(_Root(out), o, true_ours)
+            safe_trees[name] = (out["solver"], out["solver"].full_sigmas(out["solver"].hero_average()))
             ok = out["covered"] & ~hero_block
             m = out["margin"][ok] / rec["bb"]
             wt = ex_t[ok] / max(ex_t[ok].sum(), 1e-300)
@@ -444,6 +481,11 @@ def spot_result(seed, rec, hero_rows, opp_rows, hero_bot, strategies, hero, sb, 
     q = {a: walker.q(hand, a) for a in actions}
     t_walk = time.perf_counter() - t2
     ev = {name: sum(p * q[a] for a, p in s.items()) for name, s in plays.items()}
+    for name in opts.get("safe_full", []):  # the re-solve also plays our later river decisions
+        if name in safe_trees:
+            full = Walker(strategies[hero], row, strategies[opp], opp_rows[-1], hero, opp, hero_hole, opp_holes,
+                          src["theirs", "exact"][live], board, rec["bb"], rng, samples, tree=safe_trees[name])
+            ev[name + "_full"] = sum(p * full.q(hand, a) for a, p in plays[name].items())
     return {
         "seed": seed, "hand": rec["n"], "idx": len(o.history), "hero": hero, "bb": rec["bb"],
         "pot_bb": o.pot / rec["bb"], "eff_bb": min(o.stacks[hero], o.stacks[opp]) / rec["bb"],
@@ -545,6 +587,9 @@ def report(path):
             if n == "policy":
                 continue
             m, se = mean_se([r["ev"][n] - r["ev"]["policy"] for r in subset])
+            if n not in subset[0]["strategies"]:  # a re-solve valued with its own later decisions
+                print(f"    {n:28s} {m:+7.3f} ± {1.96 * se:.3f}   (the re-solve also plays our later river decisions)")
+                continue
             changed = np.mean([max(abs(r["strategies"][n].get(k, 0) - r["strategies"]["policy"].get(k, 0))
                                    for k in set(r["strategies"][n]) | set(r["strategies"]["policy"])) > 0.25
                                for r in subset])
@@ -593,6 +638,8 @@ def main():
     ap.add_argument("--variants", default=None, help="comma-separated VARIANTS to solve (default: all)")
     ap.add_argument("--safe", default="", help="comma-separated SAFE_VARIANTS to run (default: none)")
     ap.add_argument("--safe-iterations", type=int, default=400)
+    ap.add_argument("--safe-full", default="",
+                    help="SAFE_VARIANTS also valued with the re-solve playing our later river decisions")
     ap.add_argument("--both-seats", action="store_true",
                     help="self-play: score both bots' river decisions (the seed's bot in seat 0)")
     ap.add_argument("--workers", type=int, default=8)
@@ -604,6 +651,7 @@ def main():
         return
     opts = {"variants": args.variants.split(",") if args.variants else None,
             "safe": [s for s in args.safe.split(",") if s], "safe_iterations": args.safe_iterations,
+            "safe_full": [s for s in args.safe_full.split(",") if s],
             "both_seats": args.both_seats}
     seeds = [int(s) for s in args.seeds.split(",")] if args.seeds else \
         [args.seed + 101 * i for i in range(args.matches)]
