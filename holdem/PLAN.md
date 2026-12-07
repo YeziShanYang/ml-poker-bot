@@ -226,8 +226,13 @@ Training setup
   v6.2, 2026-12-05). The v7 run's confirmation seeds put it about 2.5 points above v6 on the
   held-out copies.
 - [ ] Continue `hu_copies_s929` from its last checkpoint; the selected checkpoint was the last.
-- [ ] Six-max copies, once the heads-up use shows a gain. The recorded set has about 300
-  six-max matches.
+- [ ] Six-max copies strong enough to train against. Copies of the daily 6-max event's field
+  (`field/clone6_bot.py`, fitted on 360 recorded tables plus the same bots' heads-up
+  decisions) match the real bots' action frequencies but win fewer showdowns. In the event
+  replica (`sim/chipzen_event.py`) the strongest real bot's copy wins far less often than the
+  real bot, and v6 wins far more often than its live record. The replica is fit for paired
+  comparisons only. Next: in-match opponent statistics and equity against a likely range as
+  copy inputs, then refit and recheck against the real per-bot results.
 - [ ] All-in rule retest. Training with the all-in offered only near the largest regular size
   or at short stacks halved all-ins without hurting results, but the run it was tested in lost
   to v3 for other reasons. Retest inside a run that does not degrade.
