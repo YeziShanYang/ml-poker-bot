@@ -260,8 +260,9 @@ def make_splits(d, info):
     counts = np.bincount(bots, minlength=len(info["bots"]))
     tg = sorted(info["targets"], key=lambda b: (-counts[b], b))
     tg = [b for b in tg if counts[b] > 0]
-    pick = sorted({tg[i] for i in np.round(np.linspace(3, len(tg) - 4, HOLDOUT)).astype(int)}) \
-        if len(tg) >= HOLDOUT + 8 else []
+    holdout = int(info.get("holdout", HOLDOUT))  # whole target bots held out (0 for none)
+    pick = sorted({tg[i] for i in np.round(np.linspace(3, len(tg) - 4, holdout)).astype(int)}) \
+        if holdout and len(tg) >= holdout + 8 else []
     split = np.zeros(len(bots), dtype=np.int8)
     for b in np.unique(bots):
         rows = bots == b
@@ -279,7 +280,7 @@ def make_splits(d, info):
 
 # ----------------------------------------------------------------------------- train
 
-def _net(n_bots, width, emb):
+def _net(n_bots, width, emb, n_num=N_NUM, hist_in=HIST * HIST_F):
     import torch
     from torch import nn
 
@@ -288,8 +289,8 @@ def _net(n_bots, width, emb):
             super().__init__()
             self.cls_emb = nn.Embedding(169, 16)
             self.bot_emb = nn.Embedding(n_bots + 1, emb)
-            self.hist = nn.Linear(HIST * HIST_F, 64)
-            self.l1 = nn.Linear(N_NUM + 16 + 64 + emb, width)
+            self.hist = nn.Linear(hist_in, 64)
+            self.l1 = nn.Linear(n_num + 16 + 64 + emb, width)
             self.l2 = nn.Linear(width + emb, width)
             self.l3 = nn.Linear(width, N_CLASSES)
 
@@ -330,6 +331,10 @@ def train(args):
     split, pick = deploy_split(d, args.half) if (args.all or args.half) else make_splits(d, info)
     nb = len(info["bots"])
     tr = split == 0
+    if "multi" in d:  # 6-max data (chipzen_clone6.py): validate on decisions with three or more players left
+        split = np.where((split == 1) & (d["multi"] != 1), 4, split)
+        if getattr(args, "only_multi", False):
+            tr &= d["multi"] == 1
     if args.frac < 1:
         keep = ((d["match"].astype(np.int64) * 40503 + 7) % 1000) < args.frac * 1000
         tr &= keep
@@ -350,7 +355,7 @@ def train(args):
     t_idx = T(idx, torch.long)
     w = np.minimum(1.0, args.cap / np.maximum(n_tr[d["bot"]], 1)).astype(np.float32)
     t_w = T(w)
-    net = _net(len(own), args.width, args.emb)
+    net = _net(len(own), args.width, args.emb, n_num=num.shape[1], hist_in=int(np.prod(d["hist"].shape[1:])))
     opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=1e-4)
     train_rows = np.nonzero(tr)[0]
     val_rows = torch.as_tensor(np.nonzero(split == 1)[0])
@@ -455,20 +460,25 @@ def fidelity(args):
     d, info = load_data(out)
     split, pick = make_splits(d, info)
     keys = info["bots"]
-    model = CloneModel(out / "clone.npz", TABLES)
-    rows = np.nonzero(split >= 2)[0]
+    name = getattr(args, "model", None)
+    model = CloneModel(out / (name or "clone.npz"), TABLES)
+    test = split >= 2
+    if getattr(args, "only_multi", False) and "multi" in d:
+        test &= d["multi"] == 1
+    rows = np.nonzero(test)[0]
     lab = d["label"][rows]
     own = np.array([model.bot_index(keys[b]) for b in d["bot"]])
     lp_own = model_log_probs(model, d, rows, own)
     lp_pop = model_log_probs(model, d, rows, np.full(len(d["bot"]), model.population))
-    lp_freq, lp_popfreq = freq_log_probs(d, split == 0, rows)
+    fit_rows = (split == 0) & (d["multi"] == 1) if getattr(args, "only_multi", False) and "multi" in d else split == 0
+    lp_freq, lp_popfreq = freq_log_probs(d, fit_rows, rows)
     scaling = {}
-    for f in sorted(out.glob("clone_*.npz")):
+    for f in ([] if name else sorted(out.glob("clone_*.npz"))):
         m2 = CloneModel(f, TABLES)
         idx2 = np.array([m2.bot_index(keys[b]) for b in d["bot"]])
         lp2 = model_log_probs(m2, d, rows, idx2)
         scaling[f.stem.split("_")[1]] = (lp2, m2)
-    n_train = np.bincount(d["bot"][split == 0], minlength=len(keys))
+    n_train = np.bincount(d["bot"][fit_rows], minlength=len(keys))
     pick_set = set(pick)
     per_bot = {}
     take = lambda lp: -lp[np.arange(len(lp)), lab]  # noqa: E731
@@ -495,7 +505,7 @@ def fidelity(args):
         rec["classes"] = Counter(int(x) for x in lab[sel])
         per_bot[keys[b]] = rec
     overall = {k: float(v.mean()) for k, v in nll.items()}
-    Path(out / "fidelity.json").write_text(json.dumps({"per_bot": per_bot, "overall": overall,
+    Path(out / (f"fidelity_{Path(name).stem}.json" if name else "fidelity.json")).write_text(json.dumps({"per_bot": per_bot, "overall": overall,
                                                        "held_out": [keys[b] for b in pick],
                                                        "curve": model.meta.get("curve")}, default=int))
     print(json.dumps(overall))
