@@ -697,8 +697,10 @@ def main():
     ap.add_argument("--batch", type=int, default=2048)
     ap.add_argument("--lr", type=float, default=2e-3)
     ap.add_argument("--width", type=int, default=384)
-    ap.add_argument("--emb", type=int, default=32)
-    ap.add_argument("--drop", type=float, default=0.25, help="chance a bot's vector is replaced by the population's")
+    # a wider bot vector, replaced by the population's less often than in the heads-up pipeline: on
+    # validation decisions at tables of three or more, 0.358 against 0.390 for 32 and 0.25
+    ap.add_argument("--emb", type=int, default=64)
+    ap.add_argument("--drop", type=float, default=0.1, help="chance a bot's vector is replaced by the population's")
     ap.add_argument("--all", action="store_true", help="train: every match (no test matches)")
     ap.add_argument("--half", choices=("A", "B"), default=None, help="train: alternate matches of each bot")
     ap.add_argument("--name", default=None, help="train: output file name in --out")
