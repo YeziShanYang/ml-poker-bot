@@ -362,8 +362,9 @@ class CloneBot6(SimCloneBot):
             hit = self._cache[key] = (eq, eqm, sp)
         return hit
 
-    def decide(self, state):
-        o = observe(state, 0)
+    def inputs(self, o):
+        """(numeric features cut to the model's width, starting-hand class, betting history)
+        for the decision `o`."""
         n_opp = max(1, sum(1 for s in o.active if s != o.seat))
         eq, eqm, sp = self._inputs6(o, n_opp)
         opponents = None
@@ -372,7 +373,12 @@ class CloneBot6(SimCloneBot):
             opponents = opponent_inputs(o, self.tracker, self.pre_rank, rng)
         num, cls, hist = features6(o, self.start_bb or o.bb, self.hand_number, eq, eqm, self.pre_table, strength=sp,
                                    opponents=opponents)
-        logits = self.model.logits(num[None, :self.n_num], [cls], hist[None], [self.bot])[0]
+        return num[:self.n_num], cls, hist
+
+    def decide(self, state):
+        o = observe(state, 0)
+        num, cls, hist = self.inputs(o)
+        logits = self.model.logits(num[None], [cls], hist[None], [self.bot])[0]
         p = masked_probs(logits, legal(o))
         return self.action(o, int(self.rng.choice(N_CLASSES, p=p)))
 

@@ -147,9 +147,10 @@ def draw_structure(rng, structures):
 
 
 def draw_entrants(rng, n, attendance, fixed, hero):
-    """`n` entrants: the hero (if any), the fixed bot (if any) and others drawn without
-    replacement in proportion to their recorded attendance."""
-    out = ([HERO] if hero else []) + ([fixed] if fixed else [])
+    """`n` entrants: the hero (if any), the fixed bot or bots (a key or a list of keys, if any)
+    and others drawn without replacement in proportion to their recorded attendance."""
+    fixed = [fixed] if isinstance(fixed, str) else list(fixed or [])
+    out = ([HERO] if hero else []) + fixed
     pool = [k for k in attendance if k not in out]
     w = np.array([attendance[k] for k in pool], dtype=float)
     take = rng.choice(len(pool), size=n - len(out), replace=False, p=w / w.sum())
@@ -182,30 +183,43 @@ def _copies(path):
     return _CACHE[path]
 
 
-def _bots(keys, spec, model_path, seed):
+def _bots(keys, spec, model_path, seed, strong=None):
+    """The table's bots: the hero from `spec`, copies from `model_path`, and the keys listed in
+    `strong` ({"model": path, "keys": [...]}) from that model instead."""
     from field.clone6_bot import CloneBot6
     from sim.evaluate import _bot_factory
     model = _copies(model_path)
+    strong_keys = set(strong["keys"]) if strong else set()
     out = []
     for i, k in enumerate(keys):
         if k == HERO:
             out.append(_bot_factory(spec, seed + 101 * i)())
+        elif k in strong_keys:
+            out.append(CloneBot6(_copies(strong["model"]), k, seed + 101 * i))
         else:
             out.append(CloneBot6(model, k, seed + 101 * i))
     return out
 
 
-def play_round_table(keys, chips, level, stop, seed, spec, model_path, names):
-    bots = _bots(keys, spec, model_path, seed)
-    t = play_table(bots, chips, level, stop, seed, names=[names.get(k, k[:12]) if k != HERO else HERO for k in keys])
+def play_round_table(keys, chips, level, stop, seed, spec, model_path, names, strong=None, make_bots=None,
+                     context=None, record=False):
+    """Play one table of an event. `make_bots(keys, seed, context)`, when given, builds the bots
+    (else `_bots`); `context` describes the table (round, final, stop, field chips)."""
+    bots = make_bots(keys, seed, context) if make_bots else _bots(keys, spec, model_path, seed, strong)
+    t = play_table(bots, chips, level, stop, seed, names=[names.get(k, k[:12]) if k != HERO else HERO for k in keys],
+                   record=record)
     hero = keys.index(HERO) if HERO in keys else -1
     return t, hero
 
 
-def run_event(job):
+def run_event(job, make_bots=None, after_table=None):
     """One event. job: dict with seed, spec (hero bot spec or None), model, attendance,
-    structures, fixed, names, format. Returns each entrant's result and the hero's decision
-    statistics."""
+    structures, fixed (a key or a list), names, format, and optionally strong ({"model": path,
+    "keys": [...]}: those copies play that model). Returns each entrant's result and the hero's
+    decision statistics.
+
+    For training: `make_bots(keys, seed, context)` builds each table's bots, and
+    `after_table(keys, table, context)` receives each table's result with its hand records."""
     seed, spec = job["seed"], job["spec"]
     rng = np.random.default_rng([seed, 7])
     t0 = time.time()
@@ -231,8 +245,13 @@ def run_event(job):
         stop = 1 if final else advance_count(n_tables)
         results, next_level = [], level
         for ti, keys in enumerate(tables):
+            context = {"round": rnd, "table": ti, "final": final, "stop": stop, "level": level,
+                       "field_chips": START_STACK * len(entrants)}
             t, hero = play_round_table(keys, [chips[k] for k in keys], level, stop, seed * 1000 + rnd * 10 + ti,
-                                       spec, job["model"], job["names"])
+                                       spec, job["model"], job["names"], strong=job.get("strong"),
+                                       make_bots=make_bots, context=context, record=after_table is not None)
+            if after_table is not None:
+                after_table(keys, t, context)
             results.append((keys, t))
             next_level = max(next_level, t["level"])
             if hero >= 0:
@@ -379,6 +398,9 @@ def _fmt(x, pct=True):
 def report_lines(data, names=None, real=None):
     names = names or {}
     lines = [f"{data['format']} format, {len(data['events'])} events, copies {data['copies']}, hero {data.get('hero')}"]
+    if data.get("strong"):
+        lines.append(f"fine-tuned copies {data['strong']['model']} for {len(data['strong']['keys'])} bots: "
+                     + ", ".join(names.get(k, k)[:20] for k in data["strong"]["keys"]))
     for label, key in (("hero", HERO), ("fixed bot", data.get("fixed"))):
         if not key:
             continue
@@ -445,8 +467,13 @@ def cmd_run(args):
     attendance = {k: v for k, v in field["attendance"].items() if names.get(k, k) not in skip}
     fixed = args.fixed or max((k for k in attendance), key=lambda k: field["results"].get(k, {}).get("won", 0))
     spec = None if args.no_hero else hero_spec(args.models, args.equity_samples)
+    strong = None
+    if args.strong_model:  # fine-tuned copies (training/copy_rl.py): its meta lists the keys it plays
+        meta = json.loads(str(np.load(args.strong_model)["meta"]))
+        strong = {"model": str(Path(args.strong_model).resolve()), "keys": list(meta.get("strong", []))}
     jobs = [{"seed": args.seed + i, "spec": spec, "model": model, "attendance": attendance,
-             "structures": field["first_round_tables"], "fixed": fixed, "names": names, "format": args.format}
+             "structures": field["first_round_tables"], "fixed": fixed, "names": names, "format": args.format,
+             "strong": strong}
             for i in range(args.events)]
     t = time.time()
     events = []
@@ -456,6 +483,7 @@ def cmd_run(args):
             if (i + 1) % max(1, args.events // 10) == 0:
                 print(f"{i + 1}/{args.events} events, {time.time() - t:.0f} s", flush=True)
     data = {"format": args.format, "copies": str(copies / args.model), "hero": None if args.no_hero else args.models,
+            "strong": strong,
             "equity_samples": args.equity_samples, "fixed": fixed, "seed": args.seed, "events": events,
             "own_vector": {k: k in have for k in attendance}, "seconds": round(time.time() - t, 1)}
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
@@ -491,6 +519,8 @@ def main():
     r = sub.add_parser("run")
     r.add_argument("--copies", required=True, help="copies run folder (field.json, names.json, the network)")
     r.add_argument("--model", default="copy6_all.npz")
+    r.add_argument("--strong-model", default=None,
+                   help="fine-tuned copies (training/copy_rl.py) that replace the copies of the keys in its meta")
     r.add_argument("--models", default=str(HOLDEM / "training" / "runs" / "chipzen_v63" / "bot" / "models"))
     r.add_argument("--no-hero", action="store_true", help="copies only")
     r.add_argument("--fixed", default=None, help="key of the bot always entered (default: most recorded wins)")
