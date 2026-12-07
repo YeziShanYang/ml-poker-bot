@@ -95,6 +95,12 @@ def replay_views(o, small_blind, ante):
     re-applied, so stacks, prices, legal actions and the board at each point are exact.
     Hole cards in the returned states are placeholders.
     """
+    return replay_hand(o, small_blind, ante)[1]
+
+
+def replay_hand(o, small_blind, ante):
+    """(the engine at the current decision, `replay_views`' list): our hole and the board are
+    real, the other seats' holes placeholders."""
     n = o.n_seats
     known = list(o.hole) + list(o.board)
     filler = [c for c in range(52) if c not in known]
@@ -118,7 +124,7 @@ def replay_views(o, small_blind, ante):
         gs = GameState.from_turn_request(msg, your_seat=seat, dealer_seat=o.dealer)
         views.append((i, seat, gs, {"action": kind, "amount": amount}))
         hand.act(seat, kind, amount)
-    return views
+    return hand, views
 
 
 class RangeEstimator:
@@ -244,7 +250,7 @@ class RangeEstimator:
         return masked_softmax(logits, mask)
 
 
-__all__ = ["RangeEstimator", "replay_views", "tendency_bias", "observed_action",
+__all__ = ["RangeEstimator", "replay_views", "replay_hand", "tendency_bias", "observed_action",
            "CALL", "MEDIUM", "LARGE"]
 
 
