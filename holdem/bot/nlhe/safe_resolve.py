@@ -297,7 +297,7 @@ class SafeResolve:
         self.alt = base.best_response_values(self.blueprint)
         self.seconds = {"blueprint": time.perf_counter() - t0}
 
-    def run(self, gadget="maxmargin", weights=None, iterations=400):
+    def run(self, gadget="maxmargin", weights=None, iterations=400, time_limit_s=None):
         """Solve with `gadget`; returns root actions, our root strategy (actions x 1326), per-combo
         margins in chips (alternative minus re-solved best-response value; `covered` marks combos
         with some compatible part of our range) and the solve time."""
@@ -305,7 +305,7 @@ class SafeResolve:
         solver = SafeRiverSolver(self.strengths, self.ours, **self.args)
         w = None if weights is None else np.asarray(weights, dtype=np.float64)[solver.order]
         solver.set_gadget(gadget, self.alt, w)
-        solver.run(iterations)
+        solver.run(iterations, time_limit_s, start_time=t0)
         avg = solver.hero_average()
         cbv = solver.best_response_values(avg)
         margin = np.zeros(C.N_COMBOS)
@@ -315,6 +315,7 @@ class SafeResolve:
         return {
             "actions": list(solver.nodes[0]["actions"]), "strategy": solver.node_strategy(0, solver.full_sigmas(avg)),
             "margin": margin, "covered": covered, "solver": solver, "seconds": time.perf_counter() - t0,
+            "iterations": solver.iterations,
         }
 
     def blueprint_root(self):

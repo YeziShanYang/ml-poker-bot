@@ -83,6 +83,7 @@ def _bot_factory(spec, seed):
                                allin_rule=spec.get("allin_rule"),
                                river_ranges=spec.get("river_ranges", "exact"),
                                river_opponent=spec.get("river_opponent", "read"), copies=spec.get("copies"),
+                               safe_gadget=spec.get("safe_gadget", "maxmargin"),
                                **_tournament_args(spec))
             if spec.get("query"):
                 from nlhe.policy import QueryPolicy

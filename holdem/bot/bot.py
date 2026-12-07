@@ -17,7 +17,9 @@ Decision flow (`TransformerBot.decide`):
    from Bayes over our own pipeline (`nlhe.own_range`, updated after each decision),
    the opponent's from the range model's read, with the policy's raise sizes
    (`river_ranges="exact"`); `river_ranges="estimate"` is the earlier re-solve, with
-   both ranges from `nlhe.ranges` and a tilt toward the opponent's tendencies.
+   both ranges from `nlhe.ranges` and a tilt toward the opponent's tendencies;
+   `river_ranges="safe"` re-solves against the policy's own strategy with a safe gadget
+   (`nlhe.safe_resolve`), which needs no opponent range.
    With `GUARDS` on (off by default), `nlhe.guards` then plays a raise size that
    would leave less than half the street's effective stack behind as all-in, and,
    in large pots where no betting can follow a call, calls instead of folding when
@@ -78,6 +80,8 @@ SOLVER = False
 OWN_RANGE_SAMPLES = 128   # deals behind the recomputed flop and turn features for our own range
 OWN_RANGE_BUDGET_S = 2.5  # our range update after each heads-up decision ends by this point of the 5 s
 RIVER_FRACTIONS = (0.33, 0.75, 1.25, 2.0)  # the policy's raise sizes (nlhe.actions.FRACTIONS)
+SAFE_ITERATIONS = 400  # DCFR iterations of the safe re-solve (river_ranges="safe")
+SAFE_BUDGET_S = 3.5    # the safe re-solve stops iterating by this point of the decision's 5 s
 PUSHFOLD_MAX_BB = 0  # effective stack (bb) at or below which the jam/fold table decides; 0 is off
 PUSHFOLD_SPOTS = ("jam", "call")  # button first to act, big blind facing an all-in
 FIXED_SOLVER_ITERATIONS = 200  # fixed-work (reproducible) evaluation mode
@@ -131,7 +135,7 @@ class TransformerBot(Bot):
                  guards=GUARDS, raise_prior=RAISE_PRIOR, equity_samples=EQUITY_SAMPLES, seeded_features=True,
                  tendency_inputs=True, hu_models=None, allin_rule=None, hu_equity_samples=None,
                  hu_specialists=True, river_ranges="exact", river_fractions=None, river_exploit=None,
-                 river_opponent="read", copies=None):
+                 river_opponent="read", copies=None, safe_gadget="maxmargin"):
         models = Path(models) if models else HERE / "models"
         # The transformer policy decides. The hand-query network (a distilled copy of it),
         # when present, computes our own range for the river solver in one batched pass
@@ -241,6 +245,7 @@ class TransformerBot(Bot):
         self.river = None
         self.own_range, self.river_fractions, self.river_exploit = None, None, True
         self.opp_range, self.copy_keys = None, {}
+        self.safe_gadget = None
         self.start_bb = 0
         if solver:
             try:
@@ -255,7 +260,10 @@ class TransformerBot(Bot):
                 # "exact": our range by Bayes over our own pipeline (nlhe.own_range), the opponent's from
                 # the range model's read, the policy's bet sizes and no tendency tilt; "estimate": the
                 # earlier re-solve (RangeEstimator, two sizes, tilt).
-                if river_ranges == "exact":
+                # "safe": the policy's own strategy as blueprint and a safe re-solve against it
+                # (nlhe.safe_resolve, gadget `safe_gadget`), which needs no opponent range.
+                self.safe_gadget = safe_gadget if river_ranges == "safe" else None
+                if river_ranges in ("exact", "safe"):
                     from nlhe.own_range import OwnRange
                     self.own_range = OwnRange(samples=OWN_RANGE_SAMPLES)
                 self.river_fractions = (RIVER_FRACTIONS if river_ranges == "exact" else None) \
@@ -570,21 +578,26 @@ class TransformerBot(Bot):
             self.stats["solver_eligible"] += 1
             opp = [s for s in o.active if s != o.seat][0]
             offsets = tendency_bias(self.tracker.rates(opp), self.tracker.rates(o.seat), 3)
-            if max(abs(offsets[0]), abs(offsets[1])) > SOLVER_MAX_OFFSET:
+            if self.safe_gadget is None and max(abs(offsets[0]), abs(offsets[1])) > SOLVER_MAX_OFFSET:
                 self.stats["solver_skipped_unbalanced"] += 1
             else:
                 try:
                     own = None
-                    if exact:
+                    if self.safe_gadget is not None:
+                        deadline = None if self.river.fixed_iterations else start + DECISION_BUDGET_S * 0.5
+                        self.own_range.flush(deadline)
+                        solved = self._safe_river(o, sb, policy, opponent, seats, start)
+                    elif exact:
                         deadline = None if self.river.fixed_iterations else start + DECISION_BUDGET_S * 0.5
                         self.own_range.flush(deadline)
                         own = self.own_range.weights(o.board, o.hole)
                         if self.opp_range is not None and self.opp_range.key is not None:
                             opponent_range = self.opp_range.weights(o.board, o.hole)
-                    solved = self.river.decide(o, self.tracker, sb, self.ante,
-                                               deadline=start + DECISION_BUDGET_S,
-                                               opponent_range=opponent_range, own=own,
-                                               fractions=self.river_fractions, exploit=self.river_exploit)
+                    if self.safe_gadget is None:
+                        solved = self.river.decide(o, self.tracker, sb, self.ante,
+                                                   deadline=start + DECISION_BUDGET_S,
+                                                   opponent_range=opponent_range, own=own,
+                                                   fractions=self.river_fractions, exploit=self.river_exploit)
                 except Exception as exc:  # noqa: BLE001
                     solved = None
                     if self.verbose:
@@ -606,6 +619,40 @@ class TransformerBot(Bot):
                 if self.verbose:
                     print(f"own range update failed: {exc!r}", file=sys.stderr)
         return action
+
+    def _safe_river(self, o, sb, policy, opponent, seats, start):
+        """Our river action from a safe re-solve with the policy as blueprint (nlhe.safe_resolve)."""
+        from nlhe.hand_probs import behavior, hand_probs
+        from nlhe.policy import PRUNE
+        from nlhe.ranges import replay_hand
+        from nlhe.river import _sampled_share
+        from nlhe.safe_resolve import SafeResolve
+        opp = next(s for s in o.active if s != o.seat)
+        memory = tuple(x.copy() for x in self.memory.tokens(opp))
+        calib = self.calibrator.weights(opp).copy()
+        fourbets = tuple(self.tracker.fourbets(opp)) if self.raise_prior else None
+        rng, samples, range_model = self.own_range.rng, self.own_range.samples, self._range_now
+
+        def probs(view, holes):
+            return behavior(hand_probs(policy, view, holes, opponent, seats, range_model, memory, calib, fourbets,
+                                       rng, samples), PRUNE)
+
+        hand, _ = replay_hand(o, sb, self.ante)
+        sr = SafeResolve(o, hand, self.own_range.weights(o.board, o.hole), probs, int(policy.model.n_actions))
+        fixed = self.river.fixed_iterations
+        limit = None if fixed else max(0.05, start + SAFE_BUDGET_S - time.perf_counter())
+        out = sr.run(self.safe_gadget, iterations=SAFE_ITERATIONS, time_limit_s=limit)
+        combo = C.COMBO_INDEX[o.hole[0], o.hole[1]]
+        strategy = np.asarray(out["strategy"], dtype=float)
+        p = np.where(strategy[:, combo] >= PRUNE, strategy[:, combo], 0.0)
+        p = p / p.sum() if p.sum() > 0 else strategy[:, combo] / strategy[:, combo].sum()
+        k = int(policy.rng.choice(len(p), p=p))
+        kind, amount = out["actions"][k]
+        m = out["margin"][out["covered"]]
+        self.river.last = {"column": _sampled_share(strategy, k), "action": (kind, amount),
+                           "iterations": out["iterations"], "seconds": sr.seconds["blueprint"] + out["seconds"],
+                           "margin_min_bb": float(m.min() / o.bb) if len(m) else 0.0}
+        return ("raise", int(amount)) if kind == "raise" else (kind, 0)
 
     def _load_copies(self, copies, folder):
         """The copy network and display-name index for the opponent's range (nlhe.opp_range)."""

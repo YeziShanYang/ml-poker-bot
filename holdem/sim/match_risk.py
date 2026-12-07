@@ -545,9 +545,11 @@ def main():
     ap.add_argument("--pairs-scale", type=float, default=1.0, help="multiplies the default pairs per opponent")
     ap.add_argument("--policy", default=None)
     ap.add_argument("--no-solver", action="store_true", help="the bot under test plays the river with its policy")
-    ap.add_argument("--river-ranges", choices=("exact", "estimate"), default="exact",
+    ap.add_argument("--river-ranges", choices=("exact", "estimate", "safe"), default="exact",
                     help="river re-solve ranges: our own by Bayes over our pipeline and the read (exact), or the "
-                         "earlier RangeEstimator re-solve (estimate)")
+                         "earlier RangeEstimator re-solve (estimate), or the safe re-solve against the policy (safe)")
+    ap.add_argument("--safe-gadget", choices=("maxmargin", "resolve"), default="maxmargin",
+                    help="the safe re-solve's gadget (nlhe.safe_resolve)")
     ap.add_argument("--river-opponent", choices=("read", "copy"), default="read",
                     help="the exact re-solve's opponent range: the range model's read, or Bayes over a copy network")
     ap.add_argument("--copies", default=None, help="copy network for --river-opponent copy")
@@ -595,7 +597,7 @@ def main():
     else:
         hero = {"kind": "transformer", "policy": args.policy, "solver": not args.no_solver, "fixed_work": True,
                 "river_ranges": args.river_ranges, "river_opponent": args.river_opponent,
-                "copies": args.copies, "copy_known": args.copy_known,
+                "copies": args.copies, "copy_known": args.copy_known, "safe_gadget": args.safe_gadget,
                 "query_ranges": None if args.query_ranges == "none" else args.query_ranges,
                 "tournament": args.tournament or None,
                 "tournament_model": args.tournament_model, "tournament_table": args.tournament_table,
@@ -619,7 +621,7 @@ def main():
         if args.out:
             meta = {"policy": args.policy, "seed": args.seed, "solver": not args.no_solver,
                     "river_ranges": args.river_ranges, "river_opponent": args.river_opponent,
-                    "copies": args.copies, "copy_known": args.copy_known,
+                    "copies": args.copies, "copy_known": args.copy_known, "safe_gadget": args.safe_gadget,
                     "tournament": args.tournament,
                     "tournament_model": args.tournament_model,
                     "tournament_table": args.tournament_table,

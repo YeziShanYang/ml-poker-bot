@@ -80,7 +80,7 @@ def test_strategy_column_multiplies_in_with_a_floor():
     assert np.all(rng.w == 1.0)
 
 
-@pytest.mark.parametrize("mode", ["exact", "estimate"])
+@pytest.mark.parametrize("mode", ["exact", "estimate", "safe"])
 def test_bot_with_river_resolve_plays_heads_up(mode):
     from bot import TransformerBot
     from field.styles import make
@@ -91,6 +91,8 @@ def test_bot_with_river_resolve_plays_heads_up(mode):
     s = bot.stats
     assert out["errors"][0] == 0 and s["errors"] == 0 and s["solver_failed"] == 0
     assert s["solver_used"] > 0
-    assert (bot.own_range is not None) == (mode == "exact")
+    assert (bot.own_range is not None) == (mode != "estimate")
+    if mode == "safe":
+        assert bot.safe_gadget == "maxmargin" and "margin_min_bb" in bot.river.last
     if mode == "exact":
         assert bot.river_fractions == (0.33, 0.75, 1.25, 2.0) and not bot.river_exploit

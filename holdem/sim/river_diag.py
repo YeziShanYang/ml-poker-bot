@@ -54,6 +54,12 @@ VARIANTS = {
     "ours_exact_pop": ("exact", "pop", POLICY_FRACTIONS),  # copy opponents only
     "ours_estimate_exact": ("estimate", "exact", POLICY_FRACTIONS),
 }
+# safe re-solves (nlhe.safe_resolve): name -> (gadget, root weights)
+SAFE_VARIANTS = {
+    "safe_maxmargin": ("maxmargin", None),
+    "safe_resolve": ("resolve", None),         # uniform weights over the opponent's combos
+    "safe_resolve_read": ("resolve", "read"),  # half the read, half uniform: safe, leaning toward the read
+}
 LIKE_FLOOR = 1e-3  # keeps Monte Carlo noise in recomputed features from ruling out the hand actually held
 BRANCH_MIN = 0.003  # opponent branches below this share of the range-weighted probability are dropped
 CLONE_EQUITY_SAMPLES = 256  # the copies' own Monte Carlo deals (field.clone_bot.EQUITY_SAMPLES)
@@ -348,7 +354,7 @@ def root_strategy(sol, o, combo):
     return out, float(sol.exploitability_frac)
 
 
-def spot_result(seed, rec, hero_rows, opp_rows, hero_bot, strategies, hero, sb, samples):
+def spot_result(seed, rec, hero_rows, opp_rows, hero_bot, strategies, hero, sb, samples, opts=None):
     from nlhe import cards as C
     from nlhe.hand_probs import behavior
     row = hero_rows[-1]
@@ -393,9 +399,10 @@ def spot_result(seed, rec, hero_rows, opp_rows, hero_bot, strategies, hero, sb, 
             pol[act] = pol.get(act, 0.0) + pc
     plays = {"policy": pol}
     exploit = {}
+    opts = opts or {}
     t1 = time.perf_counter()
     for name, (ours, theirs, fractions) in VARIANTS.items():
-        if ("theirs", theirs) not in src:
+        if ("theirs", theirs) not in src or (opts.get("variants") and name not in opts["variants"]):
             continue
         mine = np.where(board_block, 0.0, src["ours", ours])
         if mine[true_ours] <= 0:
@@ -404,6 +411,30 @@ def spot_result(seed, rec, hero_rows, opp_rows, hero_bot, strategies, hero, sb, 
         plays[name], exploit[name] = root_strategy(sol, o, true_ours)
     t_solve = time.perf_counter() - t1
     hand = rebuild(rec, len(o.history), sb)
+    safety, safe_seconds = {}, {}
+    if opts.get("safe"):
+        from nlhe.safe_resolve import SafeResolve
+        sr = SafeResolve(o, hand, src["ours", "exact"],
+                         lambda view, holes: strategies[hero].probs(row, view, holes, rng, samples),
+                         len(row["probs"]))
+        safe_seconds["blueprint"] = sr.seconds["blueprint"]
+        safe_seconds["nodes"] = len(sr.base.nodes)
+        safe_seconds["scored"] = sr.nodes_scored
+        live_opp = ~board_block
+        for name in opts["safe"]:
+            gadget, weight = SAFE_VARIANTS[name]
+            w = None
+            if weight == "read":
+                rd = normalized(src["theirs", "read"], hero_block)
+                w = 0.5 * rd + 0.5 * live_opp / live_opp.sum()
+            out = sr.run(gadget, w, opts.get("safe_iterations", 400))
+            safe_seconds[name] = out["seconds"]
+            plays[name], _ = root_strategy(_Root(out), o, true_ours)
+            ok = out["covered"] & ~hero_block
+            m = out["margin"][ok] / rec["bb"]
+            wt = ex_t[ok] / max(ex_t[ok].sum(), 1e-300)
+            safety[name] = {"min": float(m.min()), "true": float(np.dot(wt, m)), "uniform": float(m.mean()),
+                            "min_pot": float(m.min() * rec["bb"] / o.pot)}
     live = ~hero_block
     opp_holes = C.COMBOS[live].astype(np.int64)
     walker = Walker(strategies[hero], row, strategies[opp], opp_rows[-1], hero, opp, hero_hole, opp_holes,
@@ -419,17 +450,31 @@ def spot_result(seed, rec, hero_rows, opp_rows, hero_bot, strategies, hero, sb, 
         "facing": o.to_call > 0, "q": {f"{k}:{v}": x for (k, v), x in q.items()},
         "strategies": {n: {f"{k}:{v}": x for (k, v), x in s.items()} for n, s in plays.items()},
         "ev": ev, "exploitability": exploit, "ranges": stats, "nodes": walker.nodes,
-        "seconds": {"ranges": t_ranges, "solve": t_solve, "walk": t_walk},
+        "seconds": {"ranges": t_ranges, "solve": t_solve, "walk": t_walk}, "safety": safety,
+        "safe_seconds": safe_seconds,
     }
 
 
+class _Root:
+    """A safe re-solve's root, shaped like a RiverSolution for `root_strategy`."""
+
+    def __init__(self, out):
+        self.strategy = out["strategy"]
+        self.actions = out["actions"]
+        self.exploitability_frac = float("nan")
+
+
 def run_match(job):
-    models, opponent, clone_model, seed, play_samples, samples, max_spots = job
+    models, opponent, clone_model, seed, play_samples, samples, max_spots = job[:7]
+    opts = job[7] if len(job) > 7 else {}
     from sim.harness import CHIPZEN_LEVEL_HANDS, CHIPZEN_LEVELS, blinds_at, play_match
     hero_bot = make_bot(models, seed, play_samples)
     hero = seed % 2  # alternate seats across matches
+    heroes = (hero,)
     if opponent == "self":
         opp_bot = make_bot(models, seed + 1, play_samples)
+        if opts.get("both_seats"):  # both bots are heroes; the seed's bot sits in seat 0
+            hero, heroes = 0, (0, 1)
         recorders = {hero: Recorder(hero_bot), 1 - hero: Recorder(opp_bot)}
         strategies = {hero: PolicyStrategy(hero_bot), 1 - hero: PolicyStrategy(opp_bot)}
     else:
@@ -452,23 +497,25 @@ def run_match(job):
         sb, _ = blinds_at(rec["n"], 5, 10, CHIPZEN_LEVEL_HANDS, levels=CHIPZEN_LEVELS)
         rec["hole"] = {int(s): v for s, v in rec["hole"].items()}
         rows = {s: [r for r in recorders[s].rows if r["hand"] == rec["n"]] for s in (0, 1)}
-        for k, row in enumerate(rows[hero]):
-            o = row["o"]
-            if o.street != 3 or len(o.active) != 2:
-                continue
-            before = len(o.history)
-            opp_rows = [r for r in rows[1 - hero] if len(r["o"].history) < before]
-            if not opp_rows:
-                continue
-            try:
-                res = spot_result(seed, rec, rows[hero][:k + 1], opp_rows, hero_bot, strategies, hero, sb, samples)
-            except Exception as exc:  # noqa: BLE001 - one bad spot should not end the run
-                res = {"seed": seed, "hand": rec["n"], "error": repr(exc)}
-            if res is not None:
-                res["opponent"] = opponent
-                out.append(res)
-            if max_spots and len(out) >= max_spots:
-                return out
+        for h in heroes:
+            for k, row in enumerate(rows[h]):
+                o = row["o"]
+                if o.street != 3 or len(o.active) != 2:
+                    continue
+                before = len(o.history)
+                opp_rows = [r for r in rows[1 - h] if len(r["o"].history) < before]
+                if not opp_rows:
+                    continue
+                me = recorders[h].bot
+                try:
+                    res = spot_result(seed, rec, rows[h][:k + 1], opp_rows, me, strategies, h, sb, samples, opts)
+                except Exception as exc:  # noqa: BLE001 - one bad spot should not end the run
+                    res = {"seed": seed, "hand": rec["n"], "error": repr(exc)}
+                if res is not None:
+                    res["opponent"] = opponent
+                    out.append(res)
+                if max_spots and len(out) >= max_spots:
+                    return out
     return out
 
 
@@ -511,6 +558,22 @@ def report(path):
         print(f"  {side}: " + ", ".join(f"{k} {np.mean(v):.2f}" for k, v in lls.items())
               + ("; TV " + ", ".join(f"{k} {np.mean(v):.2f} (above 0.5: {np.mean(np.array(v) > 0.5):.0%})"
                                      for k, v in tvs.items()) if tvs else ""))
+    safe = [n for n in (rows[0].get("safety") or {})]
+    if safe:
+        print("\nSafe re-solves against a best responder: margin = blueprint (policy) best-response value minus the"
+              " re-solve's, per opponent combo, bb (positive: less exploitable; 95% intervals over spots):")
+        for n in safe:
+            sub = [r["safety"][n] for r in rows if n in (r.get("safety") or {})]
+            for key, label in (("true", "weighted by the opponent's true range"), ("uniform", "uniform over combos")):
+                m, se = mean_se([s[key] for s in sub])
+                print(f"    {n:20s} {label:38s} {m:+7.3f} ± {1.96 * se:.3f}")
+            mins = np.array([s["min_pot"] for s in sub])
+            print(f"    {n:20s} smallest margin per spot: mean {np.mean([s['min'] for s in sub]):+.3f} bb, below"
+                  f" -1% of the pot in {np.mean(mins < -0.01):.0%} of spots (worst {mins.min():+.3f} pots)")
+        ss = [r["safe_seconds"] for r in rows if r.get("safe_seconds")]
+        print("  seconds per spot: blueprint %.1f (%.0f tree nodes, %.0f of ours scored); " % (
+            np.mean([s["blueprint"] for s in ss]), np.mean([s["nodes"] for s in ss]), np.mean([s["scored"] for s in ss]))
+              + ", ".join(f"{n} {np.mean([s[n] for s in ss]):.1f}" for n in safe))
     sec = {k: round(float(np.mean([r["seconds"][k] for r in rows])), 1) for k in rows[0]["seconds"]}
     print(f"\nseconds per spot: {sec}; walk nodes {np.mean([r['nodes'] for r in rows]):.0f}")
 
@@ -526,6 +589,12 @@ def main():
     ap.add_argument("--range-samples", type=int, default=500,
                     help="deals behind recomputed flop and turn equity features (river: exact)")
     ap.add_argument("--max-spots", type=int, default=0, help="per match (0: all)")
+    ap.add_argument("--seeds", default=None, help="comma-separated match seeds (default: from --seed and --matches)")
+    ap.add_argument("--variants", default=None, help="comma-separated VARIANTS to solve (default: all)")
+    ap.add_argument("--safe", default="", help="comma-separated SAFE_VARIANTS to run (default: none)")
+    ap.add_argument("--safe-iterations", type=int, default=400)
+    ap.add_argument("--both-seats", action="store_true",
+                    help="self-play: score both bots' river decisions (the seed's bot in seat 0)")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--out", default=None)
     ap.add_argument("--report", default=None)
@@ -533,8 +602,13 @@ def main():
     if args.report:
         report(args.report)
         return
-    jobs = [(args.models, opp, args.clone_model, args.seed + 101 * i, args.equity_samples, args.range_samples,
-             args.max_spots) for i in range(args.matches) for opp in args.opponent.split(",")]
+    opts = {"variants": args.variants.split(",") if args.variants else None,
+            "safe": [s for s in args.safe.split(",") if s], "safe_iterations": args.safe_iterations,
+            "both_seats": args.both_seats}
+    seeds = [int(s) for s in args.seeds.split(",")] if args.seeds else \
+        [args.seed + 101 * i for i in range(args.matches)]
+    jobs = [(args.models, opp, args.clone_model, sd, args.equity_samples, args.range_samples, args.max_spots, opts)
+            for sd in seeds for opp in args.opponent.split(",")]
     out = Path(args.out)
     with mp.get_context("spawn").Pool(args.workers) as pool, out.open("a") as f:
         for res in pool.imap_unordered(run_match, jobs):
