@@ -1016,6 +1016,10 @@ def rollout(job):
         from training.v7_rollout import V7Store
         objective = from_dict(cfg["objective"])
         store = V7Store()
+    # event tables played to one: hands dealt to two players are played by the heads-up policy
+    # for the learner's and pool seats (as the deployed bot routes them), never stored
+    hu = load_model(cfg["hu_model"]) if event6 and cfg.get("hu_model") else None
+    hu_range = RangeModel(io.BytesIO(cfg["hu_range_model"])) if hu is not None and cfg.get("hu_range_model") else None
 
     def fresh(i):
         if event6:
@@ -1085,6 +1089,14 @@ def rollout(job):
             obs.append(observe(gs, sess.bb))
         samples = int(cfg.get("equity_samples") or F.EQUITY_SAMPLES)
         eq = F.equity_batch([F.equity_request(o) for o in obs], tables(), rng, samples=samples)
+        hu_seat = [hu is not None and sess.agents[sess.hand.actor][0] in ("L", "P")
+                   and sum(1 for x in sess.hand.start_stacks if x > 0) == 2 for sess in pending]
+        hu_samples = int(cfg.get("hu_equity_samples") or samples)
+        if any(hu_seat):
+            hj = [j for j, h in enumerate(hu_seat) if h]
+            for j, e in zip(hj, F.equity_batch([F.equity_request(obs[j]) for j in hj], tables(), rng,
+                                               samples=hu_samples)):
+                eq[j] = e
         # Every policy seat gets the mean tendencies and per-seat rows from its own point of
         # view; only learner seats have a degraded view (pool seats have no entry in sess.views).
         views = [learner_view(sess.tracker, o, sess.views.get(sess.hand.actor)) for o, sess in zip(obs, pending)]
@@ -1093,7 +1105,7 @@ def rollout(job):
         readers = {}  # range model -> the decisions it reads for (the learner's: the run's model)
         for j, sess in enumerate(pending):
             kind, ref = sess.agents[sess.hand.actor]
-            model_r = range_model if kind == "L" else pool_range[ref % len(pool)]
+            model_r = hu_range if hu_seat[j] else (range_model if kind == "L" else pool_range[ref % len(pool)])
             if model_r is not None:
                 readers.setdefault(id(model_r), (model_r, []))[1].append(j)
         for model_r, users in readers.values():
@@ -1105,7 +1117,8 @@ def rollout(job):
                 cal = sess.calibrators.setdefault(sess.hand.actor, ReadCalibrator())
                 items.append((obs[j], enc[j], sess.memory.tokens, cal))
             adjust = prior_adjuster({id(obs[j]): pending[j].tracker for j in users}) if cfg.get("raise_prior") else None
-            results = read_batch(model_r, items, rng, adjust=adjust, samples=samples)
+            results = read_batch(model_r, items, rng, adjust=adjust,
+                                 samples=hu_samples if model_r is hu_range else samples)
             for j, (ranges, read) in zip(users, results):
                 if read is not None:
                     F.set_read(enc[j][1], enc[j][1][27], read)
@@ -1113,9 +1126,9 @@ def rollout(job):
         groups = {}
         for j, sess in enumerate(pending):
             kind, ref = sess.agents[sess.hand.actor]
-            groups.setdefault(("L", 0) if kind == "L" else ("P", ref), []).append(j)
+            groups.setdefault(("U", 0) if hu_seat[j] else (("L", 0) if kind == "L" else ("P", ref)), []).append(j)
         for (kind, ref), idx in groups.items():
-            model = learner if kind == "L" else pool[ref % len(pool)]
+            model = hu if kind == "U" else (learner if kind == "L" else pool[ref % len(pool)])
             if isinstance(model, QueryModel):
                 built = [query_inputs(obs[j], enc[j], eq[j], enc_opp[j]) for j in idx]
                 names = QUERY_INPUTS

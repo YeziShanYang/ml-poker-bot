@@ -136,8 +136,11 @@ class SixMaxTourney(Objective):
     kind = "tourney6"
 
     def __init__(self, final_scale=1.0, final_ref_total_bb=200.0, hu_scale=None, hu_ref_total_bb=None,
-                 coef_table=None, coef_final=None):
+                 coef_table=None, coef_final=None, carry_scale=None):
         self.final_scale, self.final_ref_total_bb = float(final_scale), float(final_ref_total_bb)
+        # With `carry_scale`, carried chips are valued by one fitted edge for the rest of the event
+        # (`training/event6.py objective`), not the final table's edge at the table's depth in big blinds.
+        self.carry_scale = None if carry_scale is None else float(carry_scale)
         self.hu = MatchWin(hu_scale, hu_ref_total_bb)
         n = len(FEATURES) + 1
         self.coef_table = np.zeros(n) if coef_table is None else np.asarray(coef_table, dtype=np.float64)
@@ -150,6 +153,8 @@ class SixMaxTourney(Objective):
 
     def carry_value(self, chips, field_chips, bb):
         """Value of carrying `chips` into the rest of a tournament of `field_chips` in all."""
+        if self.carry_scale is not None:
+            return float(win_prob(chips / max(1, field_chips), self.carry_scale))
         return self.final_win(chips / max(1, field_chips), field_chips / max(1, bb))
 
     @staticmethod
@@ -188,7 +193,7 @@ class SixMaxTourney(Objective):
         current edges, so a refit edge reaches first-round payoffs at the next refit (a fixed-
         point iteration, one step behind)."""
         new = SixMaxTourney(self.final_scale, self.final_ref_total_bb, self.hu.scale, self.hu.ref_total_bb,
-                            self.coef_table, self.coef_final)
+                            self.coef_table, self.coef_final, self.carry_scale)
         if final_samples:
             new.final_scale = _fit_scale([(st.share(seat), st.total / max(1, st.bb), y)
                                           for st, seat, y in final_samples if st.stacks[seat] > 0],
@@ -213,7 +218,8 @@ class SixMaxTourney(Objective):
     def to_dict(self):
         return {"kind": self.kind, "final_scale": self.final_scale, "final_ref_total_bb": self.final_ref_total_bb,
                 "hu_scale": self.hu.scale, "hu_ref_total_bb": self.hu.ref_total_bb,
-                "coef_table": [float(c) for c in self.coef_table], "coef_final": [float(c) for c in self.coef_final]}
+                "coef_table": [float(c) for c in self.coef_table], "coef_final": [float(c) for c in self.coef_final],
+                **({"carry_scale": self.carry_scale} if self.carry_scale is not None else {})}
 
 
 def _fit_scale(rows, ref, start, grid=np.linspace(-4.0, 12.0, 161)):

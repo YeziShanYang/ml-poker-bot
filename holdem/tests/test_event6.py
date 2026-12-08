@@ -111,6 +111,33 @@ def test_rollout_on_event_tables(tmp_path):
         assert 0.0 <= total <= count
 
 
+def test_final_tables_play_to_one_with_the_heads_up_policy(tmp_path):
+    SP._PERSISTED.clear()
+    torch.manual_seed(4)
+    learner = policy_bytes(PolicyTransformer(n_actions=7, seat_tokens=True, cand_head=True))
+    hu = policy_bytes(PolicyTransformer(n_actions=7, seat_tokens=True, cand_head=True))
+    cfg = cfg_for(tmp_path, event_pool=[TABLES[0], TABLES[2], TABLES[2]], single_share=0.3, hu_model=hu, p_self=0.5)
+    obj = from_dict(cfg["objective"])
+    rng = np.random.default_rng(0)
+    finals = [s for s in (E.Event6Session(rng, cfg, 0, i, obj) for i in range(20)) if s.tour["final"]]
+    assert finals and all(s.tour["advance"] == 1 for s in finals)
+    data, stats = SP.rollout((learner, [], 13, 400, cfg))
+    assert (data["players"] >= 3).all()  # hands dealt to two go to the heads-up policy, unstored
+    matches = [v for k, v in stats.items() if k.startswith("match:") and k.endswith(("/final", "/single_table"))]
+    assert matches and sum(v[0] for v in matches) > 0
+    for count, total, _, _ in matches:  # played to one: each match pays 0 or 1
+        assert float(total).is_integer() and 0 <= total <= count
+
+
+def test_carry_scale_values_chips_by_one_edge():
+    obj = SixMaxTourney(carry_scale=1.4)
+    assert obj.carry_value(10000, 240000, 100) == pytest.approx(obj.carry_value(10000, 240000, 2000))
+    assert 1 / 24 < obj.carry_value(10000, 240000, 100) < 0.1
+    assert from_dict(obj.to_dict()).carry_scale == pytest.approx(1.4)
+    rows = [(0.02, 0.0), (0.1, 0.0), (0.3, 1.0), (0.05, 0.0), (0.4, 1.0), (0.2, 0.0)] * 20
+    assert E.fit_carry_scale(rows) >= 0.0
+
+
 def test_value_warmup_trains_only_the_value_heads(tmp_path):
     SP._PERSISTED.clear()
     torch.manual_seed(2)

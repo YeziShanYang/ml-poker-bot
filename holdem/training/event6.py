@@ -11,10 +11,13 @@ entrants and their stacks, the starting level, the stopping count and the event'
 training table (`sample_table`) is one of those starts with the learner in a random entrant's
 place and stack, so second-round and final tables have the stacks, levels and players (the
 stronger copies reach them more often) the event produces. A share of tables are single tables
-(the 00:00 event's form): a first-round start played as a final table. Final tables stop at two,
-since the heads-up policy plays on; the tournament objective (`training/tourney.py`) values a
-table's end: carried chips by their chance of winning the event, two players left by the
-heads-up chance of winning.
+(the 00:00 event's form): a first-round start played as a final table. Final tables play to one,
+the hands dealt to two players played by the deployed heads-up policy for the learner's and pool
+seats (`selfplay.rollout` with cfg "hu_model"; those decisions are not trained on), so a final
+pays the event win itself. The tournament objective (`training/tourney.py`) values the end of
+an earlier table: carried chips by their chance of winning the event, with one edge for the rest
+of the event fitted from the replica (`objective`: the starting policy's event wins by its share
+of the event's chips after the first round).
 
 `Event6Session` is the training table (`training/v7_rollout.V7Session` with format "event6",
 used by `training/selfplay.rollout` and `training/ppo.py --event6-pool`): in a field session the
@@ -26,6 +29,8 @@ on the same stacks.
     python -I holdem/training/event6.py pool --copies holdem/training/runs/chipzen_clone6 \\
         --strong-model holdem/training/runs/copy_rl2/lam0.001/policy_00500.npz --events 400 \\
         --out holdem/training/runs/format6/tables.json
+    python -I holdem/training/event6.py objective --base holdem/training/runs/sm_v7_s1061/fit0/tourney.json \\
+        --replica holdem/training/runs/chipzen_event/v63_strong.json --out holdem/training/runs/format6/objective.json
 """
 
 import argparse
@@ -106,18 +111,20 @@ def cmd_pool(args):
 
 # ----------------------------------------------------------------------------- training tables
 
-def sample_table(rng, tables, single_share=SINGLE_SHARE):
+def sample_table(rng, tables, single_share=SINGLE_SHARE, final_to_one=False):
     """A training table: a recorded table start (dict: kind, keys, stacks, start_level, advance,
     final, field_chips), or with chance `single_share` a first-round start played as a single
-    table. Final and single tables stop at two (the heads-up policy plays on)."""
+    table. Final and single tables stop at two (the heads-up policy plays on), or with
+    `final_to_one` play to one (the rollout plays the heads-up hands with the heads-up policy)."""
+    last = 1 if final_to_one else 2
     if rng.random() < single_share:
         firsts = [x for x in tables if x["round"] == 1]
         x = firsts[int(rng.integers(len(firsts)))]
         return {"kind": "single_table", "keys": list(x["keys"]), "stacks": [START_STACK] * len(x["keys"]),
-                "start_level": 0, "advance": 2, "final": True, "field_chips": START_STACK * len(x["keys"])}
+                "start_level": 0, "advance": last, "final": True, "field_chips": START_STACK * len(x["keys"])}
     x = tables[int(rng.integers(len(tables)))]
     if x["final"]:
-        kind, advance = "final", 2
+        kind, advance = "final", last
     else:
         kind, advance = ("first_round" if x["round"] == 1 else "middle"), int(x["stop"])
     return {"kind": kind, "keys": list(x["keys"]), "stacks": [int(s) for s in x["stacks"]],
@@ -156,7 +163,8 @@ class Event6Session(V7Session):
         self.gae_lambda = float(cfg.get("gae_lambda", 0.95))
 
     def draw_episode(self, rng, cfg):
-        return sample_table(rng, cfg["event_pool"], float(cfg.get("single_share", SINGLE_SHARE)))
+        return sample_table(rng, cfg["event_pool"], float(cfg.get("single_share", SINGLE_SHARE)),
+                            final_to_one=bool(cfg.get("hu_model")))
 
     def _seat_episode(self, rng, episode, seed):
         """The learner takes a random entrant's place and stack; in a field session the other
@@ -209,6 +217,53 @@ class Event6Session(V7Session):
         self.finish_v7_hand(rng, store, {})
 
 
+# ----------------------------------------------------------------------------- objective
+
+def carry_rows(paths):
+    """(share of the event's chips after the first round, won) of the hero's advancing entries in
+    replica runs (sim/chipzen_event.py; the share from the hero's share of its table's chips)."""
+    rows = []
+    for path in paths:
+        for e in json.loads(Path(path).read_text())["events"]:
+            h = e["entrants"].get("hero")
+            if h is None or len(e["sizes"]) < 2 or not h["advanced"]:
+                continue
+            rows.append((h["r1_share"] * float(np.mean(e["sizes"])) / sum(e["sizes"]), float(h["won"])))
+    return rows
+
+
+def fit_carry_scale(rows, grid=np.linspace(0.0, 40.0, 401)):
+    """Maximum-likelihood edge k of W(s) = (1 - exp(-k s)) / (1 - exp(-k)) for (share, won) rows."""
+    from training.objective import win_prob
+    s = np.array([r[0] for r in rows])
+    y = np.array([r[1] for r in rows])
+    best, best_ll = 0.0, -np.inf
+    for k in grid:
+        p = np.clip(win_prob(s, k), 1e-6, 1 - 1e-6)
+        ll = float((y * np.log(p) + (1 - y) * np.log(1 - p)).sum())
+        if ll > best_ll:
+            best, best_ll = float(k), ll
+    return best
+
+
+def cmd_objective(args):
+    """The training objective: `--base`'s final-table edge and corrections, carried chips valued
+    by the edge fitted on the replica runs, the first-round corrections reset (fitted to the old
+    value of chips; they only shape rewards)."""
+    from training.tourney import SixMaxTourney
+    base = json.loads(Path(args.base).read_text())
+    rows = carry_rows(args.replica)
+    k = fit_carry_scale(rows)
+    obj = SixMaxTourney(**{**{key: v for key, v in base.items() if key != "kind"}, "carry_scale": k,
+                           "coef_table": [0.0] * len(base["coef_table"])})
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.out).write_text(json.dumps(obj.to_dict(), indent=1))
+    s = np.array([r[0] for r in rows])
+    print(f"carry edge {k:.2f} from {len(rows)} advancing entries (mean share {s.mean():.3f}, "
+          f"won {np.mean([r[1] for r in rows]):.3f}); value of 1/24 of the chips "
+          f"{obj.carry_value(1, 24, 1):.3f} -> {args.out}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -220,8 +275,12 @@ def main():
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--seed", type=int, default=9100)
     p.add_argument("--out", required=True)
+    o = sub.add_parser("objective", help="the training objective with carried chips valued from replica runs")
+    o.add_argument("--base", required=True, help="a tourney.json (training/tourney.py fit)")
+    o.add_argument("--replica", nargs="+", required=True, help="replica runs with the starting policy as the hero")
+    o.add_argument("--out", required=True)
     args = ap.parse_args()
-    {"pool": cmd_pool}[args.cmd](args)
+    {"pool": cmd_pool, "objective": cmd_objective}[args.cmd](args)
 
 
 if __name__ == "__main__":

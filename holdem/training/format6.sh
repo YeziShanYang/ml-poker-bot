@@ -1,10 +1,11 @@
 #!/bin/bash
 # 6-max trained for the daily event's format (training/event6.py): PPO (training/ppo.py) from the
 # deployed 6-max policy, on the event's tables (first-round tables that stop at three, later rounds
-# with carried stacks and the blind level reached, final tables played down to two, and a share of
-# single tables), rewarded by the tournament objective (training/tourney.py), with 6-max copies of
-# the event's field in the other seats. Then the event replica (sim/chipzen_event.py) scores
-# checkpoints against the starting policy on the same events:
+# with carried stacks and the blind level reached, final tables played to one with the deployed
+# heads-up policy from two players, and a share of single tables), rewarded by the tournament
+# objective (training/tourney.py; carried chips valued from the replica, event6.py objective), with
+# 6-max copies of the event's field in the other seats. Then the event replica (sim/chipzen_event.py)
+# scores checkpoints against the starting policy on the same events:
 #
 #   held out: the copies fitted on the other half of each bot's recorded matches (COPIES_EVAL),
 #             without the fine-tuned copies; the starting policy and each checkpoint;
@@ -28,11 +29,12 @@ COPIES_TRAIN=${COPIES_TRAIN:-$C/copy6_halfA.npz}
 COPIES_EVAL=${COPIES_EVAL:-copy6_halfB.npz}  # file name in $C
 COPIES_ALL=${COPIES_ALL:-copy6_all.npz}
 STRONG=${STRONG:-$RUNS/copy_rl2/lam0.001/policy_00500.npz}
-OBJECTIVE=${OBJECTIVE:-$RUNS/sm_v7_s1061/fit0/tourney.json}
+OBJECTIVE=${OBJECTIVE:-$RUNS/format6/objective.json}  # training/event6.py objective
 BASE_STRONG=${BASE_STRONG:-$RUNS/chipzen_event/v63_strong.json}
 SAMPLES=${SAMPLES:-2000}             # learner decisions per worker per iteration
 TABLES=${TABLES:-$(( (SAMPLES + 39) / 40 ))}
 LR=${LR:-5e-5}
+LR_END=${LR_END:-$LR}
 P_SELF=${P_SELF:-0.05}
 P_POOL=${P_POOL:-0.15}               # the rest of the sessions are field tables (copies)
 WARMUP=${WARMUP:-10}
@@ -58,10 +60,11 @@ if [ ! -f "$OUT/policy.done" ]; then
     if [ "$left" -gt 300 ]; then
         common=(--out "$OUT/policy" --n-actions 7 --privileged-critic --seat-tokens --cand-head
                 --range-model "$BASE/range.npz" --event6-pool "$POOL" --copies6 "$COPIES_TRAIN" --copies6-strong "$STRONG"
-                --objective "$OBJECTIVE" --tables "$TABLES" --p-self "$P_SELF" --p-pool "$P_POOL" --p-heads-up 0
+                --objective "$OBJECTIVE" --hu-models "$BASE/hu" --tables "$TABLES" --p-self "$P_SELF" --p-pool "$P_POOL"
+                --p-heads-up 0
                 --tilt --tilt-extreme 0.25 --tendency-dropout 0.2 --tendency-noise 0.2 --persist-sessions
                 --pool-anchors "$BASE/policy.npz@$BASE/range.npz" --pool-size 20 --snapshot 5
-                --workers "$WORKERS" --samples "$SAMPLES" --lr "$LR" --lr-end "$LR" --entropy-start 0.008
+                --workers "$WORKERS" --samples "$SAMPLES" --lr "$LR" --lr-end "$LR_END" --entropy-start 0.008
                 --entropy-target "$ENTROPY_TARGET" --value-warmup "$WARMUP" --iters 100000
                 --torch-threads "$TORCH_THREADS" --seed "$SEED" --time-limit-s "$left")
         if [ -f "$OUT/policy/checkpoint.pt" ]; then

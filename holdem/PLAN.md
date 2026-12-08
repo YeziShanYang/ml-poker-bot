@@ -244,7 +244,17 @@ Training setup
   strongest bot's copy finishes above it, still short of the real records.
 - [ ] Six-max trained for the daily event's format: first-round tables that stop at three with
   chips carried, rising blinds, a final to one (`training/tourney.py`), with the copies,
-  including the fine-tuned five, in the seats alongside self-play.
+  including the fine-tuned five, in the seats alongside self-play. Built as a fine-tune of the
+  deployed 6-max policy with the trainer it came from (`training/ppo.py --event6-pool`): only
+  the tables and the reward change, so training starts at the deployed strength; the v7
+  network would start from a lossy distillation and trained far more slowly. Tables are
+  starts recorded from the event replica (`training/event6.py`) with the learner in a random
+  entrant's place; copies take the other seats, past versions or the learner a fifth of the
+  sessions; final tables play to one, the deployed heads-up policy taking over at two players.
+  Carried chips are valued by one edge fitted on the replica: the objective's own edge, scaled
+  by the chips in play, valued any carried stack far above its chance of winning the event.
+  Training uses copies fitted on half of each bot's recorded matches; checkpoints are judged in
+  the replica on the other half's copies, then on the training field.
 - [ ] All-in rule retest. Training with the all-in offered only near the largest regular size
   or at short stacks halved all-ins without hurting results, but the run it was tested in lost
   to v3 for other reasons. Retest inside a run that does not degrade.

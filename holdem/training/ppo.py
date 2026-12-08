@@ -253,6 +253,9 @@ def add_rollout_args(ap):
                     help="with --event6-pool: share of single tables (first-round starts played to two)")
     ap.add_argument("--copy-mix-pool", type=float, default=0.0,
                     help="with --event6-pool: chance each copy seat of a field session is a pool policy instead")
+    ap.add_argument("--hu-models", default=None,
+                    help="with --event6-pool: a heads-up models folder (policy.npz, range.npz, config.json); final "
+                         "and single tables then play to one, their heads-up hands played by this policy")
 
 
 def draw_pool(rng, pool, anchors, anchor_picks, n=4):
@@ -369,6 +372,12 @@ def event6_cfg(args):
                         "objective": json.loads(Path(args.objective).read_text()),
                         "single_share": args.single_share, "copy_mix_pool": args.copy_mix_pool,
                         "cross_hand": True, "p_heads_up": 0.0}
+        hu = Path(args.hu_models) if getattr(args, "hu_models", None) else None
+        if hu is not None:
+            conf = json.loads((hu / "config.json").read_text()) if (hu / "config.json").exists() else {}
+            args._event6.update(hu_model=(hu / "policy.npz").read_bytes(),
+                                hu_range_model=(hu / "range.npz").read_bytes() if (hu / "range.npz").exists() else None,
+                                hu_equity_samples=conf.get("equity_samples"))
     return args._event6
 
 
