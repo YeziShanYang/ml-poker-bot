@@ -5,17 +5,21 @@ Behaviour cloning (`training/chipzen_clone6.py`) copies how often a recorded bot
 action, not how well it chooses, so in the event replica (`sim/chipzen_event.py`) the copies of
 the strongest real bots finish far below their real records. This fine-tunes those copies with
 PPO on the replica's events while a KL penalty keeps each near its cloned policy (piKL-style
-regularized RL). Per event and fine-tuned bot the objective is
+regularized RL). At every decision s of a fine-tuned bot the policy maximizes
 
-    P(win the event) - lam * E[ sum over its decisions of KL(pi || pi_clone) ].
+    E_pi[ P(win the event) | s, a ] - lam * KL(pi(.|s) || pi_clone(.|s)),
+
+so pi(a|s) is proportional to pi_clone(a|s) * exp(Q(s, a) / lam): lam is the gain in event wins
+that buys one nat of drift at one decision. The KL is a term of the policy loss at each visited
+decision, not a reward. As a reward it would add up over the decisions left in the event, and a
+copy could lower its total penalty by making fewer decisions: shoving and busting out early.
+Charged per decision in the loss, the price of drift does not depend on how long the bot lasts.
 
 The event win is shaped per hand by the change in the bot's share of the event's chips: every
 chip ends at the final table, so the share is 1 for the winner and 0 for everyone else at the
 end, and the shaped rewards of an event add up to the win minus the starting share (a potential,
-so the best policy is unchanged). The KL enters the reward as a per-decision cost, as in RL
-fine-tuning of language models against a reference model, so the advantage weighs a change
-against the drift it causes later in the event. With equal skill the share is also the chance of
-winning a winner-take-all event, so the potential prices chips at their chip value.
+so the best policy is unchanged). With equal skill the share is also the chance of winning a
+winner-take-all event, so the potential prices chips at their chip value.
 
 One network serves all the fine-tuned bots (their own vectors, a shared trunk), started from the
 copy network; the other copies keep the original network. The fine-tuned bots play every
@@ -115,7 +119,8 @@ def cmd_select(args):
 class LearnerBot6(CloneBot6):
     """A copy playing the network being trained. Records every decision: its inputs, the legal
     classes, the class played and its probability, the KL from the cloned policy at this
-    decision, and value-only inputs about the table and the event."""
+    decision, value-only inputs about the table and the event, and the cloned policy's log
+    probabilities (for the KL term of the loss)."""
 
     def __init__(self, model, clone, key, seed, sink, context):
         super().__init__(model, key, seed)
@@ -136,17 +141,19 @@ class LearnerBot6(CloneBot6):
         p = masked_probs(self.model.logits(num[None], [cls], hist[None], [self.bot])[0], mask)
         q = masked_probs(self.clone.logits(num[None], [cls], hist[None], [self.clone_bot])[0], mask)
         c = int(self.rng.choice(N_CLASSES, p=p))
-        kl = float(np.sum(np.where(p > 0, p * (np.log(np.maximum(p, 1e-12)) - np.log(np.maximum(q, 1e-12))), 0.0)))
+        logq = np.log(np.maximum(q, 1e-12)).astype(np.float32)
+        kl = float(np.sum(np.where(p > 0, p * (np.log(np.maximum(p, 1e-12)) - logq), 0.0)))
         self.sink.append((self.context["round"], self.hand_number, num, cls, hist, self.bot, mask, c,
-                          math.log(max(p[c], 1e-12)), kl, self.extra(o)))
+                          math.log(max(p[c], 1e-12)), kl, self.extra(o), logq))
         return self.action(o, c)
 
 
-def assemble(decisions, hand_rewards, lam):
+def assemble(decisions, hand_rewards):
     """One fine-tuned bot's transitions in one event. `decisions`: `LearnerBot6` records in play
     order; `hand_rewards`: (round, hand, change in the event-chip share). A hand's reward goes to
     the bot's last decision at or before that hand (hands before its first decision are
-    dropped); each decision then pays `lam` times its KL. The last decision ends the episode."""
+    dropped). The reward is the task alone; the KL to the cloned policy is kept for the loss
+    and the log. The last decision ends the episode."""
     n = len(decisions)
     order = [(d[0], d[1]) for d in decisions]
     task = np.zeros(n, dtype=np.float32)
@@ -165,7 +172,8 @@ def assemble(decisions, hand_rewards, lam):
             "act": np.array([d[7] for d in decisions], dtype=np.int64),
             "logp": np.array([d[8] for d in decisions], dtype=np.float32),
             "kl": kl, "extra": np.array([d[10] for d in decisions], dtype=np.float32),
-            "task": task, "reward": task - lam * kl, "done": done}
+            "logq": np.stack([d[11] for d in decisions]).astype(np.float32),
+            "task": task, "reward": task, "done": done}
 
 
 _LEARNER = {}
@@ -211,7 +219,7 @@ def rollout(job):
     event = {"seed": job["seed"], "spec": None, "model": job["model"], "attendance": job["attendance"],
              "structures": job["structures"], "fixed": list(job["strong"]), "names": job["names"], "format": "event"}
     ev = EV.run_event(event, make_bots, after_table)
-    trans = {k: assemble(sinks[k], rewards[k], job["lam"]) for k in job["strong"] if sinks[k]}
+    trans = {k: assemble(sinks[k], rewards[k]) for k in job["strong"] if sinks[k]}
     return {"seed": job["seed"], "version": job["version"], "entrants": ev["entrants"], "sizes": ev["sizes"],
             "trans": trans, "style": {k: dict(v) for k, v in style.items()}, "seconds": round(time.time() - t0, 1)}
 
@@ -270,7 +278,10 @@ def concat(batches):
 
 
 def ppo_update(policy, value, opt_pi, opt_v, batch, mean, std, args):
-    """One PPO update on `batch` (concatenated `assemble` outputs, episodes contiguous)."""
+    """One PPO update on `batch` (concatenated `assemble` outputs, episodes contiguous). The
+    policy loss is the clipped surrogate plus `args.lam` times the exact KL from the cloned
+    policy at each decision, both divided by the advantages' spread (the surrogate uses
+    normalized advantages), so `lam` stays in event wins per nat."""
     import torch
     T = lambda x, dt=torch.float32: torch.as_tensor(x, dtype=dt)  # noqa: E731
     num = T((batch["num"] - mean) / std)
@@ -279,10 +290,13 @@ def ppo_update(policy, value, opt_pi, opt_v, batch, mean, std, args):
     cls, bot, act = T(batch["cls"], torch.long), T(batch["bot"], torch.long), T(batch["act"], torch.long)
     mask = T(batch["mask"], torch.bool)
     logp_old = T(batch["logp"])
+    logq = T(batch["logq"])
     with torch.no_grad():
         v_old = value(vin).squeeze(1).numpy()
     adv, ret = gae(batch["reward"], v_old, batch["done"], args.gae)
-    adv_t = T((adv - adv.mean()) / (adv.std() + 1e-8))
+    scale = float(adv.std()) + 1e-8
+    adv_t = T((adv - adv.mean()) / scale)
+    kl_coef = args.lam / scale
     ret_t = T(ret)
     n = len(act)
     stats = defaultdict(list)
@@ -298,7 +312,10 @@ def ppo_update(policy, value, opt_pi, opt_v, batch, mean, std, args):
             logp = logp_all.gather(1, act[rows][:, None]).squeeze(1)
             ratio = torch.exp(logp - logp_old[rows])
             a = adv_t[rows]
-            loss_pi = -torch.min(ratio * a, torch.clamp(ratio, 1 - args.clip, 1 + args.clip) * a).mean()
+            surrogate = -torch.min(ratio * a, torch.clamp(ratio, 1 - args.clip, 1 + args.clip) * a).mean()
+            p_all = torch.exp(logp_all)
+            kl_clone = torch.where(mask[rows], p_all * (logp_all - logq[rows]), torch.zeros_like(p_all)).sum(1).mean()
+            loss_pi = surrogate + kl_coef * kl_clone
             opt_pi.zero_grad()
             loss_pi.backward()
             torch.nn.utils.clip_grad_norm_(policy.parameters(), 1.0)
@@ -314,6 +331,7 @@ def ppo_update(policy, value, opt_pi, opt_v, batch, mean, std, args):
                 p = torch.exp(logp_all)
                 ent = -(torch.where(mask[rows], p * logp_all, torch.zeros_like(p))).sum(1).mean().item()
             stats["approx_kl"].append(approx)
+            stats["kl_loss"].append(kl_clone.item())
             stats["clip"].append(((ratio - 1).abs() > args.clip).float().mean().item())
             stats["loss_v"].append(loss_v.item())
             stats["entropy"].append(ent)
@@ -322,7 +340,7 @@ def ppo_update(policy, value, opt_pi, opt_v, batch, mean, std, args):
                 break
         if stop:
             break
-    return {k: float(np.mean(v)) for k, v in stats.items()}
+    return dict({k: float(np.mean(v)) for k, v in stats.items()}, adv_scale=scale)
 
 
 # ----------------------------------------------------------------------------- training
@@ -402,7 +420,7 @@ def cmd_train(args):
             while len(pending) < 2 * args.workers:
                 job = {"seed": seed_next, "model": model_path, "learner": learner_path, "version": it,
                        "strong": strong, "attendance": attendance, "structures": field["first_round_tables"],
-                       "names": names, "lam": args.lam}
+                       "names": names}
                 pending.append(pool.apply_async(rollout, (job,)))
                 seed_next += 1
             ready = [p for p in pending if p.ready()]
@@ -522,7 +540,7 @@ def main():
     t.add_argument("--model", default="copy6_all.npz")
     t.add_argument("--strong", required=True, help="strong.json from select")
     t.add_argument("--out", required=True)
-    t.add_argument("--lam", type=float, required=True, help="KL cost per nat, in event wins")
+    t.add_argument("--lam", type=float, required=True, help="KL cost per nat at one decision, in event wins")
     t.add_argument("--workers", type=int, default=8)
     t.add_argument("--events-per-iter", type=int, default=32)
     t.add_argument("--iters", type=int, default=10 ** 9)

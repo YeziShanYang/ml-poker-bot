@@ -34,14 +34,16 @@ def test_select_strong():
 def test_assemble_attaches_hand_rewards_and_kl():
     def dec(rnd, hand, kl):
         return (rnd, hand, np.zeros(3, np.float32), 0, np.zeros((2, 2), np.float32), 1, np.ones(10, bool), 1, -0.5,
-                kl, [0.0] * R.N_EXTRA)
+                kl, [0.0] * R.N_EXTRA, np.full(R.N_CLASSES, -1.0, np.float32))
     decisions = [dec(1, 1, 0.1), dec(1, 1, 0.0), dec(1, 3, 0.2), dec(2, 2, 0.0)]
     rewards = [(1, 0, 9.0),           # before the first decision: dropped
                (1, 1, 0.5), (1, 2, -0.25), (1, 3, 0.1), (1, 4, 0.05),
                (2, 1, 0.3), (2, 2, 0.2), (2, 5, -0.4)]
-    t = R.assemble(decisions, rewards, lam=0.5)
+    t = R.assemble(decisions, rewards)
     assert np.allclose(t["task"], [0.0, 0.25, 0.45, -0.2])
-    assert np.allclose(t["reward"], t["task"] - 0.5 * np.array([0.1, 0.0, 0.2, 0.0]))
+    # the KL is not a reward: a penalty summed over the decisions left would pay a copy to bust out early
+    assert np.allclose(t["reward"], t["task"])
+    assert np.allclose(t["kl"], [0.1, 0.0, 0.2, 0.0]) and t["logq"].shape == (4, R.N_CLASSES)
     assert t["done"].tolist() == [False, False, False, True]
 
 
@@ -81,21 +83,65 @@ def test_rollout_and_one_update(tmp_path):
     torch = pytest.importorskip("torch")
     path = str(random_model(tmp_path / "c.npz", bots=("a", "b", "c")))
     job = {"seed": 4, "model": path, "learner": path, "version": 0, "strong": ["a", "b"],
-           "attendance": {k: 1 for k in "abcdefgh"}, "structures": {"2:4,4": 1}, "names": {}, "lam": 0.01}
+           "attendance": {k: 1 for k in "abcdefgh"}, "structures": {"2:4,4": 1}, "names": {}}
     r = R.rollout(job)
     assert set(r["trans"]) == {"a", "b"}
     for k, tr in r["trans"].items():
         n = len(tr["act"])
         assert n > 0 and tr["num"].shape[0] == n and tr["mask"][np.arange(n), tr["act"]].all()
         assert np.allclose(tr["kl"], 0.0, atol=1e-6)  # the learner is the clone
+        assert np.allclose(tr["logq"][np.arange(n), tr["act"]], tr["logp"], atol=1e-5)
         won = r["entrants"][k]["won"]
         assert tr["task"].sum() <= 1.0 + 1e-6 and (tr["task"].sum() > 0) == won
         assert r["style"][k]["vpip"][1] > 0
     net, mean, std, _meta = R.policy_from_npz(path)
     value = R.value_net(len(mean), net.hist.in_features)
-    args = SimpleNamespace(gae=0.95, ppo_epochs=1, batch=64, clip=0.2, target_kl=10.0)
+    args = SimpleNamespace(gae=0.95, ppo_epochs=1, batch=64, clip=0.2, target_kl=10.0, lam=0.01)
     stats = R.ppo_update(net, value, torch.optim.Adam(net.parameters(), 1e-3), torch.optim.Adam(value.parameters(), 1e-3),
                          R.concat(list(r["trans"].values())), mean, std, args)
     assert all(np.isfinite(v) for v in stats.values())
     summ = R.window_summary([r], ["a", "b"])
     assert summ["a"]["events"] == 1
+
+
+def test_kl_term_pulls_toward_the_clone(tmp_path):
+    """With the task reward zero, the update lowers the KL from the cloned policy, and a larger
+    lam lowers it more."""
+    torch = pytest.importorskip("torch")
+    path = str(random_model(tmp_path / "c.npz", bots=("a", "b", "c")))
+    job = {"seed": 5, "model": path, "learner": path, "version": 0, "strong": ["a", "b"],
+           "attendance": {k: 1 for k in "abcdefgh"}, "structures": {"2:4,4": 1}, "names": {}}
+    batch = R.concat(list(R.rollout(job)["trans"].values()))
+    batch["reward"] = np.zeros_like(batch["reward"])
+
+    def kl_after(lam):
+        torch.manual_seed(0)
+        net, mean, std, _meta = R.policy_from_npz(path)
+        with torch.no_grad():
+            for prm in net.parameters():
+                prm.add_(0.3 * torch.randn_like(prm))  # the learner drifted away from the clone
+
+        def kl():
+            with torch.no_grad():
+                lg = net(torch.as_tensor((batch["num"] - mean) / std), torch.as_tensor(batch["cls"]),
+                         torch.as_tensor(batch["hist"]), torch.as_tensor(batch["bot"]))
+                lp = torch.log_softmax(lg.masked_fill(~torch.as_tensor(batch["mask"]), -1e9), 1)
+                p = torch.exp(lp)
+                return float(torch.where(torch.as_tensor(batch["mask"]), p * (lp - torch.as_tensor(batch["logq"])),
+                                         torch.zeros_like(p)).sum(1).mean())
+        before = kl()
+        with torch.no_grad():  # the decisions as the drifted learner would have played them
+            lg = net(torch.as_tensor((batch["num"] - mean) / std), torch.as_tensor(batch["cls"]),
+                     torch.as_tensor(batch["hist"]), torch.as_tensor(batch["bot"]))
+            lp = torch.log_softmax(lg.masked_fill(~torch.as_tensor(batch["mask"]), -1e9), 1)
+            b = dict(batch, logp=lp.gather(1, torch.as_tensor(batch["act"])[:, None]).squeeze(1).numpy())
+        value = R.value_net(len(mean), net.hist.in_features)
+        args = SimpleNamespace(gae=0.95, ppo_epochs=4, batch=64, clip=0.2, target_kl=10.0, lam=lam)
+        R.ppo_update(net, value, torch.optim.Adam(net.parameters(), 1e-3), torch.optim.Adam(value.parameters(), 0.0),
+                     b, mean, std, args)
+        return before, kl()
+
+    before, small = kl_after(1e-4)
+    _, large = kl_after(1.0)
+    assert before > 0.05
+    assert large < before and large < small

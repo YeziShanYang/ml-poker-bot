@@ -1,7 +1,8 @@
 #!/bin/bash
 # Fine-tune the strongest 6-max copies (training/copy_rl.py) at several KL costs in parallel, then
-# score each arm in the event replica (sim/chipzen_event.py) at two earlier checkpoints and its
-# final policy, on the same event seeds as the unchanged copies, and write summary.txt.
+# score each arm in the event replica (sim/chipzen_event.py) at checkpoints about 1/6, 1/3 and 2/3
+# of the way through training and at its final policy, on the same event seeds as the unchanged
+# copies, and write summary.txt.
 #
 # Env: OUT (run folder holding strong.json), COPIES (copies run folder), TRAIN_END (Unix time to
 # stop training), CPUS (default 32), LAMS (default "0.003 0.01 0.03"), EVENTS (replica events per
@@ -40,7 +41,7 @@ replica "$OUT/base_eval.json"
 for LAM in $LAMS; do
     A=$OUT/lam$LAM
     [ -f "$A/final.npz" ] || continue
-    picks=$($PY -I -c "import glob, sys; f = sorted(glob.glob(sys.argv[1] + '/policy_*.npz')); n = len(f); print(' '.join(f[i] for i in sorted({n // 3, 2 * n // 3}) if n))" "$A")
+    picks=$($PY -I -c "import glob, sys; f = sorted(glob.glob(sys.argv[1] + '/policy_*.npz')); n = len(f); print(' '.join(f[i] for i in sorted({n // 6, n // 3, 2 * n // 3}) if n))" "$A")
     for f in $picks "$A/final.npz"; do
         replica "$A/eval_$(basename "$f" .npz).json" "$f"
     done
