@@ -233,9 +233,13 @@ Training setup
   real bot, and v6 wins far more often than its live record. Adding in-match opponent
   statistics and equity against a likely range as copy inputs improved the fit a little but
   not the strength: the copies still win far fewer showdowns than the real bots. The replica
-  is fit for paired comparisons only. Cloning copies how often a bot acts, not its edge. One
-  option is fine-tuning each copy with reinforcement learning while a penalty keeps it close
-  to the cloned policy, with the penalty set so its replica results match the real ones.
+  is fit for paired comparisons only. Cloning copies how often a bot acts, not its edge.
+  Fine-tuning the strongest copies with reinforcement learning while a KL penalty keeps them
+  close to the cloned policy (`training/copy_rl.py`): the first run charged the KL as a
+  reward per decision, which pays a copy to bust out early, and every penalty turned the
+  copies into shove bots. The KL is now a per-decision term of the loss; a short trial kept
+  the copies' style and decision counts. Next: the full run, with the penalty chosen so the
+  replica results match the real ones.
 - [ ] All-in rule retest. Training with the all-in offered only near the largest regular size
   or at short stacks halved all-ins without hurting results, but the run it was tested in lost
   to v3 for other reasons. Retest inside a run that does not degrade.
