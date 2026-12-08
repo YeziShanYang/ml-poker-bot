@@ -68,8 +68,12 @@ def to_device(data, device, names):
     return out
 
 
-def ppo_update(model, opt, data, args, entropy_coef):
-    """Clipped-PPO epochs over `data`.
+VALUE_PARAMS = ("val.", "pval_")  # the value heads (with --value-warmup only these train)
+
+
+def ppo_update(model, opt, data, args, entropy_coef, value_only=False):
+    """Clipped-PPO epochs over `data`. With `value_only` only the value heads learn (the policy
+    and the shared layers keep their weights), for a critic meeting a new reward.
 
     Each minibatch is sorted by action-history length and split into
     `args.micro_batches` parts. The model pads a batch to its longest history, so
@@ -112,7 +116,10 @@ def ppo_update(model, opt, data, args, entropy_coef):
                 p = logp_all.exp()
                 ent = -(p * logp_all).masked_fill(~data["mask"][i], 0.0).sum(-1).mean()
                 value_loss = vl if pvl is None else vl + pvl  # the privileged head is detached
-                ((pl + args.vf * value_loss - entropy_coef * ent) * w).backward()
+                if value_only:
+                    (args.vf * value_loss * w).backward()
+                else:
+                    ((pl + args.vf * value_loss - entropy_coef * ent) * w).backward()
                 with torch.no_grad():
                     step["pl"] += w * pl.item()
                     step["vl"] += w * vl.item()
@@ -121,14 +128,18 @@ def ppo_update(model, opt, data, args, entropy_coef):
                     step["ent"] += w * ent.item()
                     step["kl"] += w * (data["logp"][i] - logp).mean().item()
                     step["clip"] += w * ((ratio - 1).abs() > args.clip).float().mean().item()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
+            if value_only:
+                for name, prm in model.named_parameters():
+                    if not name.startswith(VALUE_PARAMS):
+                        prm.grad = None
+            torch.nn.utils.clip_grad_norm_([q for q in model.parameters() if q.grad is not None], args.grad_clip)
             opt.step()
             for key, v in step.items():
                 stats[key] = stats.get(key, 0.0) + v
             stats["steps"] += 1
             epoch_kl += step["kl"]
             batches += 1
-        if epoch_kl / max(1, batches) > args.target_kl:
+        if not value_only and epoch_kl / max(1, batches) > args.target_kl:
             break
     k = max(1, stats.pop("steps"))
     return {key: v / k for key, v in stats.items()}
@@ -230,6 +241,18 @@ def add_rollout_args(ap):
     ap.add_argument("--clone-model", default=None,
                     help="copy network (training/chipzen_clone.py) for clone:<bot key> agent bots "
                          "(sets $CLONE_MODEL for the workers)")
+    ap.add_argument("--event6-pool", default=None,
+                    help="table starts of the daily 6-max event (training/event6.py pool): every session is "
+                         "one of its tables, rewarded by --objective, with 6-max copies in the field seats")
+    ap.add_argument("--copies6", default=None, help="with --event6-pool: the 6-max copy network for field seats")
+    ap.add_argument("--copies6-strong", default=None,
+                    help="with --event6-pool: fine-tuned copies (training/copy_rl.py) for the keys in their meta")
+    ap.add_argument("--objective", default=None,
+                    help="with --event6-pool: the tournament objective (training/tourney.py fit's tourney.json)")
+    ap.add_argument("--single-share", type=float, default=0.15,
+                    help="with --event6-pool: share of single tables (first-round starts played to two)")
+    ap.add_argument("--copy-mix-pool", type=float, default=0.0,
+                    help="with --event6-pool: chance each copy seat of a field session is a pool policy instead")
 
 
 def draw_pool(rng, pool, anchors, anchor_picks, n=4):
@@ -328,7 +351,25 @@ def rollout_cfg(args, range_bytes=None, phh_bytes=None, field_weights=None, pop_
             "style_share": args.style_share, "end_at_heads_up": args.end_at_heads_up,
             "reward_unit": getattr(args, "reward_unit", "bb"), "cross_hand": getattr(args, "cross_hand", False),
             "equity_samples": getattr(args, "equity_samples", 0) or None,
-            "raise_prior": getattr(args, "raise_prior", False)}
+            "raise_prior": getattr(args, "raise_prior", False), **event6_cfg(args)}
+
+
+def event6_cfg(args):
+    """The rollout config of --event6-pool (empty without it): event tables, copies, objective."""
+    path = getattr(args, "event6_pool", None)
+    if not path:
+        return {}
+    if getattr(args, "_event6", None) is None:
+        if not (args.copies6 and args.objective):
+            raise SystemExit("--event6-pool needs --copies6 and --objective")
+        tables = json.loads(Path(path).read_text())["tables"]
+        args._event6 = {"format": "event6", "event_pool": tables,
+                        "copies6": str(Path(args.copies6).resolve()),
+                        "copies6_strong": str(Path(args.copies6_strong).resolve()) if args.copies6_strong else None,
+                        "objective": json.loads(Path(args.objective).read_text()),
+                        "single_share": args.single_share, "copy_mix_pool": args.copy_mix_pool,
+                        "cross_hand": True, "p_heads_up": 0.0}
+    return args._event6
 
 
 def check_clone_bots(agent_bots, clone_model=None):
@@ -448,6 +489,9 @@ def main():
     ap.add_argument("--adaptive-min-hands", type=float, default=2000.0,
                     help="with --adaptive-bots: a bot's weight fades only once its decayed hand count "
                          "reaches this many hands")
+    ap.add_argument("--value-warmup", type=int, default=0,
+                    help="the first N iterations of a run train only the value heads (a critic meeting a new "
+                         "reward, e.g. --event6-pool's objective, before its advantages steer the policy)")
     ap.add_argument("--time-limit-s", type=float, default=None,
                     help="stop after the iteration that passes this many seconds; saves checkpoint.pt on exit")
     ap.add_argument("--seed", type=int, default=2026)
@@ -591,7 +635,9 @@ def main():
             for group in opt.param_groups:
                 group["lr"] = lr
             model.train()
-            stats = ppo_update(model, opt, to_device(data, device, input_names(model)), args, entropy_coef)
+            value_only = it < args.value_warmup
+            stats = ppo_update(model, opt, to_device(data, device, input_names(model)), args, entropy_coef,
+                               value_only=value_only)
             if args.ema > 0:
                 with torch.no_grad():
                     for k, v in model.state_dict().items():
@@ -602,7 +648,7 @@ def main():
             record = {
                 "iter": it, "samples": int(len(data["act"])),
                 "rollout_s": round(t1 - t0, 1), "learn_s": round(t2 - t1, 1),
-                "entropy_coef": round(entropy_coef, 4), "lr": lr,
+                "entropy_coef": round(entropy_coef, 4), "lr": lr, **({"value_only": True} if value_only else {}),
                 **{k: round(v, 4) for k, v in stats.items()},
                 "value_mean_bb": round(float(data["ret"].mean()) * REWARD_SCALE, 3),
                 "adv_std": round(float(data["adv"].std()), 4),  # before normalization

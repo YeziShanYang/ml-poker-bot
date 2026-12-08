@@ -100,9 +100,9 @@ class V7Session(Session):
     tournament table (module notes)."""
 
     def __init__(self, rng, cfg, n_pool, seed, objective):
-        self.six = cfg.get("format", "hu") == "6max"
+        self.six = cfg.get("format", "hu") in ("6max", "event6")
         if self.six:
-            episode = tourney.sample_episode(rng, cfg.get("finals_pool"))
+            episode = self.draw_episode(rng, cfg)
             cfg = {**cfg, "p_heads_up": 0.0, "p_six": 1.0, "freezeout": 1.0, "end_at_heads_up": False}
         super().__init__(rng, cfg, n_pool, seed)
         self.objective = objective
@@ -114,6 +114,10 @@ class V7Session(Session):
         self.tour = {"advance": 1, "final": True}
         if self.six:
             self._seat_episode(rng, episode, seed)
+
+    def draw_episode(self, rng, cfg):
+        """The table this session plays (`tourney.sample_episode`; subclasses draw others)."""
+        return tourney.sample_episode(rng, cfg.get("finals_pool"))
 
     def _seat_episode(self, rng, episode, seed):
         """Put the episode's players in the six seats (learner seats first), the rest empty."""

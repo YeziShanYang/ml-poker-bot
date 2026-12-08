@@ -1008,9 +1008,20 @@ def rollout(job):
     sessions = []
     cf_models = (CounterfactualModels(learner, pool, pool_range, range_model, np.random.default_rng([seed, 11]))
                  if cfg.get("record_counterfactual") else None)
+    event6 = cfg.get("format") == "event6"  # the daily event's tables and objective (training/event6.py)
+    if event6:
+        from training import tourney  # noqa: F401  (registers the 6-max objective)
+        from training.event6 import Event6Session
+        from training.objective import from_dict
+        from training.v7_rollout import V7Store
+        objective = from_dict(cfg["objective"])
+        store = V7Store()
 
     def fresh(i):
-        sess = Session(rng, cfg, len(pool), seed * 1000 + i)
+        if event6:
+            sess = Event6Session(rng, cfg, len(pool), seed * 1000 + i, objective)
+        else:
+            sess = Session(rng, cfg, len(pool), seed * 1000 + i)
         sess.start_hand(rng)
         return sess
 
