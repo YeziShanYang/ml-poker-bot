@@ -9,9 +9,8 @@
 #
 #   held out: the copies fitted on the other half of each bot's recorded matches (COPIES_EVAL),
 #             without the fine-tuned copies; the starting policy and each checkpoint;
-#   training field: the checkpoint that wins most often on the held-out field, on the copies fitted
-#             on all matches with the fine-tuned copies (COPIES_ALL + STRONG), paired with
-#             BASE_STRONG (the starting policy's run on the same seeds).
+#   training field: the starting policy and the checkpoint that wins most often on the held-out
+#             field, on the copies fitted on all matches with the fine-tuned copies (COPIES_ALL + STRONG).
 #
 # Stages write their output (or OUT/<stage>.done), so a rerun resumes. Run from the repository root.
 set -euo pipefail
@@ -30,7 +29,6 @@ COPIES_EVAL=${COPIES_EVAL:-copy6_halfB.npz}  # file name in $C
 COPIES_ALL=${COPIES_ALL:-copy6_all.npz}
 STRONG=${STRONG:-$RUNS/copy_rl2/lam0.001/policy_00500.npz}
 OBJECTIVE=${OBJECTIVE:-$RUNS/format6/objective.json}  # training/event6.py objective
-BASE_STRONG=${BASE_STRONG:-$RUNS/chipzen_event/v63_strong.json}
 SAMPLES=${SAMPLES:-2000}             # learner decisions per worker per iteration
 TABLES=${TABLES:-$(( (SAMPLES + 39) / 40 ))}
 LR=${LR:-5e-5}
@@ -38,7 +36,7 @@ LR_END=${LR_END:-$LR}
 P_SELF=${P_SELF:-0.05}
 P_POOL=${P_POOL:-0.15}               # the rest of the sessions are field tables (copies)
 WARMUP=${WARMUP:-10}
-ENTROPY_TARGET=${ENTROPY_TARGET:-0.45}
+ENTROPY_TARGET=${ENTROPY_TARGET:-0.5}  # the starting policy's entropy on these tables is about 0.54
 TRAIN_END=${TRAIN_END:-}             # Unix time to stop training (default: TRAIN_SECONDS from the first start)
 TRAIN_SECONDS=${TRAIN_SECONDS:-3600}
 EVENTS=${EVENTS:-600}
@@ -47,8 +45,8 @@ PICKS=${PICKS:-3}                    # checkpoints scored on the held-out field 
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 mkdir -p "$OUT"
 log() { echo "[$(date '+%m-%d %H:%M:%S')] $*" | tee -a "$OUT/summary.txt"; }
-for f in "$BASE/policy.npz" "$BASE/range.npz" "$POOL" "$COPIES_TRAIN" "$C/$COPIES_EVAL" "$C/$COPIES_ALL" "$STRONG" \
-         "$OBJECTIVE" "$BASE_STRONG"; do
+for f in "$BASE/policy.npz" "$BASE/range.npz" "$BASE/hu/policy.npz" "$POOL" "$COPIES_TRAIN" "$C/$COPIES_EVAL" \
+         "$C/$COPIES_ALL" "$STRONG" "$OBJECTIVE"; do
     [ -e "$f" ] || { log "missing $f"; exit 1; }
 done
 
@@ -117,6 +115,7 @@ for f in "${ckpts[@]}"; do
 done
 echo "$best" > "$E/selected.txt"
 log "selected $best (most held-out event wins)"
+replica "$E/base_strong.json" "$BASE" "$COPIES_ALL" "$STRONG"
 replica "$E/${best}_strong.json" "$E/models_$best" "$COPIES_ALL" "$STRONG"
 {
     echo "selected $best; held-out field: $COPIES_EVAL; training field: $COPIES_ALL + fine-tuned copies"
@@ -126,6 +125,6 @@ replica "$E/${best}_strong.json" "$E/models_$best" "$COPIES_ALL" "$STRONG"
         $PY -I holdem/sim/chipzen_event.py compare "$E/${name}_heldout.json" "$E/base_heldout.json"
     done
     echo "== $best vs base, copies of all matches with the fine-tuned copies"
-    $PY -I holdem/sim/chipzen_event.py compare "$E/${best}_strong.json" "$BASE_STRONG"
+    $PY -I holdem/sim/chipzen_event.py compare "$E/${best}_strong.json" "$E/base_strong.json"
 } > "$OUT/report.txt" 2>&1
 cat "$OUT/report.txt" | tee -a "$OUT/summary.txt"
