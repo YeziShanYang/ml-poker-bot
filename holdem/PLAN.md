@@ -226,7 +226,7 @@ Training setup
   v6.2, 2026-12-05). The v7 run's confirmation seeds put it about 2.5 points above v6 on the
   held-out copies.
 - [ ] Continue `hu_copies_s929` from its last checkpoint; the selected checkpoint was the last.
-- [ ] Six-max copies strong enough to train against. Copies of the daily 6-max event's field
+- [x] Six-max copies strong enough to train against. Copies of the daily 6-max event's field
   (`field/clone6_bot.py`, fitted on 360 recorded tables plus the same bots' heads-up
   decisions) match the real bots' action frequencies but win fewer showdowns. In the event
   replica (`sim/chipzen_event.py`) the strongest real bot's copy wins far less often than the
@@ -237,9 +237,14 @@ Training setup
   Fine-tuning the strongest copies with reinforcement learning while a KL penalty keeps them
   close to the cloned policy (`training/copy_rl.py`): the first run charged the KL as a
   reward per decision, which pays a copy to bust out early, and every penalty turned the
-  copies into shove bots. The KL is now a per-decision term of the loss; a short trial kept
-  the copies' style and decision counts. Next: the full run, with the penalty chosen so the
-  replica results match the real ones.
+  copies into shove bots. With the KL as a per-decision term of the loss (run `copy_rl2`) the
+  five strongest copies kept their style and gained on every replica measure, closing about a
+  third to half of the gap to the real records before training levelled off; the KL cost
+  mattered little. Against this field v6.3 does slightly worse in the replica and the
+  strongest bot's copy finishes above it, still short of the real records.
+- [ ] Six-max trained for the daily event's format: first-round tables that stop at three with
+  chips carried, rising blinds, a final to one (`training/tourney.py`), with the copies,
+  including the fine-tuned five, in the seats alongside self-play.
 - [ ] All-in rule retest. Training with the all-in offered only near the largest regular size
   or at short stacks halved all-ins without hurting results, but the run it was tested in lost
   to v3 for other reasons. Retest inside a run that does not degrade.
