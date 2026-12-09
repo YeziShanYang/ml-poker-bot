@@ -242,7 +242,7 @@ Training setup
   third to half of the gap to the real records before training levelled off; the KL cost
   mattered little. Against this field v6.3 does slightly worse in the replica and the
   strongest bot's copy finishes above it, still short of the real records.
-- [ ] Six-max trained for the daily event's format: first-round tables that stop at three with
+- [x] Six-max trained for the daily event's format: first-round tables that stop at three with
   chips carried, rising blinds, a final to one (`training/tourney.py`), with the copies,
   including the fine-tuned five, in the seats alongside self-play. Built as a fine-tune of the
   deployed 6-max policy with the trainer it came from (`training/ppo.py --event6-pool`): only
@@ -255,6 +255,12 @@ Training setup
   by the chips in play, valued any carried stack far above its chance of winning the event.
   Training uses copies fitted on half of each bot's recorded matches; checkpoints are judged in
   the replica on the other half's copies, then on the training field.
+  Run `format6` (about 270 updates): every scored checkpoint won more replica events than the
+  deployed policy against the held-out copies. The one picked, about a third of the way in,
+  also won more on the training field and on fresh deals, by about seven points of event wins,
+  and did as well or better on the four fixed 6-max lineups. It plays more hands, raises more
+  and limps less. Later checkpoints were no better than it.
+- [ ] Ship the format-trained 6-max policy and compare its live event results with v6.3's.
 - [ ] All-in rule retest. Training with the all-in offered only near the largest regular size
   or at short stacks halved all-ins without hurting results, but the run it was tested in lost
   to v3 for other reasons. Retest inside a run that does not degrade.
