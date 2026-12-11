@@ -45,7 +45,11 @@ INPUTS = ("idle", "move_in", "move_out", "block", "punch_high", "kick_low", "kic
 
 # Evaluation, in hit points.
 KO_VALUE = 60.0  # winning (or losing) the round inside the rollout
-STAMINA_LINEAR = 0.1  # per point of stamina
+# Per point of stamina. At 0.1 the bot started strikes that could not reach
+# because they cost it next to nothing. At 0.3 it won 80.8% and 75.8% of two
+# 120-game sets against the 0.1 version (50.8% and 50.0% with both seats
+# playing 15% random inputs). 0.6 won 75.8% plain but 35.8% noisy.
+STAMINA_LINEAR = 0.3
 STAMINA_LOW = 1.0  # extra per point below STAMINA_FLOOR, where a daze threatens
 STAMINA_FLOOR = 16.0
 SPACING_VALUE = 2.0  # standing where my quick moves reach and the opponent's do not

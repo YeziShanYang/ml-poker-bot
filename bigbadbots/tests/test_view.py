@@ -203,12 +203,29 @@ def test_the_tracker_counts_counter_strikes_by_view():
 
 
 def test_held_charges_and_buffs_count_past_the_rollout():
+    # Frenzy's charges and overdrive's buff are still worth something when the
+    # rollout ends. Whether starting overdrive pays depends on the stamina
+    # price (at 0.3 a point its cost and crash outweigh the buff), so for it
+    # the test checks the held value, not the choice.
     for body in ("brawler", "scrapper"):
         e = _engine(body, body, positions=(2.0, 10.0))
         s = _views(e, 0)
         world = search.World(RULE_SET, e.fighters[0].build, e.fighters[1].build)
         base = world.base(s, 0.0, 0.0)
-        assert search.rollout(base, ["special", "idle"]) > search.rollout(base, ["idle", "idle"]), body
+        after = base.clone()
+        after.step(["special", "idle"])
+        for _ in range(10):
+            if not after.fighters[0].queue:
+                break
+            after.step(["idle", "idle"])
+        f = after.fighters[0]
+        left = after.round_ticks - after.tick
+        held = search.held_value(after, f, left)
+        f.charges = 0
+        f.buff_until = {}
+        assert held > search.held_value(after, f, left), body
+        if body == "brawler":
+            assert search.rollout(base, ["special", "idle"]) > search.rollout(base, ["idle", "idle"])
 
 
 def test_start_shifts_recover_the_start_below_the_records_rounding():

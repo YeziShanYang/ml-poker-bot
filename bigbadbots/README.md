@@ -265,6 +265,22 @@ Against that earlier version it won 60.8% of 120 games (51.9 to 69.1).
 With the fixed `frames_left` count, and the copies rebuilt from the same view, the results
 stayed within noise: 97.5% to 100% against each opponent, 40 games each (b3v1 not rerun).
 
+Stamina is now priced at 0.3 HP a point in the rollout score, up from 0.1. At 0.1, 24% of the
+bot's strike starts in its recorded platform matches could not land even if the opponent took a
+step in, against under 3% for most other bots. A strike that missed cost about 0.5 HP in the
+score, and the bot samples among moves within about 1 HP of the best. The 0.3 version won 80.8% and
+75.8% of two 120-game sets against the 0.1 version (different seeds), and 50.8% and 50.0% with
+both seats playing 15% random inputs. Against the field it won 100% against each copy except
+overthinker (97.5%) and turtle (87.5%, 73.9 to 94.5), 40 games each. In self-play it starts 26%
+fewer strikes, but the share started out of reach only fell from 18.5% to 16.5%.
+
+The arena's gear-up picks wisp, viper and kite, so those tests say little about other bodies.
+With both seats on the same body at base stats (40 matches each), the 0.3 version won 79.2% of
+rounds on bastion, 72.3% on wisp, 57.1% on scrapper, 44.7% on warden and 35.6% on golem. It
+almost never starts stone skin or overdrive now, whose cost and crash outweigh the buff in the
+score. In the golem mirror both fighters are slow, so strikes are hard to step out of, which
+probably makes stamina spent on them worth more than the price says.
+
 Results from before the arena showed the next row are not comparable, because both sides then
 read the fight a row late.
 
@@ -306,10 +322,12 @@ docker save b3-bot:v2 | gzip > b3-bot-v2.tar.gz  # upload this on chipzen.ai as 
   (`tools/fetch_replays.py`, then the checks in `sim/fidelity.py`), and the bot logs the
   rule set it was given in `B3CFG`.
 - The evaluation weights in `b3/search.py` (round win, stamina, spacing, walls, engagement) are
-  set by reasoning and checked in the arena, not tuned. Stamina is priced at 0.1 a point, and
-  that looks too cheap. Given 20 more stamina than its copy, the bot won 44 of 113 decided rounds
-  in one diagnostic and fewer than half in two attribute runs. It spent the larger pool
-  on out-of-range pokes, whiffing 19% more often while landing fewer hits.
+  set by reasoning and checked in the arena. Only the stamina price has been tuned by results
+  (above). Fitting the weights to what states were worth in self-play did not work. When one
+  state was copied and only stamina or position changed, the change made little difference
+  against a clean copy, probably because the bot spent spare stamina on strikes that lost. A leaf fitted
+  that way priced stamina lower and won 32.5% of 120 games against the 0.1 version. Pinning a
+  fighter within half a unit of its wall cost it 1 to 3 HP over the next 40 to 80 ticks.
 - The reactive rule in rollouts assumes the opponent sees and answers every wind-up on the
   next tick. Against an opponent that does not, attacks are worth more than the rollouts say.
   The tracker logs each opponent's first answers (`reactions` in `B3END`), but the rollouts
