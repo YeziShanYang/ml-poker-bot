@@ -28,6 +28,9 @@
 # Transfer check: with EVAL_CLONE_MODEL set to a copy network fitted on other matches of the same
 # bots (chipzen_clone.py train --half A/B), every evaluation plays that network's copy instead, so
 # the result shows how much of a specialist's gain carries over to data it never trained against.
+#
+# Earlier specialists: with PRIOR_DIR set, a file <copy key>.npz there (a policy trained before
+# against an earlier copy of the same bot) is also scored on the confirmation seeds.
 set -euo pipefail
 COPIES=${COPIES:?COPIES must list the copy keys, comma-separated}
 SEED=${SEED:-939}
@@ -40,6 +43,7 @@ RANGE=$RUNS/v6_hu_s616/range.npz
 START=${START:-$RUNS/hu_copies_s929/policy/policy_0250.npz}
 export CLONE_MODEL=${CLONE_MODEL:-$RUNS/chipzen_clone/clone.npz}
 EVAL_CLONE_MODEL=${EVAL_CLONE_MODEL:-$CLONE_MODEL}
+PRIOR_DIR=${PRIOR_DIR:-}           # optional: earlier specialists as <copy key>.npz
 ITERS=${ITERS:-150}
 PPO_SECONDS=${PPO_SECONDS:-10800}
 JOB_END=${JOB_END:-}               # epoch seconds
@@ -188,6 +192,10 @@ EOF
     primary=$($PY -c "import json,sys; print(json.load(open(sys.argv[1]))['primary'])" "$d/primary.json")
     log "$(short "$key"): selected $primary (development seeds); reached:$reached"
     run_mr "$OUT/models/start" "$key" "$CONF_SEED" "$CONF_PAIRS" "$d/eval/conf_start.json"
+    if [ -n "$PRIOR_DIR" ] && [ -f "$PRIOR_DIR/$key.npz" ]; then
+        [ -d "$d/models/prior" ] || model_dir "$d/models/prior" "$PRIOR_DIR/$key.npz"
+        run_mr "$d/models/prior" "$key" "$CONF_SEED" "$CONF_PAIRS" "$d/eval/conf_prior.json"
+    fi
     for t in $(echo "$primary" "ck$last" | tr ' ' '\n' | awk '!seen[$0]++'); do
         run_mr "$d/models/$t" "$key" "$CONF_SEED" "$CONF_PAIRS" "$d/eval/conf_$t.json"
     done

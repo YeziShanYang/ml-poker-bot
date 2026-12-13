@@ -52,6 +52,11 @@ def copy_section(run, key, names, md):
     if start:
         m, h, n = rate(start)
         md.append(f"| starting policy (checkpoint 250) | {pct(m, h)} ({n} pairs) | |")
+    prior = rows_of(e / "conf_prior.json", key)
+    if prior:
+        m, h, n = rate(prior)
+        dm, dh, _ = diff(prior, start) if start else (float("nan"), float("nan"), 0)
+        md.append(f"| earlier specialist | {pct(m, h)} ({n} pairs) | {pts(dm, dh)} |")
     for t in tags:
         r = rows_of(e / f"conf_{t}.json", key)
         if not r:
