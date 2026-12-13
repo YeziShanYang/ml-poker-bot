@@ -12,6 +12,10 @@
 #   training field: the starting policy and the checkpoint that wins most often on the held-out
 #             field, on the copies fitted on all matches with the fine-tuned copies (COPIES_ALL + STRONG).
 #
+# Missing inputs are made first: the training tables (event6.py pool, copies-only replica events on
+# COPIES_ALL) and the objective (event6.py objective, carried chips valued from the starting policy's
+# replica events on the training field). STRONG= (empty) runs without fine-tuned copies.
+#
 # Stages write their output (or OUT/<stage>.done), so a rerun resumes. Run from the repository root.
 set -euo pipefail
 PY=${PY:-.venv/bin/python}
@@ -23,12 +27,15 @@ TORCH_THREADS=${TORCH_THREADS:-$(( CPUS / 2 > 0 ? CPUS / 2 : 1 ))}
 SEED=${SEED:-1661}
 BASE=${BASE:-$RUNS/chipzen_v63/bot/models}   # the deployed bot's models (6-max policy, range model, hu/)
 POOL=${POOL:-$RUNS/format6/tables.json}
-C=$RUNS/chipzen_clone6
+C=${COPIES_DIR:-$RUNS/chipzen_clone6}  # copies run folder (network files, field.json, names.json)
 COPIES_TRAIN=${COPIES_TRAIN:-$C/copy6_halfA.npz}
 COPIES_EVAL=${COPIES_EVAL:-copy6_halfB.npz}  # file name in $C
 COPIES_ALL=${COPIES_ALL:-copy6_all.npz}
-STRONG=${STRONG:-$RUNS/copy_rl2/lam0.001/policy_00500.npz}
-OBJECTIVE=${OBJECTIVE:-$RUNS/format6/objective.json}  # training/event6.py objective
+STRONG=${STRONG-$RUNS/copy_rl2/lam0.001/policy_00500.npz}  # fine-tuned copies; empty for none
+OBJECTIVE=${OBJECTIVE:-$RUNS/format6/objective.json}  # training/event6.py objective (made if missing)
+OBJ_BASE=${OBJ_BASE:-$RUNS/sm_v7_s1061/fit0/tourney.json}  # final-table fit the objective starts from
+POOL_EVENTS=${POOL_EVENTS:-400}
+POOL_SEED=${POOL_SEED:-9100}
 SAMPLES=${SAMPLES:-2000}             # learner decisions per worker per iteration
 TABLES=${TABLES:-$(( (SAMPLES + 39) / 40 ))}
 LR=${LR:-5e-5}
@@ -45,10 +52,35 @@ PICKS=${PICKS:-3}                    # checkpoints scored on the held-out field 
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 mkdir -p "$OUT"
 log() { echo "[$(date '+%m-%d %H:%M:%S')] $*" | tee -a "$OUT/summary.txt"; }
-for f in "$BASE/policy.npz" "$BASE/range.npz" "$BASE/hu/policy.npz" "$POOL" "$COPIES_TRAIN" "$C/$COPIES_EVAL" \
-         "$C/$COPIES_ALL" "$STRONG" "$OBJECTIVE"; do
+for f in "$BASE/policy.npz" "$BASE/range.npz" "$BASE/hu/policy.npz" "$COPIES_TRAIN" "$C/$COPIES_EVAL" \
+         "$C/$COPIES_ALL" "$C/field.json" ${STRONG:+"$STRONG"}; do
     [ -e "$f" ] || { log "missing $f"; exit 1; }
 done
+replica() {  # replica <out json> <models folder> <copy file in $C> [strong model]
+    [ -f "$1" ] && return 0
+    $PY -I holdem/sim/chipzen_event.py run --copies "$C" --model "$3" --models "$2" --events "$EVENTS" \
+        --seed "$EVAL_SEED" --workers "$CPUS" --out "$1" ${4:+--strong-model "$4"} > "${1%.json}.log" 2>&1 \
+        || log "evaluation $1 failed"
+}
+E=$OUT/eval
+mkdir -p "$E"
+
+# 0. training tables and objective for this field, when missing
+if [ ! -f "$POOL" ]; then
+    log "tables: $POOL_EVENTS copies-only events on $C/$COPIES_ALL"
+    mkdir -p "$(dirname "$POOL")"
+    $PY -I holdem/training/event6.py pool --copies "$C" --model "$COPIES_ALL" ${STRONG:+--strong-model "$STRONG"} \
+        --events "$POOL_EVENTS" --workers "$CPUS" --seed "$POOL_SEED" --out "$POOL" > "$OUT/pool.log" 2>&1 \
+        || { log "tables failed: $(tail -n 3 "$OUT/pool.log")"; exit 1; }
+fi
+if [ ! -f "$OBJECTIVE" ]; then
+    replica "$E/base_strong.json" "$BASE" "$COPIES_ALL" "$STRONG"
+    [ -f "$E/base_strong.json" ] || { log "no replica run for the objective"; exit 1; }
+    mkdir -p "$(dirname "$OBJECTIVE")"
+    $PY -I holdem/training/event6.py objective --base "$OBJ_BASE" --replica "$E/base_strong.json" --out "$OBJECTIVE" \
+        2>&1 | tee -a "$OUT/summary.txt"
+    [ -f "$OBJECTIVE" ] || { log "objective failed"; exit 1; }
+fi
 
 # 1. PPO
 if [ ! -f "$OUT/policy.done" ]; then
@@ -57,7 +89,7 @@ if [ ! -f "$OUT/policy.done" ]; then
     left=$(( end - $(date +%s) ))
     if [ "$left" -gt 300 ]; then
         common=(--out "$OUT/policy" --n-actions 7 --privileged-critic --seat-tokens --cand-head
-                --range-model "$BASE/range.npz" --event6-pool "$POOL" --copies6 "$COPIES_TRAIN" --copies6-strong "$STRONG"
+                --range-model "$BASE/range.npz" --event6-pool "$POOL" --copies6 "$COPIES_TRAIN" ${STRONG:+--copies6-strong "$STRONG"}
                 --objective "$OBJECTIVE" --hu-models "$BASE/hu" --tables "$TABLES" --p-self "$P_SELF" --p-pool "$P_POOL"
                 --p-heads-up 0
                 --tilt --tilt-extreme 0.25 --tendency-dropout 0.2 --tendency-noise 0.2 --persist-sessions
@@ -86,14 +118,6 @@ models_for() {  # models_for <policy.npz> <folder>
         mv "$2.tmp" "$2"
     fi
 }
-replica() {  # replica <out json> <models folder> <copy file in $C> [strong model]
-    [ -f "$1" ] && return 0
-    $PY -I holdem/sim/chipzen_event.py run --copies "$C" --model "$3" --models "$2" --events "$EVENTS" \
-        --seed "$EVAL_SEED" --workers "$CPUS" --out "$1" ${4:+--strong-model "$4"} > "${1%.json}.log" 2>&1 \
-        || log "evaluation $1 failed"
-}
-E=$OUT/eval
-mkdir -p "$E"
 ckpts=()
 while IFS= read -r f; do [ -n "$f" ] && ckpts+=("$f"); done < <($PY -c '
 import glob, sys
@@ -118,13 +142,13 @@ log "selected $best (most held-out event wins)"
 replica "$E/base_strong.json" "$BASE" "$COPIES_ALL" "$STRONG"
 replica "$E/${best}_strong.json" "$E/models_$best" "$COPIES_ALL" "$STRONG"
 {
-    echo "selected $best; held-out field: $COPIES_EVAL; training field: $COPIES_ALL + fine-tuned copies"
+    echo "selected $best; held-out field: $COPIES_EVAL; training field: $COPIES_ALL${STRONG:+ + fine-tuned copies}"
     for f in "${ckpts[@]}"; do
         name=$(basename "$f" .npz)
         echo "== $name vs base, held out"
         $PY -I holdem/sim/chipzen_event.py compare "$E/${name}_heldout.json" "$E/base_heldout.json"
     done
-    echo "== $best vs base, copies of all matches with the fine-tuned copies"
+    echo "== $best vs base, copies of all matches${STRONG:+ with the fine-tuned copies}"
     $PY -I holdem/sim/chipzen_event.py compare "$E/${best}_strong.json" "$E/base_strong.json"
 } > "$OUT/report.txt" 2>&1
 cat "$OUT/report.txt" | tee -a "$OUT/summary.txt"
