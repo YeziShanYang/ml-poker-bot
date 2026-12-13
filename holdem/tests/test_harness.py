@@ -57,3 +57,22 @@ def test_bot_tracks_escalating_blinds():
     assert all(bb == 10 for h, bb in by_hand.items() if h <= 20)
     assert all(bb == 20 for h, bb in by_hand.items() if 20 < h <= 40)
     assert all(bb == 40 for h, bb in by_hand.items() if h > 40)
+
+
+def test_match_start_display_names():
+    seen = []
+
+    class Named:
+        def __init__(self, bot):
+            self.bot = bot
+
+        def on_match_start(self, info):
+            seen.append({s["seat"]: s["display_name"] for s in info["seats"]})
+
+        def decide(self, state):
+            return self.bot.decide(state)
+
+    play_match([Named(make("tag", 1)), Named(make("tag", 2))], seed=3, max_hands=2, names=["", "Rival"])
+    play_match([Named(make("tag", 1)), Named(make("tag", 2))], seed=3, max_hands=2)
+    assert seen[:2] == [{0: "seat0", 1: "Rival"}] * 2
+    assert seen[2:] == [{0: "seat0", 1: "seat1"}] * 2

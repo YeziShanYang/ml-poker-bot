@@ -31,7 +31,9 @@ strength behind its bets of a pot or more), reported in a table with the match l
 
 The bot under test is the transformer bot unless `--hero` names a field bot instead
 (`--hero x:cfr_bot`). Blinds stay at 5/10 unless `--levels chipzen`, which raises them
-every 20 hands as Chipzen freezeouts do (`sim.harness.CHIPZEN_LEVELS`).
+every 20 hands as Chipzen freezeouts do (`sim.harness.CHIPZEN_LEVELS`). `--names` gives
+opponents a display name at match start (a JSON file {opponent entry: name}), so a bot
+with heads-up specialists (`models/hu/specialists/index.json`) plays the listed ones.
 
     python holdem/sim/match_risk.py --pairs 200 --out risk.json
     python holdem/sim/match_risk.py --load risk.json
@@ -341,8 +343,12 @@ def run_pair(job):
             hero_bot.copy_keys = {"*": opponent["name"][len("clone:"):]}
         marks = track_veto_counts(hero_bot)
         bots = [hero_bot, make_opp()] if hero_seat == 0 else [make_opp(), hero_bot]
+        names = None
+        if opponent.get("display_name"):
+            names = ["", ""]
+            names[1 - hero_seat] = opponent["display_name"]
         m = play_match(bots, seed=seed, starting_stack=STARTING_STACK, max_hands=1000, first_dealer=0, record=True,
-                       **blinds)
+                       names=names, **blinds)
         out.append(match_summary(m, hero_seat))
         out[-1]["decision_errors"] = [int(m["errors"][hero_seat]), int(m["errors"][1 - hero_seat])]  # [bot, opponent]
         out[-1]["depth"] = depth_summary(m, hero_seat, marks, veto_counts(hero_bot))
@@ -353,7 +359,8 @@ def run_pair(job):
         out[-1]["bot_stats"] = {k: stats.get(k, 0) for k in ("decisions", "errors", "tournament_checked", "tournament_vetoes",
                                                               "commit_allin", "price_calls", "raise_prior",
                                                               "solver_eligible", "solver_used",
-                                                              "solver_skipped_unbalanced", "solver_changed")}
+                                                              "solver_skipped_unbalanced", "solver_changed",
+                                                              "hu_specialist")}
         out[-1]["max_ms"] = float(max(m["decide_ms"][hero_seat] or [0.0]))
     return opponent["name"], out
 
@@ -588,6 +595,8 @@ def main():
                     help="a field bot name to test instead of the transformer bot (e.g. x:cfr_bot)")
     ap.add_argument("--levels", choices=("fixed", "chipzen"), default="fixed",
                     help="blinds fixed at 5/10, or raised every 20 hands on Chipzen's levels")
+    ap.add_argument("--names", default=None,
+                    help="JSON file {opponent entry: display name}: the names opponents have at match start")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=3100)
     ap.add_argument("--out", default=None)
@@ -611,8 +620,11 @@ def main():
             hero = {"kind": "v7", "models": args.v7}
         jobs, specs = [], []
         pool_range = None if args.pool_range_model == "none" else args.pool_range_model
+        display = json.loads(Path(args.names).read_text()) if args.names else {}
         for name in args.opponents.split(","):
             spec = opponent_spec(name, pool_range, args.tilt_extreme, args.opponent_stats)
+            if display.get(name):
+                spec["display_name"] = str(display[name])
             specs.append(spec)
             n = args.pairs or max(1, round(args.pairs_scale * {**DEFAULT_PAIRS, **EXTRA_PAIRS}.get(name, 200)))
             jobs += [(hero, spec, args.seed + 7919 * i, args.levels) for i in range(n)]
@@ -630,7 +642,8 @@ def main():
                     "equity_samples": args.equity_samples,
                     "models": args.models,
                     "default_tendencies": args.default_tendencies, "allin_rule": args.allin_rule,
-                    "hero": args.hero, "v7": args.v7, "levels": args.levels}
+                    "hero": args.hero, "v7": args.v7, "levels": args.levels,
+                    "names": {s["name"]: s["display_name"] for s in specs if s.get("display_name")}}
             if any(s["kind"] == "train" for s in specs) or args.opponent_stats:  # absent from older files
                 meta["opponent_specs"] = specs
             Path(args.out).write_text(json.dumps({**meta, "results": results,

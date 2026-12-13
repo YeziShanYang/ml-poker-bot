@@ -124,8 +124,8 @@ def play_hand(hand, seats, timeout_ms=5000):
         })
 
 
-def _match_start(seats, config, timeout_ms):
-    roster = [{"seat": s, "display_name": f"seat{s}", "participant_id": f"p_{s}"}
+def _match_start(seats, config, timeout_ms, names=None):
+    roster = [{"seat": s, "display_name": (names[s] if names and names[s] else f"seat{s}"), "participant_id": f"p_{s}"}
               for s in range(len(seats))]
     for s, seat in enumerate(seats):
         seat.call("on_match_start", {
@@ -170,7 +170,7 @@ def blinds_at(hand_number, small_blind, big_blind, escalate_every=None, factor=2
 
 def play_match(bots, seed, starting_stack=1000, small_blind=5, big_blind=10, ante=0,
                max_hands=None, first_dealer=0, timeout_ms=5000, escalate_every=None,
-               escalate_factor=2.0, record=False, levels=None, until_out=None):
+               escalate_factor=2.0, record=False, levels=None, until_out=None, names=None):
     """Elimination match. `bots[s]` sits in seat s. Returns a summary dict.
 
     With `record`, also each hand's start and end stacks, blinds, dealer, hole cards,
@@ -181,11 +181,12 @@ def play_match(bots, seed, starting_stack=1000, small_blind=5, big_blind=10, ant
     hands, as Chipzen tournaments and longer matches escalate them; `match_start` still
     reports the starting blinds. `levels` gives the schedule explicitly (`blinds_at`).
 
-    With `until_out`, the match stops after the hand in which that seat busts."""
+    With `until_out`, the match stops after the hand in which that seat busts. `names[s]`, when
+    given, is seat s's display name at match start (default "seat<s>")."""
     seats = [Seat(b, sd) for b, sd in zip(bots, _seat_seeds(seed, len(bots)))]
     config = {"variant": "nlhe", "starting_stack": starting_stack,
               "small_blind": small_blind, "big_blind": big_blind, "ante": ante}
-    _match_start(seats, config, timeout_ms)
+    _match_start(seats, config, timeout_ms, names)
     deck_rng = np.random.default_rng(stable_seed(seed, "deck"))
     luck_rng = np.random.default_rng(stable_seed(seed, "luck"))
     stacks = [starting_stack] * len(bots)
