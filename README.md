@@ -9,16 +9,20 @@ By [Jason Shi](https://github.com/YeziShanYang) · [All rights reserved](LICENSE
 
 A no-limit Texas hold'em bot that won [Season 18](https://chipzen.ai/season/18) of
 [Chipzen](https://chipzen.ai)'s bot arena against more than 50 bots, taking the $120 first
-prize ($180 in lifetime winnings). It went 14–4 in heads-up matches that season, a 78% win
-rate.
+prize ($180 in lifetime winnings).
 
-Two small transformers make every decision. The first reads the betting and predicts a
-probability distribution over each opponent's 1,326 possible hole-card combos. The second
-picks an action from those distributions and the hand's betting, and was trained by self-play
-PPO on Stanford's FarmShare cluster against past versions of itself, CFR bots, and bots that
-read bet sizes. Both run in NumPy within Chipzen's limit of half a CPU and 256 MB. For
-heads-up matches, the bot also carries policies trained against copies of rival bots cloned
-from their public recorded hands, including a specialist for each of 51 rivals.
+- 14–4 in Season 18 heads-up matches, a 78% win rate
+- Two transformers: a 170K-weight range model and a 150K-weight policy
+- Trained by PPO on 170 million simulated decisions (120 million heads-up, 50 million at
+  6-max), 11 hours per format on 32 CPU cores
+- 25 ms per decision on average, in NumPy within Chipzen's limit of half a CPU and 256 MB
+
+The range transformer reads the betting and predicts a probability distribution over each
+opponent's 1,326 possible hole-card combos. The policy transformer picks an action from those
+distributions and the hand's betting. It was trained by self-play on Stanford's FarmShare
+cluster against past versions of itself, CFR bots, and bots that read bet sizes. For heads-up
+matches, the bot also carries policies trained against copies of rival bots cloned from their
+public recorded hands, including a specialist for each of 51 rivals.
 
 [`variants/`](#variants) holds two earlier bots: one for No Limit 2026, a three-card hold'em
 tournament, and one for Chipzen's robot-fighting game.
