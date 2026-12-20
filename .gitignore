@@ -10,21 +10,21 @@ hand-history/
 *.jsonl.gz
 
 # Trained hold'em weights are kept out of the repository.
-holdem/bot/models/policy.npz
-holdem/bot/models/range.npz
+bot/models/policy.npz
+bot/models/range.npz
 
-holdem/bot/models/query.npz
-holdem/bot/models/pushfold.npz
-holdem/bot/models/tournament.npz
-holdem/bot/models/tournament_table.npz
-holdem/field/cfr_data/
+bot/models/query.npz
+bot/models/pushfold.npz
+bot/models/tournament.npz
+bot/models/tournament_table.npz
+field/cfr_data/
 
 # Local-only material from the No Limit 2026 event: raw round downloads, the organizers'
 # starter kit and working notes.
 no-limit-2026/archive/
 
 # cluster launch files (contain cluster paths)
-holdem/training/jobs/
+training/jobs/
 *.tar.gz
 bigbadbots/data/
 bigbadbots/field/clones/
