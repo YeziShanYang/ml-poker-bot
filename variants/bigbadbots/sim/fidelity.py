@@ -9,7 +9,7 @@ phase exactly), and every round's winner with the recorded winner.
     python -m sim.fidelity                       # every 1.3 replay
     python -m sim.fidelity --max 40 --show 5     # print the first divergences
 
-Run from ``bigbadbots/``.
+Run from ``variants/bigbadbots/``.
 """
 
 from __future__ import annotations

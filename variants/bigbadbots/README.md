@@ -225,12 +225,12 @@ ticks.
 
 `sim/` plays full matches between bots. That covers gear-up with private offers and the
 sealed-bid auction, then the fight on the fitted engine, with each bot seeing the masked view
-the server sends. Every seed is played twice with the seats swapped. Run from `bigbadbots/`:
+the server sends. Every seed is played twice with the seats swapped. Run from `variants/bigbadbots/`:
 
 ```sh
-../.venv/bin/python -m sim.arena b3 librarian zoner turtle --seeds 20 --workers 4
-../.venv/bin/python -m sim.arena librarian shadowboxer nobrakes --round-robin
-../.venv/bin/python -m sim.fidelity          # replay recorded rounds through the engine
+../../.venv/bin/python -m sim.arena b3 librarian zoner turtle --seeds 20 --workers 4
+../../.venv/bin/python -m sim.arena librarian shadowboxer nobrakes --round-robin
+../../.venv/bin/python -m sim.fidelity          # replay recorded rounds through the engine
 ```
 
 The field:
@@ -302,11 +302,11 @@ The platform keeps a per-match log (up to 3000 lines). The bot writes two lines 
 From the repository root, with the shared `.venv` (it has `chipzen-bot` 0.7.1):
 
 ```sh
-.venv/bin/python -m pytest bigbadbots/tests
-cd bigbadbots/bot && ../../.venv/bin/chipzen validate .
+.venv/bin/python -m pytest variants/bigbadbots/tests
+cd variants/bigbadbots/bot && ../../../.venv/bin/chipzen validate .
 ```
 
-Build and export the image for upload (from `bigbadbots/bot`). Chipzen runs linux/amd64, so
+Build and export the image for upload (from `variants/bigbadbots/bot`). Chipzen runs linux/amd64, so
 on an Apple-silicon machine the build needs `buildx` with `--platform` (the legacy builder
 fails partway through a cross-platform build):
 

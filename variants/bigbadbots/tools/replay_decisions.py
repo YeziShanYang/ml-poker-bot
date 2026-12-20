@@ -24,7 +24,7 @@ first, and keeps the first that agrees on every tick (or the best): a strike
 at exactly its reach lands or misses by the digits the record drops, and the
 bot's answer can turn on it.
 
-Run from ``bigbadbots/``.
+Run from ``variants/bigbadbots/``.
 """
 
 from __future__ import annotations

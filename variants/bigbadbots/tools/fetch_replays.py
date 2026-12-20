@@ -7,7 +7,7 @@ and replay log (``GET /api/matches/{id}`` and ``/api/matches/{id}/replay_log``)
 as ``<out>/<match_id>.json``. Requests are throttled and files already on disk
 are skipped, so a stopped run can be resumed.
 
-    python bigbadbots/tools/fetch_replays.py --seed-match b68f9232-0fb6-44c8-8097-7b9eaf43a945 --max 600
+    python variants/bigbadbots/tools/fetch_replays.py --seed-match b68f9232-0fb6-44c8-8097-7b9eaf43a945 --max 600
 """
 
 from __future__ import annotations
@@ -67,7 +67,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--seed-match", action="append", default=[], help="a match id whose bots start the crawl")
     ap.add_argument("--seed-bot", action="append", default=[], help="a bot id to start the crawl")
-    ap.add_argument("--out", default="bigbadbots/data/replays")
+    ap.add_argument("--out", default="variants/bigbadbots/data/replays")
     ap.add_argument("--max", type=int, default=600, help="stop after this many replays on disk")
     ap.add_argument("--delay", type=float, default=0.5, help="seconds between requests")
     ap.add_argument("--pages", type=int, default=5, help="match-list pages (of 100) per bot")

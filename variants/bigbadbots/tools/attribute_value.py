@@ -16,7 +16,7 @@ can be punished.
     python tools/attribute_value.py --attr power --delta 30 --seeds 20
     python tools/attribute_value.py --attr speed --delta 15 --bodies wisp,viper --bot path/to/bot
 
-Run from ``bigbadbots/``. A run of 20 seeds on four bodies (160 matches) takes
+Run from ``variants/bigbadbots/``. A run of 20 seeds on four bodies (160 matches) takes
 about 8 minutes on 8 laptop cores.
 """
 

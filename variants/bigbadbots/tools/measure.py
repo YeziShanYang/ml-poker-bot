@@ -10,7 +10,7 @@ folder and prints, per fighter build where it matters:
 - damage per hit and per block, against attacker power and defender guard
 - move rate against speed, and stamina regeneration per idle tick
 
-    python bigbadbots/tools/measure.py bigbadbots/data/replays
+    python variants/bigbadbots/tools/measure.py variants/bigbadbots/data/replays
 """
 
 from __future__ import annotations
@@ -95,4 +95,4 @@ def main(folder: str) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "bigbadbots/data/replays")
+    main(sys.argv[1] if len(sys.argv) > 1 else "variants/bigbadbots/data/replays")

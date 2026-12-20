@@ -163,7 +163,7 @@ for this kind of competition are in [`docs/GAME_THEORY_LESSONS.md`](docs/GAME_TH
 
 ## Layout
 
-Paths and commands in this README are relative to this folder (`no-limit-2026/`).
+Paths and commands in this README are relative to this folder (`variants/no-limit-2026/`).
 
 | Path | Contents |
 | --- | --- |

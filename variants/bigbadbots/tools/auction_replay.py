@@ -15,7 +15,7 @@ seat's own build is scored the same way, for comparison.
 The recorded bids do not react to the bot, so this measures the bidder
 against the platform bots' habits, not against bots that adapt to it.
 
-Run from ``bigbadbots/``.
+Run from ``variants/bigbadbots/``.
 """
 
 from __future__ import annotations

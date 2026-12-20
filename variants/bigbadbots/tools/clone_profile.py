@@ -13,7 +13,7 @@ skipped. The tool prints how
 often the profile's most likely action matches the bot's actual choice on
 held-out matches, next to always guessing the bot's most common action.
 
-Run from ``bigbadbots/``.
+Run from ``variants/bigbadbots/``.
 """
 
 from __future__ import annotations

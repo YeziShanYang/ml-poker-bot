@@ -6,7 +6,7 @@ body offers and lots from each seat. Win rates come with Wilson 95% intervals.
     python -m sim.arena b3 rusher zoner turtle --seeds 50 --workers 6
     python -m sim.arena b3 rusher --seeds 100 --rules path/to/B3CFG.txt
 
-Run from ``bigbadbots/``. The first bot named is the one under test: with more
+Run from ``variants/bigbadbots/``. The first bot named is the one under test: with more
 than two names, it plays each of the others, and the others do not play each
 other unless ``--round-robin`` is given.
 """

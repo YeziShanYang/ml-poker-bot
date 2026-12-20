@@ -21,10 +21,10 @@ field/cfr_data/
 
 # Local-only material from the No Limit 2026 event: raw round downloads, the organizers'
 # starter kit and working notes.
-no-limit-2026/archive/
+variants/no-limit-2026/archive/
 
 # cluster launch files (contain cluster paths)
 training/jobs/
 *.tar.gz
-bigbadbots/data/
-bigbadbots/field/clones/
+variants/bigbadbots/data/
+variants/bigbadbots/field/clones/
