@@ -1,6 +1,6 @@
 """Smoke check for RivalBot: hand-built GameStates, printed decisions and timing.
 
-Run: python holdem/field/rival/check_rival.py
+Run: python field/rival/check_rival.py
 Every returned action is asserted legal for its state.
 """
 

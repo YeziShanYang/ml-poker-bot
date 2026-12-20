@@ -6,7 +6,7 @@
 #
 #   DEPTHS="10 15 25 40 60" HOURS=3 WORKERS=5 PARALLEL=3 BATCH=4096 PAIRS=400 \
 #   MAIN_HOURS=8 MAIN_WORKERS=12 MAIN_BATCH=8192 \
-#   SCRATCH=/tmp/$USER/cfr OUT=runs/cfr_depths bash holdem/field/train_depths.sh
+#   SCRATCH=/tmp/$USER/cfr OUT=runs/cfr_depths bash field/train_depths.sh
 #
 # Steps:
 #   1. Build the card pool once (unless POOL already exists, with its .buckets.npz next to
@@ -17,12 +17,12 @@
 #      a time, writing $OUT/cfr_data/blueprint_s<bb>.npz. With MAIN_HOURS > 0 the 100 bb
 #      blueprint trains at the same time (MAIN_WORKERS, MAIN_BATCH; resumed from MAIN_CKPT
 #      if given) and is written to $OUT/cfr_data/blueprint.npz. Otherwise
-#      holdem/field/cfr_data/blueprint.npz is copied there.
+#      field/cfr_data/blueprint.npz is copied there.
 #   3. Measure short-stack preflop play (sim/cfr_shortstack.py) for cfr_bot100 and cfr_bot.
 #   4. Play cfr_bot against cfr_bot100 in duplicate freezeouts (sim/match_risk.py, PAIRS
 #      pairs from seed base SEED, blinds on Chipzen's levels unless LEVELS=fixed).
 #
-# cfr_bot reads $OUT/cfr_data. cfr_bot100 reads OLD_DATA (default holdem/field/cfr_data),
+# cfr_bot reads $OUT/cfr_data. cfr_bot100 reads OLD_DATA (default field/cfr_data),
 # so it stays the bot as it was before this run even when the 100 bb blueprint is
 # retrained. Checkpoints go to $SCRATCH and are copied to $OUT/ckpt at the end.
 # Every process count here is per job: worker processes plus one coordinating process
@@ -47,14 +47,14 @@ MAIN_HOURS=${MAIN_HOURS:-0}
 MAIN_WORKERS=${MAIN_WORKERS:-$WORKERS}
 MAIN_BATCH=${MAIN_BATCH:-$BATCH}
 MAIN_CKPT=${MAIN_CKPT:-}
-OLD_DATA=${OLD_DATA:-$PWD/holdem/field/cfr_data}
+OLD_DATA=${OLD_DATA:-$PWD/field/cfr_data}
 MEASURE_DEPTHS=${MEASURE_DEPTHS:-"10,15,20,30"}
 PAIRS=${PAIRS:-200}
 SEED=${SEED:-33400}
 LEVELS=${LEVELS:-chipzen}
 H2H_WORKERS=${H2H_WORKERS:-$WORKERS}
 
-if [ ! -f holdem/field/cfr_train.py ]; then
+if [ ! -f field/cfr_train.py ]; then
     echo "run from the repository root" >&2
     exit 1
 fi
@@ -74,7 +74,7 @@ echo "scratch: $SCRATCH  out: $OUT  pool: $POOL"
 train() {  # train <stack> <budget flag> <budget> <workers> <batch> <out> <ckpt> <log> [extra args]
     local stack=$1 flag=$2 budget=$3 workers=$4 batch=$5 out=$6 ckpt=$7 log=$8
     shift 8
-    "$PY" holdem/field/cfr_train.py --stack "$stack" "$flag" "$budget" --workers "$workers" --batch "$batch" \
+    "$PY" field/cfr_train.py --stack "$stack" "$flag" "$budget" --workers "$workers" --batch "$batch" \
         --buckets "$BUCKETS" --pool "$POOL" --ckpt "$ckpt" --out "$out" --save-every "$SAVE_EVERY" "$@" \
         > "$log" 2>&1
     echo "trained $stack bb: $(tail -n 1 "$log")"
@@ -83,7 +83,7 @@ train() {  # train <stack> <budget flag> <budget> <workers> <batch> <out> <ckpt>
 # 1. card pool (and its buckets, next to it), built once before any parallel training
 if [ ! -f "$POOL" ]; then
     echo "building the card pool ($POOL_FLOPS flops)"
-    "$PY" holdem/field/cfr_train.py --hours 0 --workers 1 --buckets "$BUCKETS" --pool "$POOL" \
+    "$PY" field/cfr_train.py --hours 0 --workers 1 --buckets "$BUCKETS" --pool "$POOL" \
         --pool-flops "$POOL_FLOPS" --ckpt "$SCRATCH/pool_build_ckpt.npz" --out "$SCRATCH/pool_build_bp.npz" \
         > "$OUT/pool.log" 2>&1
 fi
@@ -123,15 +123,15 @@ cp "${POOL%.npz}.buckets.npz" "$OUT/ckpt/" 2>/dev/null || true
 
 # 3. short-stack preflop play, old and new
 export CFR_BOT_DATA="$DATA" CFR_BOT100_DATA="$OLD_DATA"
-"$PY" holdem/sim/cfr_shortstack.py --bot cfr_bot100 --depths "$MEASURE_DEPTHS" \
+"$PY" sim/cfr_shortstack.py --bot cfr_bot100 --depths "$MEASURE_DEPTHS" \
     --out "$OUT/shortstack_old.json" > "$OUT/shortstack_old.log" 2>&1
-"$PY" holdem/sim/cfr_shortstack.py --bot cfr_bot --depths "$MEASURE_DEPTHS" \
+"$PY" sim/cfr_shortstack.py --bot cfr_bot --depths "$MEASURE_DEPTHS" \
     --out "$OUT/shortstack_new.json" > "$OUT/shortstack_new.log" 2>&1
 tail -n 6 "$OUT/shortstack_old.log" "$OUT/shortstack_new.log"
 
 # 4. head to head
 if [ "$PAIRS" -gt 0 ]; then
-    "$PY" holdem/sim/match_risk.py --hero x:cfr_bot --opponents x:cfr_bot100 --levels "$LEVELS" \
+    "$PY" sim/match_risk.py --hero x:cfr_bot --opponents x:cfr_bot100 --levels "$LEVELS" \
         --pairs "$PAIRS" --seed "$SEED" --workers "$H2H_WORKERS" --out "$OUT/h2h.json" > "$OUT/h2h.log" 2>&1
     head -n 4 "$OUT/h2h.log"
 fi

@@ -19,7 +19,7 @@
 # Stages write their output (or OUT/<stage>.done), so a rerun resumes. Run from the repository root.
 set -euo pipefail
 PY=${PY:-.venv/bin/python}
-RUNS=holdem/training/runs
+RUNS=training/runs
 OUT=${OUT:-$RUNS/format6/run}
 CPUS=${CPUS:-${SLURM_CPUS_PER_TASK:-8}}
 WORKERS=${WORKERS:-$(( CPUS > 1 ? CPUS - 1 : 1 ))}
@@ -58,7 +58,7 @@ for f in "$BASE/policy.npz" "$BASE/range.npz" "$BASE/hu/policy.npz" "$COPIES_TRA
 done
 replica() {  # replica <out json> <models folder> <copy file in $C> [strong model]
     [ -f "$1" ] && return 0
-    $PY -I holdem/sim/chipzen_event.py run --copies "$C" --model "$3" --models "$2" --events "$EVENTS" \
+    $PY -I sim/chipzen_event.py run --copies "$C" --model "$3" --models "$2" --events "$EVENTS" \
         --seed "$EVAL_SEED" --workers "$CPUS" --out "$1" ${4:+--strong-model "$4"} > "${1%.json}.log" 2>&1 \
         || log "evaluation $1 failed"
 }
@@ -69,7 +69,7 @@ mkdir -p "$E"
 if [ ! -f "$POOL" ]; then
     log "tables: $POOL_EVENTS copies-only events on $C/$COPIES_ALL"
     mkdir -p "$(dirname "$POOL")"
-    $PY -I holdem/training/event6.py pool --copies "$C" --model "$COPIES_ALL" ${STRONG:+--strong-model "$STRONG"} \
+    $PY -I training/event6.py pool --copies "$C" --model "$COPIES_ALL" ${STRONG:+--strong-model "$STRONG"} \
         --events "$POOL_EVENTS" --workers "$CPUS" --seed "$POOL_SEED" --out "$POOL" > "$OUT/pool.log" 2>&1 \
         || { log "tables failed: $(tail -n 3 "$OUT/pool.log")"; exit 1; }
 fi
@@ -77,7 +77,7 @@ if [ ! -f "$OBJECTIVE" ]; then
     replica "$E/base_strong.json" "$BASE" "$COPIES_ALL" "$STRONG"
     [ -f "$E/base_strong.json" ] || { log "no replica run for the objective"; exit 1; }
     mkdir -p "$(dirname "$OBJECTIVE")"
-    $PY -I holdem/training/event6.py objective --base "$OBJ_BASE" --replica "$E/base_strong.json" --out "$OBJECTIVE" \
+    $PY -I training/event6.py objective --base "$OBJ_BASE" --replica "$E/base_strong.json" --out "$OBJECTIVE" \
         2>&1 | tee -a "$OUT/summary.txt"
     [ -f "$OBJECTIVE" ] || { log "objective failed"; exit 1; }
 fi
@@ -99,10 +99,10 @@ if [ ! -f "$OUT/policy.done" ]; then
                 --torch-threads "$TORCH_THREADS" --seed "$SEED" --time-limit-s "$left")
         if [ -f "$OUT/policy/checkpoint.pt" ]; then
             log "policy: resuming, ${left}s left"
-            $PY holdem/training/ppo.py "${common[@]}" --resume "$OUT/policy/checkpoint.pt" >> "$OUT/policy.out" 2>&1
+            $PY training/ppo.py "${common[@]}" --resume "$OUT/policy/checkpoint.pt" >> "$OUT/policy.out" 2>&1
         else
             log "policy: PPO from $BASE/policy.npz for ${left}s, $WORKERS workers x $SAMPLES decisions"
-            $PY holdem/training/ppo.py "${common[@]}" --init-from "$BASE/policy.npz" > "$OUT/policy.out" 2>&1
+            $PY training/ppo.py "${common[@]}" --init-from "$BASE/policy.npz" > "$OUT/policy.out" 2>&1
         fi
     fi
     touch "$OUT/policy.done"
@@ -134,7 +134,7 @@ for f in "${ckpts[@]}"; do
     models_for "$f" "$E/models_$name"
     replica "$E/${name}_heldout.json" "$E/models_$name" "$COPIES_EVAL"
     won=$($PY -c "import json, sys; d = json.load(open(sys.argv[1])); print(sum(e['entrants']['hero']['won'] for e in d['events']))" "$E/${name}_heldout.json" 2>/dev/null || echo -1)
-    log "held out: $name won $won of $EVENTS; vs base: $($PY -I holdem/sim/chipzen_event.py compare "$E/${name}_heldout.json" "$E/base_heldout.json" | head -n 3 | tr '\n' ';')"
+    log "held out: $name won $won of $EVENTS; vs base: $($PY -I sim/chipzen_event.py compare "$E/${name}_heldout.json" "$E/base_heldout.json" | head -n 3 | tr '\n' ';')"
     if [ "$won" -gt "$best_won" ]; then best=$name; best_won=$won; fi
 done
 echo "$best" > "$E/selected.txt"
@@ -146,9 +146,9 @@ replica "$E/${best}_strong.json" "$E/models_$best" "$COPIES_ALL" "$STRONG"
     for f in "${ckpts[@]}"; do
         name=$(basename "$f" .npz)
         echo "== $name vs base, held out"
-        $PY -I holdem/sim/chipzen_event.py compare "$E/${name}_heldout.json" "$E/base_heldout.json"
+        $PY -I sim/chipzen_event.py compare "$E/${name}_heldout.json" "$E/base_heldout.json"
     done
     echo "== $best vs base, copies of all matches${STRONG:+ with the fine-tuned copies}"
-    $PY -I holdem/sim/chipzen_event.py compare "$E/${best}_strong.json" "$E/base_strong.json"
+    $PY -I sim/chipzen_event.py compare "$E/${best}_strong.json" "$E/base_strong.json"
 } > "$OUT/report.txt" 2>&1
 cat "$OUT/report.txt" | tee -a "$OUT/summary.txt"

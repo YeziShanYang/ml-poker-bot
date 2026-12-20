@@ -14,10 +14,10 @@ match the cards its opponent received in the other. Reported per pair:
 With `--table` several opponents share a table and the report is how often the bot
 finishes first (no duplicate seating or luck adjustment).
 
-    python holdem/sim/matches.py --opponent rival --matches 200
-    python holdem/sim/matches.py --opponent rival --matches 200 --pushfold 12 --out a.json
-    python holdem/sim/matches.py --compare a.json b.json
-    python holdem/sim/matches.py --table rival,tag,lag,station,maniac --matches 100
+    python sim/matches.py --opponent rival --matches 200
+    python sim/matches.py --opponent rival --matches 200 --pushfold 12 --out a.json
+    python sim/matches.py --compare a.json b.json
+    python sim/matches.py --table rival,tag,lag,station,maniac --matches 100
 """
 
 import argparse

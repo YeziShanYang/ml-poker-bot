@@ -35,11 +35,11 @@ every 20 hands as Chipzen freezeouts do (`sim.harness.CHIPZEN_LEVELS`). `--names
 opponents a display name at match start (a JSON file {opponent entry: name}), so a bot
 with heads-up specialists (`models/hu/specialists/index.json`) plays the listed ones.
 
-    python holdem/sim/match_risk.py --pairs 200 --out risk.json
-    python holdem/sim/match_risk.py --load risk.json
-    python holdem/sim/match_risk.py --compare new.json base.json   # paired by seed
-    python holdem/sim/match_risk.py --opponents v2=policy:v2.npz,pop:reg,agent:cfr_bot --opponent-stats
-    python holdem/sim/match_risk.py --hero x:cfr_bot --opponents x:cfr_bot100 --levels chipzen --pairs 300
+    python sim/match_risk.py --pairs 200 --out risk.json
+    python sim/match_risk.py --load risk.json
+    python sim/match_risk.py --compare new.json base.json   # paired by seed
+    python sim/match_risk.py --opponents v2=policy:v2.npz,pop:reg,agent:cfr_bot --opponent-stats
+    python sim/match_risk.py --hero x:cfr_bot --opponents x:cfr_bot100 --levels chipzen --pairs 300
 """
 
 import argparse

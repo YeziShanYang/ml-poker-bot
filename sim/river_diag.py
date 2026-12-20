@@ -19,9 +19,9 @@ of our river decisions with two players in the hand the script computes:
   mixture over those, so differences between strategies are paired by spot and free of card
   luck. This scores the first action only (later decisions are the policy's for everyone).
 
-    python holdem/sim/river_diag.py --models DIR --matches 40 --workers 9 --out spots.jsonl
-    python holdem/sim/river_diag.py --models DIR --opponent clone:<key> --clone-model FILE ...
-    python holdem/sim/river_diag.py --report spots.jsonl
+    python sim/river_diag.py --models DIR --matches 40 --workers 9 --out spots.jsonl
+    python sim/river_diag.py --models DIR --opponent clone:<key> --clone-model FILE ...
+    python sim/river_diag.py --report spots.jsonl
 """
 
 import argparse

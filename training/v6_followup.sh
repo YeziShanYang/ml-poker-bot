@@ -20,14 +20,14 @@
 # Results already saved are kept, so a rerun resumes. Writes OUT/report.md
 # (sim/v6_followup_report.py). Nothing ships.
 #
-#   bash holdem/training/v6_followup.sh
+#   bash training/v6_followup.sh
 set -euo pipefail
-OUT=${OUT:-holdem/training/runs/v6_followup}
+OUT=${OUT:-training/runs/v6_followup}
 PY=${PY:-.venv/bin/python}
 CPUS=${CPUS:-${SLURM_CPUS_PER_TASK:-8}}
 WORKERS=${WORKERS:-$CPUS}
-RUNS=holdem/training/runs
-MODELS=holdem/bot/models
+RUNS=training/runs
+MODELS=bot/models
 HU=${HU:-$RUNS/v6_hu_s616}
 SIX=${SIX:-$RUNS/v6_6max_s616}
 V1_POLICY=${V1_POLICY:-$RUNS/v1/policy_latest.npz}
@@ -85,7 +85,7 @@ freezeouts() {
     local tag=$1 seed=$2 opps=$3 out=$4
     shift 4
     [ -f "$out" ] && return 0
-    $PY holdem/sim/match_risk.py --opponents "$opps" --pairs-scale "$PAIRS_SCALE" "$@" --models "$OUT/models/$tag" \
+    $PY sim/match_risk.py --opponents "$opps" --pairs-scale "$PAIRS_SCALE" "$@" --models "$OUT/models/$tag" \
         --workers "$WORKERS" --seed "$seed" --out "$out" > "${out%.json}.txt" 2>&1
     log "freezeouts $(basename "$out") done"
 }
@@ -94,7 +94,7 @@ rival_cash() {
     local tag=$1 seed=$2 out=$3
     shift 3
     [ -f "$out" ] && return 0
-    $PY holdem/sim/evaluate.py "$@" --models "$OUT/models/$tag" --policy "$OUT/models/$tag/policy.npz" \
+    $PY sim/evaluate.py "$@" --models "$OUT/models/$tag" --policy "$OUT/models/$tag/policy.npz" \
         --opponents rival --hands "$RIVAL_HANDS" --chunks "$CHUNKS" --workers "$WORKERS" --seed "$seed" \
         --out "$out" > "${out%.json}.txt" 2>&1
     log "rival cash $(basename "$out"): $(tail -n 1 "${out%.json}.txt")"
@@ -113,7 +113,7 @@ freezeouts H0 $SEL_SEED rival "$E/sel_H0.json" "${CFG[@]}"
 for tag in $SEL_TAGS; do
     freezeouts $tag $SEL_SEED rival "$E/sel_$tag.json" "${CFG[@]}"
 done
-CHOSEN=$($PY holdem/sim/v6_followup_report.py select "$E" $SEL_TAGS 2>> "$OUT/summary.txt")
+CHOSEN=$($PY sim/v6_followup_report.py select "$E" $SEL_TAGS 2>> "$OUT/summary.txt")
 [ -n "$CHOSEN" ] || { log "no checkpoint selected"; exit 1; }
 log "selected checkpoint: $CHOSEN"
 for tag in H0 "$CHOSEN"; do
@@ -128,11 +128,11 @@ for L in A B C D; do
         out=$E/z6${L}_$tag.json
         [ -f "$out" ] && continue
         if [ $tag = cand ]; then m=(--models $SIX/cand_models --hu-models $MODELS); else m=(--models $MODELS); fi
-        $PY holdem/sim/chipzen6.py --lineup "$lineup" --matches "$Z6_MATCHES" "${m[@]}" --workers "$WORKERS" \
+        $PY sim/chipzen6.py --lineup "$lineup" --matches "$Z6_MATCHES" "${m[@]}" --workers "$WORKERS" \
             --seed "$Z6_SEED" --out "$out" > "${out%.json}.txt" 2>&1
         log "6-max $L $tag: $(grep -m 1 'first' "${out%.json}.txt" || true)"
     done
 done
 
-$PY holdem/sim/v6_followup_report.py report "$E" --checkpoints $SEL_TAGS --out "$OUT/report.md" > /dev/null
+$PY sim/v6_followup_report.py report "$E" --checkpoints $SEL_TAGS --out "$OUT/report.md" > /dev/null
 log "done"

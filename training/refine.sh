@@ -16,9 +16,9 @@
 set -euo pipefail
 
 PY=${PY:-.venv/bin/python}
-OUT=${OUT:-holdem/training/runs/refine}
+OUT=${OUT:-training/runs/refine}
 WORKERS=${WORKERS:-8}
-RUNS=holdem/training/runs
+RUNS=training/runs
 START_CKPT=${START_CKPT:-$RUNS/league/r3/policy/checkpoint.pt}
 START_POLICY=${START_POLICY:-$RUNS/league/r3/policy/policy_latest.npz}
 TIME_LIMIT_S=${TIME_LIMIT_S:-25000}   # training only; confirmation follows
@@ -30,7 +30,7 @@ TABLES=${TABLES:-$(( (160 * SAMPLES + 6000) / 12000 ))}  # sessions as long as o
 TORCH_THREADS=${TORCH_THREADS:-$WORKERS}
 POOL_SIZE=${POOL_SIZE:-1000}
 L=$RUNS/league
-POOL=${POOL:-holdem/bot/models/policy.npz,$RUNS/v2/policy_0150.npz,$RUNS/v4/policy_latest.npz,$(
+POOL=${POOL:-bot/models/policy.npz,$RUNS/v2/policy_0150.npz,$RUNS/v4/policy_latest.npz,$(
     for r in 1 2 3 4 5; do printf '%s,' "$L/r$r/policy/policy_latest.npz"; done
 )$RUNS/exploit_v3_60/policy_latest.npz,$RUNS/exploit_v2_150/policy_latest.npz,$RUNS/exploit_v4/policy_latest.npz$(
     for r in 1 2 3 4 5; do printf ',%s' "$L/r$r/exploiter/policy_latest.npz"; done
@@ -51,7 +51,7 @@ if [ ! -f "$OUT/train.done" ]; then
         log "refining $START_CKPT for up to ${TIME_LIMIT_S}s: workers $WORKERS, samples $SAMPLES, tables $TABLES, lr $LR, pool $(echo "$POOL" | tr ',' '\n' | wc -l | tr -d ' '), adaptive field weights"
         init=(--init-from "$START_CKPT" --pool-init "$POOL")
     fi
-    $PY holdem/training/ppo.py --out "$OUT/policy" "${init[@]}" --iters $MAX_ITERS --time-limit-s $TIME_LIMIT_S \
+    $PY training/ppo.py --out "$OUT/policy" "${init[@]}" --iters $MAX_ITERS --time-limit-s $TIME_LIMIT_S \
         --snapshot $SNAPSHOT --workers $WORKERS --samples $SAMPLES --tables $TABLES \
         --lr $LR --entropy-start 0.005 --entropy-end 0.003 --p-self 0.4 --p-pool 0.4 --pool-size $POOL_SIZE \
         --range-model $RANGE --tilt --field-adaptive --torch-threads $TORCH_THREADS \
@@ -66,4 +66,4 @@ reset_confirm "$(cksum < "$OUT/candidate/policy.npz" | cut -d' ' -f1)"
 confirm_policy cand "$OUT/candidate/policy.npz" 1
 confirm_policy start "$START_POLICY" 1
 confirm_policy base "$SHIPPED_POLICY"
-log "verdict: $($PY holdem/sim/league_report.py refine-report "$OUT") (see $OUT/report.md)"
+log "verdict: $($PY sim/league_report.py refine-report "$OUT") (see $OUT/report.md)"

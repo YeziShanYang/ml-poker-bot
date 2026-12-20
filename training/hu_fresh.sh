@@ -1,5 +1,5 @@
 #!/bin/bash
-# Heads-up warm-start versus fresh-start screening run (holdem/HU_FRESH_START_EXPERIMENT.md).
+# Heads-up warm-start versus fresh-start screening run (HU_FRESH_START_EXPERIMENT.md).
 # One arm per job; initialization is the only intended difference between ARM=warm and
 # ARM=fresh. Both use the v6 architecture, the frozen v6 heads-up range model and the same
 # stronger opponent mix, seeds, schedules and evaluations:
@@ -24,8 +24,8 @@
 # Stages write OUT/<stage>.done, so a rerun resumes. Writes OUT/manifest.json and
 # OUT/report.md (sim/hu_fresh_report.py). Nothing ships.
 #
-#   ARM=warm bash holdem/training/hu_fresh.sh
-#   ARM=fresh bash holdem/training/hu_fresh.sh
+#   ARM=warm bash training/hu_fresh.sh
+#   ARM=fresh bash training/hu_fresh.sh
 #
 # Reward arms reuse ARM=warm as their control (same start, opponents, seeds and evaluation
 # decks) and change only the training reward:
@@ -42,13 +42,13 @@ case $ARM in
     *) echo "ARM must be warm, fresh, basebb or crosshand" >&2; exit 2 ;;
 esac
 SEED=${SEED:-727}
-OUT=${OUT:-holdem/training/runs/hu_${ARM}_s$SEED}
+OUT=${OUT:-training/runs/hu_${ARM}_s$SEED}
 PY=${PY:-.venv/bin/python}
 CPUS=${CPUS:-${SLURM_CPUS_PER_TASK:-8}}
 WORKERS=${WORKERS:-$CPUS}
 TORCH_THREADS=${TORCH_THREADS:-$(( CPUS / 2 > 0 ? CPUS / 2 : 1 ))}
-RUNS=holdem/training/runs
-MODELS=holdem/bot/models
+RUNS=training/runs
+MODELS=bot/models
 V6=$RUNS/v6_hu_s616
 RANGE=$V6/range.npz
 STUDENT=$V6/distill/student.npz
@@ -77,7 +77,7 @@ done_() { [ -f "$OUT/$1.done" ]; }
 mark() { touch "$OUT/$1.done"; }
 
 # 0. preflight: every intended input must exist
-need=("$RANGE" "$PHH_MODEL" holdem/field/cfr_data/blueprint.npz $MODELS/policy.npz $MODELS/range.npz
+need=("$RANGE" "$PHH_MODEL" field/cfr_data/blueprint.npz $MODELS/policy.npz $MODELS/range.npz
       $V6/cand_models/policy.npz)
 [ "$ARM" != fresh ] && need+=("$STUDENT")
 IFS=, read -r -a anchor_files <<< "$ANCHORS"
@@ -123,12 +123,12 @@ if ! done_ policy; then
     left=$(( left > 60 ? left : 60 ))
     if [ -f "$OUT/policy/checkpoint.pt" ]; then
         log "policy: resuming, ${left}s left"
-        $PY holdem/training/ppo.py "${common[@]}" --resume "$OUT/policy/checkpoint.pt" --time-limit-s "$left" \
+        $PY training/ppo.py "${common[@]}" --resume "$OUT/policy/checkpoint.pt" --time-limit-s "$left" \
             >> "$OUT/policy.out" 2>&1
     else
         init=(); [ "$ARM" != fresh ] && init=(--init-from "$STUDENT")
         log "policy: PPO ($ARM start) for up to $ITERS iterations or ${left}s"
-        $PY holdem/training/ppo.py "${common[@]}" ${init[@]+"${init[@]}"} --time-limit-s "$left" \
+        $PY training/ppo.py "${common[@]}" ${init[@]+"${init[@]}"} --time-limit-s "$left" \
             > "$OUT/policy.out" 2>&1
     fi
     $PY - "$OUT/policy/log.jsonl" > "$OUT/policy_summary.txt" <<'EOF'
@@ -174,13 +174,13 @@ CFG=(--no-solver --tournament 0.02 --tournament-model $MODELS/tournament.npz
 CASH=(--fixed-work --no-solver --raise-prior --equity-samples 8000)
 freezeouts() {  # TAG SEED SCALE OUT
     [ -f "$4" ] && return 0
-    $PY holdem/sim/match_risk.py --opponents rival,phh --pairs-scale "$3" "${CFG[@]}" --models "$OUT/models/$1" \
+    $PY sim/match_risk.py --opponents rival,phh --pairs-scale "$3" "${CFG[@]}" --models "$OUT/models/$1" \
         --workers "$WORKERS" --seed "$2" --out "$4" > "${4%.json}.txt" 2>&1
     log "freezeouts $(basename "$4") done"
 }
 rival_cash() {  # TAG SEED OUT
     [ -f "$3" ] && return 0
-    $PY holdem/sim/evaluate.py "${CASH[@]}" --models "$OUT/models/$1" --policy "$OUT/models/$1/policy.npz" \
+    $PY sim/evaluate.py "${CASH[@]}" --models "$OUT/models/$1" --policy "$OUT/models/$1/policy.npz" \
         --opponents rival --hands "$RIVAL_HANDS" --chunks "$CHUNKS" --workers "$WORKERS" --seed "$2" \
         --out "$3" > "${3%.json}.txt" 2>&1
     log "rival cash $(basename "$3"): $(tail -n 1 "${3%.json}.txt")"
@@ -196,5 +196,5 @@ for tag in v3 v6 ck$PRIMARY; do
     rival_cash $tag $CONF_SEED "$E/cash_$tag.json"
 done
 
-$PY holdem/sim/hu_fresh_report.py "$OUT" --out "$OUT/report.md" > /dev/null
+$PY sim/hu_fresh_report.py "$OUT" --out "$OUT/report.md" > /dev/null
 log "done"

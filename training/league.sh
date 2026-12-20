@@ -22,7 +22,7 @@
 set -euo pipefail
 
 PY=${PY:-.venv/bin/python}
-OUT=${OUT:-holdem/training/runs/league}
+OUT=${OUT:-training/runs/league}
 ROUNDS=${ROUNDS:-6}
 WORKERS=${WORKERS:-8}
 POLICY_ITERS=${POLICY_ITERS:-40}
@@ -44,10 +44,10 @@ FIELD_PAIRS=${FIELD_PAIRS:-4800}
 TABLE_DECKS=${TABLE_DECKS:-1200}
 CHUNKS=${CHUNKS:-24}
 TORCH_THREADS=${TORCH_THREADS:-$WORKERS}
-RUNS=holdem/training/runs
+RUNS=training/runs
 START_CKPT=${START_CKPT:-$RUNS/v3/checkpoint.pt}
-START_POLICY=${START_POLICY:-holdem/bot/models/policy.npz}
-BASE_POOL=${BASE_POOL:-holdem/bot/models/policy.npz,$RUNS/v2/policy_0150.npz,$RUNS/v4/policy_latest.npz}
+START_POLICY=${START_POLICY:-bot/models/policy.npz}
+BASE_POOL=${BASE_POOL:-bot/models/policy.npz,$RUNS/v2/policy_0150.npz,$RUNS/v4/policy_latest.npz}
 EXPLOITERS=${EXPLOITERS:-$RUNS/exploit_v3_60/policy_latest.npz,$RUNS/exploit_v2_150/policy_latest.npz,$RUNS/exploit_v4/policy_latest.npz}
 FIELD=rival,sdk_tag,tag,lag,maniac,station
 mkdir -p "$OUT"
@@ -55,16 +55,16 @@ source "$(dirname "$0")/pipeline_lib.sh"
 
 evaluate() {  # name policy
     local name=$1 policy=$2
-    $PY holdem/sim/evaluate.py --fixed-work --policy "$policy" --query-ranges $QUERY --opponents $FIELD \
+    $PY sim/evaluate.py --fixed-work --policy "$policy" --query-ranges $QUERY --opponents $FIELD \
         --hands $FIELD_PAIRS --chunks $CHUNKS --workers $WORKERS --out "$OUT/eval_$name.json" \
         > "$OUT/eval_$name.txt" 2>&1
-    $PY holdem/sim/table_eval.py --lineup $WEAK_TABLE --hands $TABLE_DECKS --chunks $CHUNKS --workers $WORKERS \
+    $PY sim/table_eval.py --lineup $WEAK_TABLE --hands $TABLE_DECKS --chunks $CHUNKS --workers $WORKERS \
         --fixed-work --policy "$policy" --out "$OUT/t6_$name.json" > "$OUT/t6_$name.txt" 2>&1
 }
 
 select_and_confirm() {
     local cand_round
-    cand_round=$($PY holdem/sim/league_report.py select "$OUT")
+    cand_round=$($PY sim/league_report.py select "$OUT")
     mkdir -p "$OUT/candidate"
     echo "$cand_round" > "$OUT/candidate/round.txt"
     cp "$OUT/r$cand_round/policy/policy_latest.npz" "$OUT/candidate/policy.npz"
@@ -72,7 +72,7 @@ select_and_confirm() {
     log "candidate: round $cand_round; confirming it and the shipped policy on fresh seeds"
     confirm_policy cand "$OUT/candidate/policy.npz" 1
     confirm_policy base "$SHIPPED_POLICY"
-    log "verdict: $($PY holdem/sim/league_report.py report "$OUT") (see $OUT/report.md)"
+    log "verdict: $($PY sim/league_report.py report "$OUT") (see $OUT/report.md)"
 }
 
 if [ "$CONFIRM_ONLY" = 1 ]; then
@@ -107,16 +107,16 @@ for r in $(seq 1 "$ROUNDS"); do
     if [ ! -f "$R/exploiter.done" ]; then
         rm -rf "$R/exploiter"
         log "round $r: training exploiter against $policy"
-        $PY holdem/training/ppo.py --out "$R/exploiter" --init-from "$ckpt" --frozen-opponents "$policy" \
+        $PY training/ppo.py --out "$R/exploiter" --init-from "$ckpt" --frozen-opponents "$policy" \
             --iters $EXPLOIT_ITERS --snapshot $SNAPSHOT --workers $WORKERS --samples $EXPLOIT_SAMPLES --tables $EXPLOIT_TABLES \
             --lr 0.0002 --entropy-start 0.005 --entropy-end 0.002 --p-self 0 --p-pool 1 --p-heads-up 1 \
             --range-model $RANGE --torch-threads $TORCH_THREADS --seed $((100 + r)) > "$R/exploiter.out" 2>&1
         touch "$R/exploiter.done"
     fi
     if [ ! -f "$R/measure.done" ]; then
-        $PY holdem/sim/leaks.py --no-solver --policy "$policy" --opponent "$ex" --hands $EXPLOIT_PAIRS \
+        $PY sim/leaks.py --no-solver --policy "$policy" --opponent "$ex" --hands $EXPLOIT_PAIRS \
             --workers $WORKERS > "$R/leaks_exploiter_policy.txt" 2>&1
-        $PY holdem/sim/leaks.py --policy "$policy" --opponent "$ex" --hands $EXPLOIT_PAIRS --workers $WORKERS \
+        $PY sim/leaks.py --policy "$policy" --opponent "$ex" --hands $EXPLOIT_PAIRS --workers $WORKERS \
             > "$R/leaks_exploiter.txt" 2>&1
         log "round $r: exploiter vs current policy alone (policy's view): $(head -n 1 "$R/leaks_exploiter_policy.txt")"
         log "round $r: exploiter vs full configuration (policy's view): $(head -n 1 "$R/leaks_exploiter.txt")"
@@ -126,7 +126,7 @@ for r in $(seq 1 "$ROUNDS"); do
     if [ ! -f "$R/policy.done" ]; then
         rm -rf "$R/policy"
         log "round $r: training policy against $(echo "$exploiters" | tr ',' '\n' | wc -l | tr -d ' ') exploiters"
-        $PY holdem/training/ppo.py --out "$R/policy" --init-from "$ckpt" --iters $POLICY_ITERS \
+        $PY training/ppo.py --out "$R/policy" --init-from "$ckpt" --iters $POLICY_ITERS \
             --snapshot $SNAPSHOT --workers $WORKERS --samples $POLICY_SAMPLES --tables $POLICY_TABLES \
             --lr $LR --lr-end $LR_END --entropy-start 0.005 --entropy-end 0.003 \
             --p-self 0.4 --p-pool 0.4 --pool-size 40 --range-model $RANGE --tilt --field-adaptive \
@@ -134,8 +134,8 @@ for r in $(seq 1 "$ROUNDS"); do
             > "$R/policy.out" 2>&1
         evaluate "r$r" "$R/policy/policy_latest.npz"
         log "round $r policy: $(tail -n 7 "$OUT/eval_r$r.txt" | tr '\n' ' ')"
-        log "round $r policy, paired with start: $($PY holdem/sim/evaluate.py --compare "$OUT/eval_r$r.json" "$OUT/eval_start.json" | tr '\n' ' ')"
-        log "round $r policy, 6 seats: $(tail -n 1 "$OUT/t6_r$r.txt") | paired with start: $($PY holdem/sim/table_eval.py --compare "$OUT/t6_r$r.json" "$OUT/t6_start.json")"
+        log "round $r policy, paired with start: $($PY sim/evaluate.py --compare "$OUT/eval_r$r.json" "$OUT/eval_start.json" | tr '\n' ' ')"
+        log "round $r policy, 6 seats: $(tail -n 1 "$OUT/t6_r$r.txt") | paired with start: $($PY sim/table_eval.py --compare "$OUT/t6_r$r.json" "$OUT/t6_start.json")"
         touch "$R/policy.done"
         last_round_s=$(( $(date +%s) - round_start ))
     fi

@@ -20,7 +20,7 @@ agent bot's configured weight is multiplied by max(FLOOR, 1 - clip(ema / CAP, 0,
 ema is the moving average of the learner's training bb/100 against that bot; with
 `--balance-hands`, hand shares then follow these faded weights.
 
-    python holdem/training/ppo.py --out holdem/training/runs/v1 --iters 200
+    python training/ppo.py --out training/runs/v1 --iters 200
 """
 
 import argparse

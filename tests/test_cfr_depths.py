@@ -42,7 +42,7 @@ def test_pot_from_spr_inverts_at_any_depth():
 # ---------------------------------------------------------------------- the bot
 BLUEPRINT = Path(__file__).resolve().parents[1] / "field" / "cfr_data" / "blueprint.npz"
 needs_blueprint = pytest.mark.skipif(not BLUEPRINT.exists(),
-                                     reason="blueprint not present; holdem/field/cfr_train.py builds it")
+                                     reason="blueprint not present; field/cfr_train.py builds it")
 
 
 def _data_dir(tmp_path, depths=(15,)):

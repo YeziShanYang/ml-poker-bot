@@ -1,8 +1,8 @@
 """Report: heads-up freezeouts with the all-in veto on and off, for several policies.
 
-    python holdem/sim/veto_diag_report.py holdem/training/runs/hu_veto_diag \\
-        --out holdem/training/runs/hu_veto_diag/report.md \\
-        --reference v3=holdem/training/runs/hu_warm_s727/eval/conf_v3.json ...
+    python sim/veto_diag_report.py training/runs/hu_veto_diag \\
+        --out training/runs/hu_veto_diag/report.md \\
+        --reference v3=training/runs/hu_warm_s727/eval/conf_v3.json ...
 
 DIR holds <policy>_on.json and <policy>_off.json (`match_risk.py --out`) for each policy:
 "on" plays the all-in veto at its evaluation margin, "off" the same command with

@@ -17,9 +17,9 @@ lies entirely below zero and at least one lies entirely above zero.
 the refined policy and the policy it started from, each against the shipped policy,
 and the refined policy minus its start.
 
-    python holdem/sim/league_report.py select OUT          # prints the candidate round
-    python holdem/sim/league_report.py report OUT          # league: writes OUT/report.md
-    python holdem/sim/league_report.py refine-report OUT   # refine: writes OUT/report.md
+    python sim/league_report.py select OUT          # prints the candidate round
+    python sim/league_report.py report OUT          # league: writes OUT/report.md
+    python sim/league_report.py refine-report OUT   # refine: writes OUT/report.md
 """
 
 import json

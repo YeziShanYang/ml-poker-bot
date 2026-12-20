@@ -30,9 +30,9 @@ and the share of that read in a strong class is stored: QQ+ or AK for the 4-bet,
 pair or better for the river line. It is stored for the model's read alone and with the
 live bot's 4-bet prior (`nlhe.raise_prior`) for an opponent not yet seen 4-betting.
 
-    python holdem/training/phh_data.py poker-hand-histories.zip --out runs/phh/shards \
-        --workers 32 --reads holdem/bot/models/range.npz
-    python holdem/training/phh_data.py sample.zip --out /tmp/shards --limit-files 20
+    python training/phh_data.py poker-hand-histories.zip --out runs/phh/shards \
+        --workers 32 --reads bot/models/range.npz
+    python training/phh_data.py sample.zip --out /tmp/shards --limit-files 20
 """
 
 import argparse

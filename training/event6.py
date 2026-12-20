@@ -26,11 +26,11 @@ with the fine-tuned copies (`training/copy_rl.py`) playing the keys they were tr
 pool or self-play session the learner's past versions or the learner itself take their seats,
 on the same stacks.
 
-    python -I holdem/training/event6.py pool --copies holdem/training/runs/chipzen_clone6 \\
-        --strong-model holdem/training/runs/copy_rl2/lam0.001/policy_00500.npz --events 400 \\
-        --out holdem/training/runs/format6/tables.json
-    python -I holdem/training/event6.py objective --base holdem/training/runs/sm_v7_s1061/fit0/tourney.json \\
-        --replica holdem/training/runs/chipzen_event/v63_strong.json --out holdem/training/runs/format6/objective.json
+    python -I training/event6.py pool --copies training/runs/chipzen_clone6 \\
+        --strong-model training/runs/copy_rl2/lam0.001/policy_00500.npz --events 400 \\
+        --out training/runs/format6/tables.json
+    python -I training/event6.py objective --base training/runs/sm_v7_s1061/fit0/tourney.json \\
+        --replica training/runs/chipzen_event/v63_strong.json --out training/runs/format6/objective.json
 """
 
 import argparse

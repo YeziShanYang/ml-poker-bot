@@ -3,7 +3,7 @@
 # anything.
 #
 #   [SIXMAX=<v7 6-max checkpoint .npz>] [SIXMAX_TOUR=<json>] \
-#       bash holdem/training/v7_image.sh <v7 heads-up checkpoint .npz, or - for none> <out folder> \
+#       bash training/v7_image.sh <v7 heads-up checkpoint .npz, or - for none> <out folder> \
 #       [<v6 models folder for the format without a v7 model>]
 #
 # The folder holds the bot code (v7_bot.py as the entry point, bot.py and nlhe/ for the v6 fallback),

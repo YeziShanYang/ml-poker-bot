@@ -38,16 +38,16 @@ tournaments (round-one tables, then a final table of their advancers). `fit` run
 hero bot (default the shipped v6 6-max image) against a Chipzen-like field and refits the
 objective; `sample_episode` draws the tables v7 6-max training plays.
 
-    python holdem/training/tourney.py fit --out holdem/training/runs/tourney_fit --tables 300 --finals 300
+    python training/tourney.py fit --out training/runs/tourney_fit --tables 300 --finals 300
 
 The hero can be a v7 model folder (`--hero-v7`, with `--fallback` a v6 models folder for the
 format it has no v7 model for). `eval` plays the same first-round and final tables (same seeds,
 fields, seats and cards) with one hero and writes each table's result, so two heroes compare
 table by table (`compare`):
 
-    python holdem/training/tourney.py eval --out a.json --hero-v7 runs/x/models/v7_0100 --fallback runs/chipzen_v6/bot/models
-    python holdem/training/tourney.py eval --out b.json --finals-from a.json
-    python holdem/training/tourney.py compare a.json b.json
+    python training/tourney.py eval --out a.json --hero-v7 runs/x/models/v7_0100 --fallback runs/chipzen_v6/bot/models
+    python training/tourney.py eval --out b.json --finals-from a.json
+    python training/tourney.py compare a.json b.json
 """
 
 import argparse

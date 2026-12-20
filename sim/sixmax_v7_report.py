@@ -1,6 +1,6 @@
 """Report of a v7 6-max run (`training/sixmax_v7.sh`): report.md from the run folder.
 
-    python holdem/sim/sixmax_v7_report.py holdem/training/runs/sixmax_v7_s1061 --out report.md
+    python sim/sixmax_v7_report.py training/runs/sixmax_v7_s1061 --out report.md
 
 Simulated tournaments (`training/tourney.py eval`): advance rate from first-round tables and wins
 at final tables, for each policy on the same tables; differences are table by table. Lineups

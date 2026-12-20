@@ -1,6 +1,6 @@
 """Report for the heads-up training-opponent audit (training/opponent_audit.sh).
 
-    python holdem/sim/opponent_audit_report.py AUDIT_DIR [--out AUDIT_DIR/report.md]
+    python sim/opponent_audit_report.py AUDIT_DIR [--out AUDIT_DIR/report.md]
 
 AUDIT_DIR holds one `sim/match_risk.py --opponent-stats` file per opponent (<label>.json),
 all on the same seeds. The report has one table sorted by the bot's luck-adjusted match-win
@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 
 HOLDEM = Path(__file__).resolve().parents[1]
-REPO = HOLDEM.parent
+REPO = HOLDEM
 for _p in (HOLDEM / "bot", HOLDEM):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))

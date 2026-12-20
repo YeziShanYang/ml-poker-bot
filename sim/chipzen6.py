@@ -24,10 +24,10 @@ bot played 105 of its 106 hands three- or four-handed. Runs with the same seed, 
 count and lineup deal identical cards, seats and buttons, so `--compare` pairs two
 runs match by match.
 
-    python holdem/sim/chipzen6.py --lineup A --matches 300 --out a.json
-    python holdem/sim/chipzen6.py --lineup B --models runs/x/cand_models --out b.json
-    python holdem/sim/chipzen6.py --compare b.json a.json
-    python holdem/sim/chipzen6.py --field-stats replay1.json replay2.json
+    python sim/chipzen6.py --lineup A --matches 300 --out a.json
+    python sim/chipzen6.py --lineup B --models runs/x/cand_models --out b.json
+    python sim/chipzen6.py --compare b.json a.json
+    python sim/chipzen6.py --field-stats replay1.json replay2.json
 
 `--default-tendencies` is a diagnostic. It replaces the policy's per-opponent tendency
 inputs (and so its range read's) with their no-history values, to measure how much of

@@ -1,6 +1,6 @@
 """Copy heads-up specialists into a bot folder as models/hu/specialists/ (bot.TransformerBot).
 
-    python holdem/training/specialists_pack.py <run dir> <mapping.json> <bot dir>
+    python training/specialists_pack.py <run dir> <mapping.json> <bot dir>
 
 <mapping.json> maps an opponent's display name to a policy file, absolute or relative to the run
 folder, for example {"Some Bot": "3f2a1b4c/policy/policy_0100.npz"}. Every file must have the same

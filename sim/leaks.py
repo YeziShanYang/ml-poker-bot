@@ -17,10 +17,10 @@ none); the line lists this street's earlier actions (X check, C call, R raise),
 blinds excluded. Actions are F, X, C, or a raise sized by the pot after calling:
 Rs (below 0.6), Rm (0.6 to 1.1), Rl (above 1.1), A (all in).
 
-    python holdem/sim/leaks.py --opponent rival --hands 12000 --out leaks.json
-    python holdem/sim/leaks.py --opponent runs/exploiter/policy_latest.npz --out exploiter.json
-    python holdem/sim/leaks.py --no-solver --opponent runs/exploiter/policy_latest.npz
-    python holdem/sim/leaks.py --load leaks.json
+    python sim/leaks.py --opponent rival --hands 12000 --out leaks.json
+    python sim/leaks.py --opponent runs/exploiter/policy_latest.npz --out exploiter.json
+    python sim/leaks.py --no-solver --opponent runs/exploiter/policy_latest.npz
+    python sim/leaks.py --load leaks.json
 """
 
 import argparse

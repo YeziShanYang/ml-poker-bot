@@ -16,7 +16,7 @@ from sim import harness
 
 BLUEPRINT = Path(__file__).resolve().parents[1] / "field" / "cfr_data" / "blueprint.npz"
 pytestmark = pytest.mark.skipif(not BLUEPRINT.exists(),
-                                reason="blueprint not present; holdem/field/cfr_train.py builds it")
+                                reason="blueprint not present; field/cfr_train.py builds it")
 
 
 class Checked(Bot):

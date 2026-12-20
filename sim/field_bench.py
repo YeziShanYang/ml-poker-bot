@@ -10,8 +10,8 @@ station, pushfold, znit, zreg, zstation, pop_<archetype>, x:<module in field/>) 
 `v3`, the shipped transformer bot in its cash configuration (no river solver, no
 tournament veto, 8,000 equity deals, the 4-bet prior).
 
-    python holdem/sim/field_bench.py --bot x:ehs_bot --hands 400 --workers 2
-    python holdem/sim/field_bench.py --bot pop_reg --opponents rival,v3 --out bench.json
+    python sim/field_bench.py --bot x:ehs_bot --hands 400 --workers 2
+    python sim/field_bench.py --bot pop_reg --opponents rival,v3 --out bench.json
 
 Runs with the same --seed, --hands and --chunks play identical decks.
 """

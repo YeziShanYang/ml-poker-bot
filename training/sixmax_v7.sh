@@ -1,5 +1,5 @@
 #!/bin/bash
-# v7 6-max (holdem/PLAN.md): the 6-max model, separate from the heads-up one, trained on the tournament
+# v7 6-max (PLAN.md): the 6-max model, separate from the heads-up one, trained on the tournament
 # objective. One run; nothing ships.
 #
 #   1. recorded 6-max tables -> real6.npz (chipzen_real.py --format 6max), for the card-prediction loss;
@@ -31,13 +31,13 @@
 # Stages write their output or OUT/<stage>.done, so a rerun resumes. Run from the repository root.
 set -euo pipefail
 SEED=${SEED:-1061}
-OUT=${OUT:-holdem/training/runs/sixmax_v7_s$SEED}
+OUT=${OUT:-training/runs/sixmax_v7_s$SEED}
 PY=${PY:-.venv/bin/python}
 CPUS=${CPUS:-${SLURM_CPUS_PER_TASK:-8}}
 WORKERS=${WORKERS:-$CPUS}
 TORCH_THREADS=${TORCH_THREADS:-$(( CPUS / 2 > 0 ? CPUS / 2 : 1 ))}
-RUNS=holdem/training/runs
-MODELS=holdem/bot/models
+RUNS=training/runs
+MODELS=bot/models
 V6=$RUNS/v6_6max_s616/cand_models
 REF_MODELS=${REF_MODELS:-$RUNS/chipzen_v6/bot/models}  # the v6.1 image's models (v6 6-max, v6 heads-up in hu/)
 PUB=${PUB:-$RUNS/opp6/stage_b.pt}
@@ -85,7 +85,7 @@ mark() { touch "$OUT/$1.done"; }
 
 # 0. preflight
 need=("$PUB" "$TEACHER" "$RANGE" "$PAIRS" "$REF_MODELS/policy.npz" "$REF_MODELS/range.npz" "$REF_MODELS/hu/policy.npz"
-      holdem/field/cfr_data/blueprint.npz $MODELS/policy.npz $MODELS/range.npz $MODELS/tables.npz)
+      field/cfr_data/blueprint.npz $MODELS/policy.npz $MODELS/range.npz $MODELS/tables.npz)
 IFS=, read -r -a anchor_specs <<< "$ANCHORS"
 for a in "${anchor_specs[@]}"; do
     need+=("${a%%@*}")
@@ -125,7 +125,7 @@ MIX=(--format 6max --tables "$PPO_TABLES" --p-self 0.30 --p-pool 0.25 --populati
 # 1. recorded 6-max tables
 if [ ! -s "$OUT/real6.npz" ]; then
     log "parsing recorded 6-max tables"
-    $PY -I holdem/training/chipzen_real.py "$REAL_DIR" "$OUT/real6.npz" --workers "$WORKERS" --format 6max \
+    $PY -I training/chipzen_real.py "$REAL_DIR" "$OUT/real6.npz" --workers "$WORKERS" --format 6max \
         ${REAL_MAX_MATCHES:+--max-matches "$REAL_MAX_MATCHES"} > "$OUT/real.log" 2>&1 \
         || { log "chipzen_real failed"; exit 1; }
 fi
@@ -134,7 +134,7 @@ CARDS=(--real "$OUT/real6.npz" --real-seed "$REAL_SEED" --real-holdout-bots "$RE
 # 2. fit0: the tournament objective with the reference bot as the hero
 if [ ! -s "$OUT/fit0/tourney.json" ]; then
     log "fit0: $FIT_TABLES first-round tables, $FIT_FINALS final tables, v6.1 as the hero"
-    $PY holdem/training/tourney.py fit --out "$OUT/fit0" --tables "$FIT_TABLES" --finals "$FIT_FINALS" \
+    $PY training/tourney.py fit --out "$OUT/fit0" --tables "$FIT_TABLES" --finals "$FIT_FINALS" \
         --workers "$WORKERS" --seed "$SEED" --hero-models "$REF_MODELS" --equity-samples "$TEACHER_EQ" \
         > "$OUT/fit0.out" 2>&1 || { log "fit0 failed"; exit 1; }
     log "fit0: $(sed -n 2p "$OUT/fit0/report.txt")"
@@ -142,14 +142,14 @@ fi
 
 # 3. init
 if [ ! -f "$OUT/init/init.pt" ]; then
-    $PY holdem/training/v7_ppo.py init --out "$OUT/init" --pub "$PUB" --seed "$SEED" > "$OUT/init.out" 2>&1
+    $PY training/v7_ppo.py init --out "$OUT/init" --pub "$PUB" --seed "$SEED" > "$OUT/init.out" 2>&1
     log "init: $(tail -n 1 "$OUT/init.out")"
 fi
 
 # 4. distill
 if ! done_ distill; then
     log "distill: $DISTILL_DECISIONS teacher decisions, up to $DISTILL_EPOCHS epochs"
-    $PY holdem/training/v7_ppo.py distill --out "$OUT/distill" --init "$OUT/init/init.pt" --teacher "$TEACHER" \
+    $PY training/v7_ppo.py distill --out "$OUT/distill" --init "$OUT/init/init.pt" --teacher "$TEACHER" \
         "${MIX[@]}" "${CARDS[@]}" --objective "$OUT/fit0/tourney.json" --finals "$OUT/fit0/finals.json" \
         --decisions "$DISTILL_DECISIONS" --samples "$DISTILL_SAMPLES" --epochs "$DISTILL_EPOCHS" \
         --lr 0.0005 --lr-end 0.0001 --seed "$SEED" ${DISTILL_DEADLINE:+--deadline "$DISTILL_DEADLINE"} \
@@ -170,7 +170,7 @@ v7_dir() {  # TAG CHECKPOINT: a v7 6-max model folder
 if [ ! -s "$OUT/fit1/tourney.json" ]; then
     v7_dir student "$OUT/distill/student.npz"
     log "fit1: the distilled v7 model as the hero"
-    $PY holdem/training/tourney.py fit --out "$OUT/fit1" --tables "$FIT_TABLES" --finals "$FIT_FINALS" \
+    $PY training/tourney.py fit --out "$OUT/fit1" --tables "$FIT_TABLES" --finals "$FIT_FINALS" \
         --workers "$WORKERS" --seed "$((SEED + 1))" --hero-v7 "$OUT/models/student" --fallback "$REF_MODELS" \
         > "$OUT/fit1.out" 2>&1 || { log "fit1 failed"; exit 1; }
     log "fit1: $(sed -n 2p "$OUT/fit1/report.txt")"
@@ -191,10 +191,10 @@ if ! done_ policy; then
             --refit-every "$REFIT_EVERY" --seed "$SEED" --time-limit-s "$left")
     if [ -f "$OUT/policy/checkpoint.pt" ]; then
         log "policy: resuming, ${left}s left"
-        $PY holdem/training/v7_ppo.py ppo "${common[@]}" --resume "$OUT/policy/checkpoint.pt" >> "$OUT/policy.out" 2>&1
+        $PY training/v7_ppo.py ppo "${common[@]}" --resume "$OUT/policy/checkpoint.pt" >> "$OUT/policy.out" 2>&1
     else
         log "policy: PPO from the distilled student for up to $ITERS iterations or ${left}s"
-        $PY holdem/training/v7_ppo.py ppo "${common[@]}" --init "$OUT/distill/student.pt" \
+        $PY training/v7_ppo.py ppo "${common[@]}" --init "$OUT/distill/student.pt" \
             --objective "$OUT/fit1/tourney.json" > "$OUT/policy.out" 2>&1
     fi
     $PY - "$OUT/policy/log.jsonl" > "$OUT/policy_summary.txt" <<'EOF'
@@ -232,7 +232,7 @@ tour_eval() {  # TAG SEED TABLES FINALS OUT [FINALS_FROM]
     [ -f "$out" ] && return 0
     local hero=(--hero-models "$REF_MODELS" --equity-samples "$REF_EQ")
     [ "$tag" = v6 ] || hero=(--hero-v7 "$OUT/models/$tag" --fallback "$REF_MODELS")
-    $PY holdem/training/tourney.py eval --out "$out" --tables "$tables" --finals "$finals" --workers "$WORKERS" \
+    $PY training/tourney.py eval --out "$out" --tables "$tables" --finals "$finals" --workers "$WORKERS" \
         --seed "$seed" "${hero[@]}" ${from:+--finals-from "$from"} > "${out%.json}.txt" 2>&1
     log "$(basename "$out"): $(tail -n 1 "${out%.json}.txt")"
 }
@@ -243,7 +243,7 @@ lineups() {  # TAG SEED
         [ -f "$out" ] && continue
         local hero=(--models "$REF_MODELS" --equity-samples 8000)
         [ "$tag" = v6 ] || hero=(--v7 "$OUT/models/$tag" --fallback "$REF_MODELS")
-        $PY holdem/sim/chipzen6.py --lineup "$lu" --matches "$LINEUP_MATCHES" --workers "$WORKERS" --seed "$seed" \
+        $PY sim/chipzen6.py --lineup "$lu" --matches "$LINEUP_MATCHES" --workers "$WORKERS" --seed "$seed" \
             "${hero[@]}" --out "$out" > "${out%.json}.txt" 2>&1
         log "$(basename "$out") done"
     done
@@ -284,5 +284,5 @@ for tag in $(echo v6 "$PRIMARY" "v7_$LAST" | tr ' ' '\n' | awk '!seen[$0]++'); d
     lineups "$tag" "$CONF_SEED"
 done
 
-$PY holdem/sim/sixmax_v7_report.py "$OUT" --out "$OUT/report.md" > /dev/null
+$PY sim/sixmax_v7_report.py "$OUT" --out "$OUT/report.md" > /dev/null
 log "done"

@@ -3,7 +3,7 @@
 # starting policy. Run MODE=hu and MODE=6max as two jobs; the bot routes hands dealt
 # heads-up to the heads-up policy (bot.TransformerBot hu_models, or models/hu/).
 #
-# Changes from v5 (see holdem/PLAN.md):
+# Changes from v5 (see PLAN.md):
 #   - One format per job. hu: every session heads-up, starting from v3 (no v5 checkpoint
 #     beat it heads-up). 6max: 3-6 seat sessions that end when two players are left,
 #     starting from v5 (+50 and +15 first-place points at the Chipzen-like tables).
@@ -28,18 +28,18 @@
 #   5. eval:    candidate and starting policy in the shipped configuration, identical seeds
 #   6. report:  OUT/report.md (sim/v4_report.py)
 #
-#   MODE=hu bash holdem/training/v6.sh
-#   MODE=6max bash holdem/training/v6.sh
+#   MODE=hu bash training/v6.sh
+#   MODE=6max bash training/v6.sh
 set -euo pipefail
 MODE=${MODE:?MODE must be hu or 6max}
 SEED=${SEED:-616}
-OUT=${OUT:-holdem/training/runs/v6_${MODE}_s$SEED}
+OUT=${OUT:-training/runs/v6_${MODE}_s$SEED}
 PY=${PY:-.venv/bin/python}
 CPUS=${CPUS:-${SLURM_CPUS_PER_TASK:-8}}
 WORKERS=${WORKERS:-$CPUS}
 TORCH_THREADS=${TORCH_THREADS:-$(( CPUS / 2 > 0 ? CPUS / 2 : 1 ))}  # FarmShare CPUs are hyperthreads
-RUNS=holdem/training/runs
-MODELS=holdem/bot/models
+RUNS=training/runs
+MODELS=bot/models
 SHIPPED_RANGE=$MODELS/range.npz
 PHH_BOT=${PHH_BOT:-$RUNS/v4_sizing/phh_bot.npz}  # evaluation opponent only
 PPO_SECONDS=${PPO_SECONDS:-39600}  # 11 h
@@ -88,8 +88,8 @@ mkdir -p "$OUT"
 log() { echo "[$(date '+%m-%d %H:%M:%S')] $*" | tee -a "$OUT/summary.txt"; }
 done_() { [ -f "$OUT/$1.done" ]; }
 mark() { touch "$OUT/$1.done"; }
-if [[ ",$AGENT_BOTS," == *",cfr_bot"* ]] && [ ! -f holdem/field/cfr_data/blueprint.npz ]; then
-    log "missing holdem/field/cfr_data/blueprint.npz: sync the blueprint or explicitly remove cfr_bot from AGENT_BOTS"
+if [[ ",$AGENT_BOTS," == *",cfr_bot"* ]] && [ ! -f field/cfr_data/blueprint.npz ]; then
+    log "missing field/cfr_data/blueprint.npz: sync the blueprint or explicitly remove cfr_bot from AGENT_BOTS"
     exit 1
 fi
 [ -f "$START" ] || { log "starting policy $START is missing"; exit 1; }
@@ -123,7 +123,7 @@ tables=(--tables "$PPO_TABLES" --deep-stacks "$DEEP" --p-self "$P_SELF" --p-pool
 
 # 1. range model for this format
 if ! done_ range; then
-    $PY holdem/training/train_range.py --policy "$START" --pool "$pool" --policy-range-model "$SHIPPED_RANGE" \
+    $PY training/train_range.py --policy "$START" --pool "$pool" --policy-range-model "$SHIPPED_RANGE" \
         --decisions "$RANGE_DECISIONS" --workers "$WORKERS" --torch-threads "$TORCH_THREADS" --tables 40 --epochs 8 \
         "${RANGE_FORMAT[@]}" --population --mix-pool "$MIX_POOL" ${weights[@]+"${weights[@]}"} \
         --agent-bots "$AGENT_BOTS" --agent-share "$AGENT_SHARE" --style-share "$STYLE_SHARE" \
@@ -149,7 +149,7 @@ RANGE=$OUT/range.npz
 
 # 2. distill the starting policy into the opponent-token + candidate-head architecture
 if ! done_ distill; then
-    $PY holdem/training/distill.py --teacher "$START" --pool-init "$pool" --range-model "$RANGE" \
+    $PY training/distill.py --teacher "$START" --pool-init "$pool" --range-model "$RANGE" \
         --seat-tokens --cand-head --n-actions 7 --decisions "$DISTILL_DECISIONS" --workers "$WORKERS" \
         --torch-threads "$TORCH_THREADS" --epochs 6 --seed "$SEED" "${tables[@]}" --out "$OUT/distill" \
         > "$OUT/distill.out" 2>&1
@@ -169,11 +169,11 @@ if ! done_ policy; then
     left=$(( left > 60 ? left : 60 ))
     if [ -f "$OUT/policy/checkpoint.pt" ]; then
         log "policy: resuming, ${left}s left"
-        $PY holdem/training/ppo.py "${common[@]}" --resume "$OUT/policy/checkpoint.pt" --time-limit-s "$left" \
+        $PY training/ppo.py "${common[@]}" --resume "$OUT/policy/checkpoint.pt" --time-limit-s "$left" \
             >> "$OUT/policy.out" 2>&1
     else
         log "policy: PPO from the distilled student for ${left}s, pool of $(echo "$pool" | tr ',' '\n' | wc -l | tr -d ' ')"
-        $PY holdem/training/ppo.py "${common[@]}" --init-from "$OUT/distill/student.npz" --pool-init "$pool" \
+        $PY training/ppo.py "${common[@]}" --init-from "$OUT/distill/student.npz" --pool-init "$pool" \
             --time-limit-s "$left" > "$OUT/policy.out" 2>&1
     fi
     $PY - "$OUT/policy/log.jsonl" > "$OUT/policy_summary.txt" <<'EOF'
@@ -216,18 +216,18 @@ for tag in cand base; do
     if [ $tag = cand ]; then dir=$OUT/cand_models; else dir=$BASE_MODELS; fi
     models=(--models "$dir")
     if [ "$HU_SCALE" != 0 ] && [ ! -f "$E/hu_$tag.json" ]; then
-        $PY holdem/sim/match_risk.py --opponents "$HU_OPPS" --pairs-scale "$HU_SCALE" "${CFG[@]}" "${models[@]}" \
+        $PY sim/match_risk.py --opponents "$HU_OPPS" --pairs-scale "$HU_SCALE" "${CFG[@]}" "${models[@]}" \
             --workers "$WORKERS" --seed $EVAL_SEED --out "$E/hu_$tag.json" > "$E/hu_$tag.txt" 2>&1
         log "eval $tag heads-up done"
     fi
     if [ "$T6_MATCHES" -gt 0 ] && [ ! -f "$E/t6_$tag.json" ]; then
-        $PY holdem/sim/matches.py --table rival,tag,lag,station,maniac --matches "$T6_MATCHES" "${CFG[@]}" \
+        $PY sim/matches.py --table rival,tag,lag,station,maniac --matches "$T6_MATCHES" "${CFG[@]}" \
             "${models[@]}" ${hu_eval[@]+"${hu_eval[@]}"} --fixed-work --workers "$WORKERS" --seed $EVAL_SEED \
             --out "$E/t6_$tag.json" > "$E/t6_$tag.txt" 2>&1
         log "eval $tag 6-seat: $(tail -n 1 "$E/t6_$tag.txt")"
     fi
     if [ "$RIVAL_CASH" = 1 ] && [ ! -f "$E/rival_$tag.json" ]; then
-        $PY holdem/sim/evaluate.py --fixed-work --no-solver --raise-prior --equity-samples 8000 \
+        $PY sim/evaluate.py --fixed-work --no-solver --raise-prior --equity-samples 8000 \
             "${models[@]}" --policy "$dir/policy.npz" --opponents rival --hands "$RIVAL_HANDS" --chunks "$CHUNKS" \
             --workers "$WORKERS" --seed $EVAL_SEED --out "$E/rival_$tag.json" > "$E/rival_$tag.txt" 2>&1
         log "eval $tag rival cash: $(tail -n 1 "$E/rival_$tag.txt")"
@@ -235,7 +235,7 @@ for tag in cand base; do
     if [ "$Z6_MATCHES" -gt 0 ]; then
         for lineup in A B; do
             if [ ! -f "$E/z6${lineup}_$tag.json" ]; then
-                $PY holdem/sim/chipzen6.py --lineup $lineup --matches "$Z6_MATCHES" "${models[@]}" \
+                $PY sim/chipzen6.py --lineup $lineup --matches "$Z6_MATCHES" "${models[@]}" \
                     ${hu_eval[@]+"${hu_eval[@]}"} --workers "$WORKERS" --seed $Z6_SEED \
                     --out "$E/z6${lineup}_$tag.json" > "$E/z6${lineup}_$tag.txt" 2>&1
                 log "eval $tag Chipzen-like table $lineup: $(grep -m 1 'first' "$E/z6${lineup}_$tag.txt" || true)"
@@ -247,7 +247,7 @@ done
 # 6. report
 extra=("$OUT/policy_summary.txt")
 [ -f "$OUT/range/slice_report.txt" ] && extra+=("$OUT/range/slice_report.txt")
-$PY holdem/sim/v4_report.py "$E" --selection "$MODE" --baseline-label "starting policy ($MODE)" \
+$PY sim/v4_report.py "$E" --selection "$MODE" --baseline-label "starting policy ($MODE)" \
     --out "$OUT/report.md" --extra "${extra[@]}" > /dev/null
 log "report: $(grep -A 2 '## Recommendation' "$OUT/report.md" | tail -n 1)"
 log "done"

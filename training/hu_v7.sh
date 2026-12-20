@@ -1,5 +1,5 @@
 #!/bin/bash
-# v7 heads-up (holdem/PLAN.md): one network that reads its opponent and decides, trained on the match
+# v7 heads-up (PLAN.md): one network that reads its opponent and decides, trained on the match
 # objective. One run; nothing ships.
 #
 #   1. recorded matches -> real.npz (chipzen_real.py), for the card-prediction loss on real hands;
@@ -26,13 +26,13 @@
 # Stages write OUT/<stage>.done or their output, so a rerun resumes. Run from the repository root.
 set -euo pipefail
 SEED=${SEED:-1031}
-OUT=${OUT:-holdem/training/runs/hu_v7_s$SEED}
+OUT=${OUT:-training/runs/hu_v7_s$SEED}
 PY=${PY:-.venv/bin/python}
 CPUS=${CPUS:-${SLURM_CPUS_PER_TASK:-8}}
 WORKERS=${WORKERS:-$CPUS}
 TORCH_THREADS=${TORCH_THREADS:-$(( CPUS / 2 > 0 ? CPUS / 2 : 1 ))}
-RUNS=holdem/training/runs
-MODELS=holdem/bot/models
+RUNS=training/runs
+MODELS=bot/models
 V6=$RUNS/v6_hu_s616
 RANGE=$V6/range.npz
 PUB=${PUB:-$RUNS/opp1d/C60/stage_b.pt}
@@ -82,9 +82,9 @@ done_() { [ -f "$OUT/$1.done" ]; }
 mark() { touch "$OUT/$1.done"; }
 
 # 0. preflight
-need=("$RANGE" "$PHH_MODEL" "$PUB" "$TEACHER" "$PAIRS" "$CLONE_MODEL" "$SPLIT" holdem/field/cfr_data/blueprint.npz
+need=("$RANGE" "$PHH_MODEL" "$PUB" "$TEACHER" "$PAIRS" "$CLONE_MODEL" "$SPLIT" field/cfr_data/blueprint.npz
       $MODELS/policy.npz $MODELS/range.npz $V6/cand_models/policy.npz)
-for d in 007 010 015 025 040 060; do need+=("holdem/field/cfr_data/blueprint_s$d.npz"); done
+for d in 007 010 015 025 040 060; do need+=("field/cfr_data/blueprint_s$d.npz"); done
 IFS=, read -r -a anchor_specs <<< "$ANCHORS"
 for a in "${anchor_specs[@]}"; do
     need+=("${a%%@*}")
@@ -137,7 +137,7 @@ MIX=(--tables "$PPO_TABLES" --p-self 0.20 --p-pool 0.30 --population --mix-pool 
 # 1. recorded matches
 if [ ! -s "$OUT/real.npz" ]; then
     log "parsing recorded matches"
-    $PY -I holdem/training/chipzen_real.py "$REAL_DIR" "$OUT/real.npz" --workers "$WORKERS" \
+    $PY -I training/chipzen_real.py "$REAL_DIR" "$OUT/real.npz" --workers "$WORKERS" \
         ${REAL_MAX_MATCHES:+--max-matches "$REAL_MAX_MATCHES"} > "$OUT/real.log" 2>&1 \
         || { log "chipzen_real failed"; exit 1; }
 fi
@@ -145,14 +145,14 @@ CARDS=(--real "$OUT/real.npz" --split "$OUT/split.json")
 
 # 2. init
 if [ ! -f "$OUT/init/init.pt" ]; then
-    $PY holdem/training/v7_ppo.py init --out "$OUT/init" --pub "$PUB" --seed "$SEED" > "$OUT/init.out" 2>&1
+    $PY training/v7_ppo.py init --out "$OUT/init" --pub "$PUB" --seed "$SEED" > "$OUT/init.out" 2>&1
     log "init: $(tail -n 1 "$OUT/init.out")"
 fi
 
 # 3. distill
 if ! done_ distill; then
     log "distill: $DISTILL_DECISIONS teacher decisions, up to $DISTILL_EPOCHS epochs"
-    $PY holdem/training/v7_ppo.py distill --out "$OUT/distill" --init "$OUT/init/init.pt" --teacher "$TEACHER" \
+    $PY training/v7_ppo.py distill --out "$OUT/distill" --init "$OUT/init/init.pt" --teacher "$TEACHER" \
         "${MIX[@]}" "${CARDS[@]}" --decisions "$DISTILL_DECISIONS" --samples "$DISTILL_SAMPLES" \
         --epochs "$DISTILL_EPOCHS" --lr 0.0005 --lr-end 0.0001 --seed "$SEED" \
         ${DISTILL_DEADLINE:+--deadline "$DISTILL_DEADLINE"} >> "$OUT/distill.out" 2>&1
@@ -176,10 +176,10 @@ if ! done_ policy; then
             --time-limit-s "$left")
     if [ -f "$OUT/policy/checkpoint.pt" ]; then
         log "policy: resuming, ${left}s left"
-        $PY holdem/training/v7_ppo.py ppo "${common[@]}" --resume "$OUT/policy/checkpoint.pt" >> "$OUT/policy.out" 2>&1
+        $PY training/v7_ppo.py ppo "${common[@]}" --resume "$OUT/policy/checkpoint.pt" >> "$OUT/policy.out" 2>&1
     else
         log "policy: PPO from the distilled student for up to $ITERS iterations or ${left}s"
-        $PY holdem/training/v7_ppo.py ppo "${common[@]}" --init "$OUT/distill/student.pt" \
+        $PY training/v7_ppo.py ppo "${common[@]}" --init "$OUT/distill/student.pt" \
             --objective "$OUT/distill/objective.json" > "$OUT/policy.out" 2>&1
     fi
     $PY - "$OUT/policy/log.jsonl" > "$OUT/policy_summary.txt" <<'EOF'
@@ -235,7 +235,7 @@ run_mr() {  # TAG SEED OUT OPPONENTS [pair flags...]
     shift 4
     [ -f "$out" ] && return 0
     # shellcheck disable=SC2046
-    $PY holdem/sim/match_risk.py --opponents "$opps" "$@" --levels chipzen $(hero "$tag") \
+    $PY sim/match_risk.py --opponents "$opps" "$@" --levels chipzen $(hero "$tag") \
         --workers "$WORKERS" --seed "$seed" --out "$out" > "${out%.json}.txt" 2>&1
     log "$(basename "$out") done"
 }
@@ -249,7 +249,7 @@ if [ ! -f "$OUT/primary.json" ]; then
     $PY - "$OUT" "$LIMITED" "$LAST" $REACHED <<'EOF'
 import json, sys
 from pathlib import Path
-sys.path.insert(0, "holdem/bot"); sys.path.insert(0, "holdem")
+sys.path.insert(0, "bot"); sys.path.insert(0, ".")
 from sim.hu_copies_report import merged, selection_score
 run, limited, last, *reached = sys.argv[1:]
 run = Path(run)
@@ -273,5 +273,5 @@ for tag in $(echo v6 ref "$PRIMARY" "v7_$LAST" | tr ' ' '\n' | awk '!seen[$0]++'
     run_mr "$tag" "$CONF_SEED" "$E/conf_${tag}_ref.json" rival,phh,x:cfr_bot --pairs-scale "$REF_SCALE"
 done
 
-$PY holdem/sim/hu_v7_report.py "$OUT" --out "$OUT/report.md" --thresholds "$THRESHOLDS" > /dev/null
+$PY sim/hu_v7_report.py "$OUT" --out "$OUT/report.md" --thresholds "$THRESHOLDS" > /dev/null
 log "done"

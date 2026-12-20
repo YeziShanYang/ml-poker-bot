@@ -1,6 +1,6 @@
 #!/bin/bash
 # Heads-up training against copies of recorded Chipzen bots, on the corrected heads-up setup
-# (holdem/PLAN.md: "Use the copies in heads-up training and as a held-out test" and "Corrected
+# (PLAN.md: "Use the copies in heads-up training and as a held-out test" and "Corrected
 # heads-up control run"). One run; nothing ships.
 #
 #   start:     the v6 heads-up distilled student (as the warm, cover and reward arms).
@@ -38,16 +38,16 @@
 # report.md (sim/hu_copies_report.py; THRESHOLDS counts held-out copies above those win rates).
 #
 # Stages write OUT/<stage>.done or their output file, so a rerun resumes. Run from the repository
-# root: SPLIT=<split.json> bash holdem/training/hu_copies.sh
+# root: SPLIT=<split.json> bash training/hu_copies.sh
 set -euo pipefail
 SEED=${SEED:-929}
-OUT=${OUT:-holdem/training/runs/hu_copies_s$SEED}
+OUT=${OUT:-training/runs/hu_copies_s$SEED}
 PY=${PY:-.venv/bin/python}
 CPUS=${CPUS:-${SLURM_CPUS_PER_TASK:-8}}
 WORKERS=${WORKERS:-$CPUS}
 TORCH_THREADS=${TORCH_THREADS:-$(( CPUS / 2 > 0 ? CPUS / 2 : 1 ))}
-RUNS=holdem/training/runs
-MODELS=holdem/bot/models
+RUNS=training/runs
+MODELS=bot/models
 V6=$RUNS/v6_hu_s616
 RANGE=$V6/range.npz
 STUDENT=$V6/distill/student.npz
@@ -89,9 +89,9 @@ done_() { [ -f "$OUT/$1.done" ]; }
 mark() { touch "$OUT/$1.done"; }
 
 # 0. preflight: every intended input must exist; the split travels with the run
-need=("$RANGE" "$PHH_MODEL" "$STUDENT" "$CLONE_MODEL" "$SPLIT" holdem/field/cfr_data/blueprint.npz
+need=("$RANGE" "$PHH_MODEL" "$STUDENT" "$CLONE_MODEL" "$SPLIT" field/cfr_data/blueprint.npz
       $MODELS/policy.npz $MODELS/range.npz $V6/cand_models/policy.npz)
-for d in 007 010 015 025 040 060; do need+=("holdem/field/cfr_data/blueprint_s$d.npz"); done
+for d in 007 010 015 025 040 060; do need+=("field/cfr_data/blueprint_s$d.npz"); done
 IFS=, read -r -a anchor_specs <<< "$ANCHORS"
 for a in "${anchor_specs[@]}"; do
     need+=("${a%%@*}")
@@ -158,11 +158,11 @@ if ! done_ policy; then
     left=$(( left > 60 ? left : 60 ))
     if [ -f "$OUT/policy/checkpoint.pt" ]; then
         log "policy: resuming, ${left}s left"
-        $PY holdem/training/ppo.py "${common[@]}" --resume "$OUT/policy/checkpoint.pt" --time-limit-s "$left" \
+        $PY training/ppo.py "${common[@]}" --resume "$OUT/policy/checkpoint.pt" --time-limit-s "$left" \
             >> "$OUT/policy.out" 2>&1
     else
         log "policy: PPO from the v6 student for up to $ITERS iterations or ${left}s"
-        $PY holdem/training/ppo.py "${common[@]}" --init-from "$STUDENT" --time-limit-s "$left" \
+        $PY training/ppo.py "${common[@]}" --init-from "$STUDENT" --time-limit-s "$left" \
             > "$OUT/policy.out" 2>&1
     fi
     $PY - "$OUT/policy/log.jsonl" > "$OUT/policy_summary.txt" <<'EOF'
@@ -211,7 +211,7 @@ run_mr() {  # TAG SEED OUT OPPONENTS [pair flags...]
     shift 4
     [ -f "$out" ] && return 0
     # shellcheck disable=SC2046
-    $PY holdem/sim/match_risk.py --opponents "$opps" "$@" --levels chipzen $(hero "$tag") \
+    $PY sim/match_risk.py --opponents "$opps" "$@" --levels chipzen $(hero "$tag") \
         --workers "$WORKERS" --seed "$seed" --out "$out" > "${out%.json}.txt" 2>&1
     log "$(basename "$out") done"
 }
@@ -227,7 +227,7 @@ if [ ! -f "$OUT/primary.json" ]; then
     $PY - "$OUT" "$LIMITED" "$LAST" $REACHED <<'EOF'
 import json, sys
 from pathlib import Path
-sys.path.insert(0, "holdem/bot"); sys.path.insert(0, "holdem")
+sys.path.insert(0, "bot"); sys.path.insert(0, ".")
 from sim.hu_copies_report import merged, selection_score
 run, limited, last, *reached = sys.argv[1:]
 run = Path(run)
@@ -251,5 +251,5 @@ for tag in $(echo v6 "$PRIMARY" "ck$LAST" | tr ' ' '\n' | awk '!seen[$0]++'); do
     run_mr $tag $CONF_SEED "$E/conf_${tag}_ref.json" rival,phh,x:cfr_bot --pairs-scale "$REF_SCALE"
 done
 
-$PY holdem/sim/hu_copies_report.py "$OUT" --out "$OUT/report.md" --thresholds "$THRESHOLDS" > /dev/null
+$PY sim/hu_copies_report.py "$OUT" --out "$OUT/report.md" --thresholds "$THRESHOLDS" > /dev/null
 log "done"

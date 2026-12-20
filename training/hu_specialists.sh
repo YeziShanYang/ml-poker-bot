@@ -1,6 +1,6 @@
 #!/bin/bash
 # Heads-up specialists against fixed copies of recorded Chipzen bots: a measure of how much a
-# copy can be exploited by a policy that knows exactly which opponent it faces (holdem/PLAN.md,
+# copy can be exploited by a policy that knows exactly which opponent it faces (PLAN.md,
 # fixed-opponent specialists). One specialist per copy, trained in parallel; nothing ships.
 #
 #   start:     the hu_copies_s929 checkpoint 250 policy with the v6 heads-up range model it trained
@@ -23,7 +23,7 @@
 # report.md (training/specialists_report.py).
 #
 # Stages write their output file or <stage>.done, so a rerun resumes. Run from the repository root:
-#   COPIES=<key>,<key>,<key> bash holdem/training/hu_specialists.sh
+#   COPIES=<key>,<key>,<key> bash training/hu_specialists.sh
 #
 # Transfer check: with EVAL_CLONE_MODEL set to a copy network fitted on other matches of the same
 # bots (chipzen_clone.py train --half A/B), every evaluation plays that network's copy instead, so
@@ -34,11 +34,11 @@
 set -euo pipefail
 COPIES=${COPIES:?COPIES must list the copy keys, comma-separated}
 SEED=${SEED:-939}
-OUT=${OUT:-holdem/training/runs/hu_specialists_s$SEED}
+OUT=${OUT:-training/runs/hu_specialists_s$SEED}
 PY=${PY:-.venv/bin/python}
 CPUS=${CPUS:-${SLURM_CPUS_PER_TASK:-8}}
-RUNS=holdem/training/runs
-MODELS=holdem/bot/models
+RUNS=training/runs
+MODELS=bot/models
 RANGE=$RUNS/v6_hu_s616/range.npz
 START=${START:-$RUNS/hu_copies_s929/policy/policy_0250.npz}
 export CLONE_MODEL=${CLONE_MODEL:-$RUNS/chipzen_clone/clone.npz}
@@ -120,11 +120,11 @@ train_one() {  # KEY INDEX
     left=$(( left > 60 ? left : 60 ))
     if [ -f "$d/policy/checkpoint.pt" ]; then
         log "$(short "$key"): resuming PPO, ${left}s left"
-        $PY holdem/training/ppo.py "${common[@]}" --resume "$d/policy/checkpoint.pt" --time-limit-s "$left" \
+        $PY training/ppo.py "${common[@]}" --resume "$d/policy/checkpoint.pt" --time-limit-s "$left" \
             >> "$d/policy.out" 2>&1
     else
         log "$(short "$key"): PPO from checkpoint 250 for up to $ITERS iterations or ${left}s"
-        $PY holdem/training/ppo.py "${common[@]}" --init-from "$START" --time-limit-s "$left" > "$d/policy.out" 2>&1
+        $PY training/ppo.py "${common[@]}" --init-from "$START" --time-limit-s "$left" > "$d/policy.out" 2>&1
     fi
     touch "$d/policy.done"
 }
@@ -152,7 +152,7 @@ HERO_FIXED=(--no-solver --tournament 0.02 --tournament-model $MODELS/tournament.
             --tournament-table $MODELS/tournament_table.npz --raise-prior --equity-samples "$TRAIN_EQ")
 run_mr() {  # MODEL_DIR KEY SEED PAIRS OUT
     [ -f "$5" ] && return 0
-    CLONE_MODEL=$EVAL_CLONE_MODEL $PY holdem/sim/match_risk.py --opponents "clone:$2" --pairs "$4" --levels chipzen "${HERO_FIXED[@]}" \
+    CLONE_MODEL=$EVAL_CLONE_MODEL $PY sim/match_risk.py --opponents "clone:$2" --pairs "$4" --levels chipzen "${HERO_FIXED[@]}" \
         --models "$1" --workers "$PER" --seed "$3" --out "$5" > "${5%.json}.txt" 2>&1
     log "$(short "$2"): $(basename "$5") done"
 }
@@ -175,7 +175,7 @@ evaluate_one() {  # KEY
         $PY - "$d" "$key" "$last" $reached <<'EOF'
 import json, sys
 from pathlib import Path
-sys.path.insert(0, "holdem/bot"); sys.path.insert(0, "holdem")
+sys.path.insert(0, "bot"); sys.path.insert(0, ".")
 from sim.hu_copies_report import merged, rate
 d, key, last, *reached = sys.argv[1:]
 d = Path(d)
@@ -209,5 +209,5 @@ FAILED=0
 for p in "${PIDS[@]}"; do wait "$p" || FAILED=1; done
 [ "$FAILED" = 0 ] || log "an evaluation failed; the report covers what finished"
 
-$PY holdem/training/specialists_report.py "$OUT" --out "$OUT/report.md" > /dev/null
+$PY training/specialists_report.py "$OUT" --out "$OUT/report.md" > /dev/null
 log "done"

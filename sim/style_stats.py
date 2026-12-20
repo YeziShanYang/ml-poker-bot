@@ -24,9 +24,9 @@ Opponents are named as for match_risk (`x:<module in field/>`), or `style:<name>
 style in `field/cfr_styles.py` without its own module (`style:plain` is cfr_bot with the
 styled bots' fixed-iteration river search).
 
-    python holdem/sim/style_stats.py --opponents x:cfr_grinder,x:cfr_bot --pairs 100 --no-solver \\
+    python sim/style_stats.py --opponents x:cfr_grinder,x:cfr_bot --pairs 100 --no-solver \\
         --tournament 0.02 --raise-prior --equity-samples 8000 --workers 4 --seed 27100 --out a.json
-    python holdem/sim/style_stats.py --load a.json
+    python sim/style_stats.py --load a.json
 """
 
 import argparse

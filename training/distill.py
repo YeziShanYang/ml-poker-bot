@@ -19,9 +19,9 @@ The student is written as <out>/student.npz for `ppo.py --init-from` with the sa
 architecture flags. A teacher trained with the all-in rule (`ppo.py --allin-rule`) plays
 the rollouts with it, its targets use the same masks, and the student keeps the rule.
 
-    python holdem/training/distill.py --teacher holdem/bot/models/policy.npz \
-        --range-model holdem/bot/models/range.npz --seat-tokens --cand-head \
-        --decisions 2000000 --workers 32 --out holdem/training/runs/distill_hu --p-heads-up 1.0 ...
+    python training/distill.py --teacher bot/models/policy.npz \
+        --range-model bot/models/range.npz --seat-tokens --cand-head \
+        --decisions 2000000 --workers 32 --out training/runs/distill_hu --p-heads-up 1.0 ...
 """
 
 import argparse

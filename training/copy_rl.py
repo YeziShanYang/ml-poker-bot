@@ -28,13 +28,13 @@ every event gives each of them data. Rollouts run in worker processes; the learn
 enough events have finished, so a long event never stalls the others (importance ratios use the
 policy that played).
 
-    python -I holdem/training/copy_rl.py select --copies runs/chipzen_clone6 \\
+    python -I training/copy_rl.py select --copies runs/chipzen_clone6 \\
         --replica runs/chipzen_event/field_only.json --out runs/copy_rl
-    python -I holdem/training/copy_rl.py train --copies runs/chipzen_clone6 --strong runs/copy_rl/strong.json \\
+    python -I training/copy_rl.py train --copies runs/chipzen_clone6 --strong runs/copy_rl/strong.json \\
         --lam 0.01 --out runs/copy_rl/lam0.01 --workers 9 --hours 9
-    python -I holdem/sim/chipzen_event.py run --copies runs/chipzen_clone6 --no-hero \\
+    python -I sim/chipzen_event.py run --copies runs/chipzen_clone6 --no-hero \\
         --strong-model runs/copy_rl/lam0.01/final.npz --events 400 --out runs/copy_rl/lam0.01/eval_final.json
-    python -I holdem/training/copy_rl.py summary --copies runs/chipzen_clone6 --out runs/copy_rl
+    python -I training/copy_rl.py summary --copies runs/chipzen_clone6 --out runs/copy_rl
 """
 
 import argparse

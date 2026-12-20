@@ -32,8 +32,8 @@ twice) and left out of the results. Every hand is appended to a JSONL log. A run
 resumes from it and first replays the logged hands through the bot's hooks, so its
 read of Slumbot carries over.
 
-    python holdem/sim/slumbot.py --log runs/slumbot/v3.jsonl --hands 300
-    python holdem/sim/slumbot.py --log runs/slumbot/v3.jsonl --report
+    python sim/slumbot.py --log runs/slumbot/v3.jsonl --hands 300
+    python sim/slumbot.py --log runs/slumbot/v3.jsonl --report
 """
 
 import argparse

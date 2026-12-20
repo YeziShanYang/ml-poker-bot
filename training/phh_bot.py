@@ -18,8 +18,8 @@ public view with hole cards hidden, and the actor as the target seat. No equity
 estimate is needed, so a decision costs one small transformer pass plus one output
 layer per legal action, in NumPy.
 
-    python holdem/training/phh_bot.py export runs/phh/predictor_w/predictor.pt runs/phh/phh_bot.npz
-    python holdem/training/phh_bot.py stats runs/phh/phh_bot.npz --hands 3000
+    python training/phh_bot.py export runs/phh/predictor_w/predictor.pt runs/phh/phh_bot.npz
+    python training/phh_bot.py stats runs/phh/phh_bot.npz --hands 3000
 """
 
 import argparse

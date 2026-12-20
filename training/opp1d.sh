@@ -1,5 +1,5 @@
 #!/bin/bash
-# Opponent model phase 1d (holdem/PLAN.md, opponent model redesign): copies of recorded Chipzen
+# Opponent model phase 1d (PLAN.md, opponent model redesign): copies of recorded Chipzen
 # bots as simulated opponents, and the restated gates. One run that
 #   1. turns the recorded card-revealed Chipzen matches into real-data rows (chipzen_real.py) and
 #      checks that the copy network ($COPIES/clone.npz, trained by opp_copies.py exclude and
@@ -26,8 +26,8 @@
 #                least half the ideal estimate's on the same rows.
 # Every step skips work whose output exists, so a rerun resumes. Run from the repository root.
 set -u
-OUT=${OUT:-holdem/training/runs/opp1d}
-COPIES=${COPIES:-holdem/training/runs/opp1d_copies}   # clone.npz and excluded.json
+OUT=${OUT:-training/runs/opp1d}
+COPIES=${COPIES:-training/runs/opp1d_copies}   # clone.npz and excluded.json
 PY=${PY:-.venv/bin/python}
 CPUS=${CPUS:-${SLURM_CPUS_PER_TASK:-8}}
 WORKERS=${WORKERS:-$CPUS}
@@ -47,9 +47,9 @@ PATIENCE=${PATIENCE:-3}
 AUX=${AUX:-1.0}
 TRAIN_THREADS=${TRAIN_THREADS:-$(( CPUS / 4 > 0 ? CPUS / 4 : 1 ))}   # two trainings: half the CPUs
 EVAL_THREADS=${EVAL_THREADS:-$(( CPUS / 6 > 0 ? CPUS / 6 : 1 ))}     # six evaluations at once
-REAL_DIR=${REAL_DIR:-holdem/training/runs/chipzen_top_cards}
-MODEL_1C=${MODEL_1C:-holdem/training/runs/opp1c/M/stage_b.pt}
-MODEL_1B=${MODEL_1B:-holdem/training/runs/opponent_v2/stage_b.pt}
+REAL_DIR=${REAL_DIR:-training/runs/chipzen_top_cards}
+MODEL_1C=${MODEL_1C:-training/runs/opp1c/M/stage_b.pt}
+MODEL_1B=${MODEL_1B:-training/runs/opponent_v2/stage_b.pt}
 DEVICE=${DEVICE:-cpu}
 export CLONE_BOT_MODEL=$PWD/$COPIES/clone.npz
 mkdir -p "$OUT/compare" "$OUT/base" "$OUT/copies" "$OUT/C30" "$OUT/C60"
@@ -81,12 +81,12 @@ EOF
 # 1. recorded matches, and the copy network's exclusions
 if [ ! -s "$OUT/real.npz" ]; then
     log "parsing recorded matches"
-    $PY -I holdem/training/chipzen_real.py "$REAL_DIR" "$OUT/real.npz" --workers "$WORKERS" \
+    $PY -I training/chipzen_real.py "$REAL_DIR" "$OUT/real.npz" --workers "$WORKERS" \
         ${REAL_MAX_MATCHES:+--max-matches "$REAL_MAX_MATCHES"} > "$OUT/real.log" 2>&1 \
         || { log "chipzen_real failed"; exit 1; }
 fi
 if [ -z "${SKIP_COPY_CHECK:-}" ]; then
-    $PY holdem/training/opp_copies.py check --real "$OUT/real.npz" --real-seed "$REAL_SEED" \
+    $PY training/opp_copies.py check --real "$OUT/real.npz" --real-seed "$REAL_SEED" \
         --excluded "$COPIES/excluded.json" >> "$OUT/progress.txt" 2>&1 \
         || { log "the copy network does not exclude the held-out real bots; stopping"; exit 1; }
 fi
@@ -94,20 +94,20 @@ fi
 # 2. simulated data: the 1c mix (with the held-out set) and copy sessions
 if [ ! -s "$OUT/base/data_train.npz" ] || [ ! -s "$OUT/base/data_heldout.npz" ]; then
     log "generating the 1c-mix data"
-    $PY holdem/training/train_opponent.py --out "$OUT/base" --mix long --decisions "$D_BASE" \
+    $PY training/train_opponent.py --out "$OUT/base" --mix long --decisions "$D_BASE" \
         --heldout-decisions "$HELDOUT" --workers "$WORKERS" --chunks 1 --seed "$SEED" --generate-only \
         > "$OUT/base/gen.log" 2>&1 || { log "1c-mix generation failed"; exit 1; }
 fi
 if [ ! -s "$OUT/copies/data_train.npz" ]; then
     log "generating copy sessions"
-    $PY holdem/training/train_opponent.py --out "$OUT/copies" --mix copies --decisions "$D_COPY" \
+    $PY training/train_opponent.py --out "$OUT/copies" --mix copies --decisions "$D_COPY" \
         --heldout-decisions 0 --workers "$WORKERS" --chunks 1 --seed $((SEED + 20)) --generate-only \
         > "$OUT/copies/gen.log" 2>&1 || { log "copy generation failed"; exit 1; }
 fi
 for part in base:eval_sim copies:eval_copies; do
     src=${part%%:*} dst=${part##*:}
     if [ ! -s "$OUT/$dst.npz" ]; then
-        $PY holdem/training/opponent_compare.py prepare --data "$OUT/$src/data_train.npz" --out "$OUT/$dst.npz" \
+        $PY training/opponent_compare.py prepare --data "$OUT/$src/data_train.npz" --out "$OUT/$dst.npz" \
             --seed "$SEED" >> "$OUT/$src/gen.log" 2>&1 || { log "prepare $dst failed"; exit 1; }
     fi
 done
@@ -117,7 +117,7 @@ log "data ready: 1c mix $(grep -h 'train data' "$OUT/base/gen.log" | tail -n 1);
 train() {  # name share
     local name=$1 share=$2
     [ -s "$OUT/$name/stage_b.pt" ] && return 0
-    $PY holdem/training/train_opponent.py --out "$OUT/$name" --data "$OUT/base/data_train.npz" \
+    $PY training/train_opponent.py --out "$OUT/$name" --data "$OUT/base/data_train.npz" \
         --extra-data "$OUT/copies/data_train.npz" --extra-share "$share" --drop-test --test-share 0 \
         --heldout-data "$OUT/base/data_heldout.npz" --real "$OUT/real.npz" --pool mean --aux-weight "$AUX" \
         --epochs "$EPOCHS_A" --stage-b-epochs "$EPOCHS_B" --passes "$PASSES" --patience "$PATIENCE" \
@@ -129,11 +129,11 @@ train C30 0.3 & PID_30=$!
 train C60 0.6 & PID_60=$!
 (
     if [ ! -s "$OUT/pairs_data.npz" ]; then
-        $PY holdem/training/opponent_compare.py pairs --out "$OUT/pairs_data.npz" --decisions "$PAIRS_DECISIONS" \
+        $PY training/opponent_compare.py pairs --out "$OUT/pairs_data.npz" --decisions "$PAIRS_DECISIONS" \
             > "$OUT/pairs.log" 2>&1
     fi
     if [ ! -s "$OUT/compare/baselines.npz" ]; then
-        $PY holdem/training/opponent_compare.py baselines --sim "$OUT/eval_sim.npz" --heldout "$OUT/base/data_heldout.npz" \
+        $PY training/opponent_compare.py baselines --sim "$OUT/eval_sim.npz" --heldout "$OUT/base/data_heldout.npz" \
             --copies "$OUT/eval_copies.npz" --real "$OUT/real.npz" --seed "$SEED" --real-seed "$REAL_SEED" \
             --torch-threads 2 --out "$OUT/compare/baselines.npz" > "$OUT/compare/baselines.log" 2>&1
     fi
@@ -150,7 +150,7 @@ evaluate() {  # name weights light(0/1)
     local flags=(--aux)
     [ "$light" = 1 ] && flags+=(--light)
     [ "$name" = 1b ] && flags=()   # the phase 1b model has no auxiliary head
-    $PY holdem/training/opponent_compare.py eval --name "$name" --weights "$w" --pool mean \
+    $PY training/opponent_compare.py eval --name "$name" --weights "$w" --pool mean \
         --sim "$OUT/eval_sim.npz" --heldout "$OUT/base/data_heldout.npz" --copies "$OUT/eval_copies.npz" \
         --real "$OUT/real.npz" --pairs "$OUT/pairs_data.npz" --baselines "$OUT/compare/baselines.npz" \
         --seed "$SEED" --real-seed "$REAL_SEED" --torch-threads "$EVAL_THREADS" --device "$DEVICE" \
@@ -165,7 +165,7 @@ evaluate C30_stageA "$OUT/C30/stage_a.pt" 1 &
 evaluate C60_stageA "$OUT/C60/stage_a.pt" 1 &
 wait
 log "writing the report"
-$PY holdem/training/opponent_compare.py report --notes "$OUT/notes.txt" --out "$OUT/report.txt" \
+$PY training/opponent_compare.py report --notes "$OUT/notes.txt" --out "$OUT/report.txt" \
     --inputs "$OUT/compare/C30.json" "$OUT/compare/C60.json" "$OUT/compare/1c_M.json" "$OUT/compare/1b.json" \
     "$OUT/compare/C30_stageA.json" "$OUT/compare/C60_stageA.json" > "$OUT/compare/report.log" 2>&1
 log "done"

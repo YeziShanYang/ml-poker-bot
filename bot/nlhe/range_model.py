@@ -14,7 +14,7 @@ suited or offsuit hands) rather than memorizing individual combos. `reads.py` ma
 to real cards and removes combos that use our hole cards or the board.
 
 Trained by supervised learning on simulated hands with known cards
-(`holdem/training/train_range.py`); mirrored in PyTorch by
+(`training/train_range.py`); mirrored in PyTorch by
 `training/model_torch.RangeTransformer`.
 """
 

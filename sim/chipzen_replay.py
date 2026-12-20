@@ -3,7 +3,7 @@
 Chipzen serves each finished match's hands as JSON:
 
     curl -s https://chipzen.ai/api/matches/<match id>/replay -o replay.json
-    python holdem/sim/chipzen_replay.py replay.json --name MyBot --hands 2,11
+    python sim/chipzen_replay.py replay.json --name MyBot --hands 2,11
 
 The bot sees the match as it did live: every earlier hand goes through its hooks, so
 its opponent tracking and per-opponent calibration match what it had. The replay

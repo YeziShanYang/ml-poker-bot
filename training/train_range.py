@@ -66,8 +66,8 @@ model trained without memory; the hidden-memory scoring of the first model alway
 The preflop raise count and the last bet size are read from the policy's action tokens,
 which keep only the last 32 actions of a hand.
 
-    python holdem/training/train_range.py --policy holdem/bot/models/policy.npz \
-        --decisions 900000 --out holdem/training/runs/range_v2
+    python training/train_range.py --policy bot/models/policy.npz \
+        --decisions 900000 --out training/runs/range_v2
 """
 
 import argparse

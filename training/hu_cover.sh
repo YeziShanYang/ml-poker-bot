@@ -1,5 +1,5 @@
 #!/bin/bash
-# Heads-up opponent-coverage run (holdem/PLAN.md, Tried: broader heads-up coverage, and the
+# Heads-up opponent-coverage run (PLAN.md, Tried: broader heads-up coverage, and the
 # all-in rule retest under To do). One arm per job; the two arms
 # differ only in the all-in rule:
 #
@@ -40,8 +40,8 @@
 # Stages write OUT/<stage>.done, so a rerun resumes. Writes OUT/manifest.json, OUT/primary.json
 # and OUT/report.md (sim/hu_fresh_report.py; read its "Fresh" as this arm). Nothing ships.
 #
-#   ARM=cover bash holdem/training/hu_cover.sh
-#   ARM=coverrule bash holdem/training/hu_cover.sh
+#   ARM=cover bash training/hu_cover.sh
+#   ARM=coverrule bash training/hu_cover.sh
 set -euo pipefail
 ARM=${ARM:?ARM must be cover or coverrule}
 case $ARM in
@@ -50,13 +50,13 @@ case $ARM in
     *) echo "ARM must be cover or coverrule" >&2; exit 2 ;;
 esac
 SEED=${SEED:-828}
-OUT=${OUT:-holdem/training/runs/hu_${ARM}_s$SEED}
+OUT=${OUT:-training/runs/hu_${ARM}_s$SEED}
 PY=${PY:-.venv/bin/python}
 CPUS=${CPUS:-${SLURM_CPUS_PER_TASK:-8}}
 WORKERS=${WORKERS:-$CPUS}
 TORCH_THREADS=${TORCH_THREADS:-$(( CPUS / 2 > 0 ? CPUS / 2 : 1 ))}
-RUNS=holdem/training/runs
-MODELS=holdem/bot/models
+RUNS=training/runs
+MODELS=bot/models
 V6=$RUNS/v6_hu_s616
 RANGE=$V6/range.npz
 STUDENT=$V6/distill/student.npz
@@ -89,7 +89,7 @@ done_() { [ -f "$OUT/$1.done" ]; }
 mark() { touch "$OUT/$1.done"; }
 
 # 0. preflight: every intended input must exist
-need=("$RANGE" "$PHH_MODEL" "$STUDENT" holdem/field/cfr_data/blueprint.npz $MODELS/policy.npz $MODELS/range.npz
+need=("$RANGE" "$PHH_MODEL" "$STUDENT" field/cfr_data/blueprint.npz $MODELS/policy.npz $MODELS/range.npz
       $V6/cand_models/policy.npz)
 IFS=, read -r -a anchor_specs <<< "$ANCHORS"
 for a in "${anchor_specs[@]}"; do
@@ -141,11 +141,11 @@ if ! done_ policy; then
     left=$(( left > 60 ? left : 60 ))
     if [ -f "$OUT/policy/checkpoint.pt" ]; then
         log "policy: resuming, ${left}s left"
-        $PY holdem/training/ppo.py "${common[@]}" --resume "$OUT/policy/checkpoint.pt" --time-limit-s "$left" \
+        $PY training/ppo.py "${common[@]}" --resume "$OUT/policy/checkpoint.pt" --time-limit-s "$left" \
             >> "$OUT/policy.out" 2>&1
     else
         log "policy: PPO ($ARM, from the v6 student) for up to $ITERS iterations or ${left}s"
-        $PY holdem/training/ppo.py "${common[@]}" --init-from "$STUDENT" --time-limit-s "$left" \
+        $PY training/ppo.py "${common[@]}" --init-from "$STUDENT" --time-limit-s "$left" \
             > "$OUT/policy.out" 2>&1
     fi
     $PY - "$OUT/policy/log.jsonl" > "$OUT/policy_summary.txt" <<'EOF'
@@ -188,13 +188,13 @@ CFG=(--no-solver --tournament 0.02 --tournament-model $MODELS/tournament.npz
 CASH=(--fixed-work --no-solver --raise-prior --equity-samples 8000)
 freezeouts() {  # TAG SEED SCALE OUT
     [ -f "$4" ] && return 0
-    $PY holdem/sim/match_risk.py --opponents rival,phh --pairs-scale "$3" "${CFG[@]}" --models "$OUT/models/$1" \
+    $PY sim/match_risk.py --opponents rival,phh --pairs-scale "$3" "${CFG[@]}" --models "$OUT/models/$1" \
         --workers "$WORKERS" --seed "$2" --out "$4" > "${4%.json}.txt" 2>&1
     log "freezeouts $(basename "$4") done"
 }
 rival_cash() {  # TAG SEED OUT
     [ -f "$3" ] && return 0
-    $PY holdem/sim/evaluate.py "${CASH[@]}" --models "$OUT/models/$1" --policy "$OUT/models/$1/policy.npz" \
+    $PY sim/evaluate.py "${CASH[@]}" --models "$OUT/models/$1" --policy "$OUT/models/$1/policy.npz" \
         --opponents rival --hands "$RIVAL_HANDS" --chunks "$CHUNKS" --workers "$WORKERS" --seed "$2" \
         --out "$3" > "${3%.json}.txt" 2>&1
     log "rival cash $(basename "$3"): $(tail -n 1 "${3%.json}.txt")"
@@ -209,7 +209,7 @@ if [ ! -f "$OUT/primary.json" ]; then
     $PY - "$E" "$OUT/primary.json" "$LIMITED" $REACHED <<'EOF'
 import json, sys
 from pathlib import Path
-sys.path.insert(0, "holdem/bot"); sys.path.insert(0, "holdem")
+sys.path.insert(0, "bot"); sys.path.insert(0, ".")
 from sim.v4_report import heads_up, load
 e, out, limited, *reached = sys.argv[1:]
 e = Path(e)
@@ -235,13 +235,13 @@ for tag in $CONFIRM; do
     rival_cash $tag $CONF_SEED "$E/cash_$tag.json"
 done
 
-$PY holdem/sim/hu_fresh_report.py "$OUT" --out "$OUT/report.md" > /dev/null
+$PY sim/hu_fresh_report.py "$OUT" --out "$OUT/report.md" > /dev/null
 if [ "$PRIMARY" != "${REACHED##* }" ]; then
     last=ck${REACHED##* }
     $PY - "$E" "$last" >> "$OUT/report.md" <<'EOF'
 import sys
 from pathlib import Path
-sys.path.insert(0, "holdem/bot"); sys.path.insert(0, "holdem")
+sys.path.insert(0, "bot"); sys.path.insert(0, ".")
 from sim.hu_fresh_report import cash_diff, fz_diff
 from sim.v4_report import load
 e, last = Path(sys.argv[1]), sys.argv[2]

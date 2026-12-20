@@ -1,7 +1,7 @@
 """Report for the heads-up screening runs (training/hu_fresh.sh, training/hu_cover.sh).
 
-    python holdem/sim/hu_fresh_report.py RUN_DIR --out report.md                 # one arm
-    python holdem/sim/hu_fresh_report.py WARM_DIR --other FRESH_DIR --out cmp.md  # both arms
+    python sim/hu_fresh_report.py RUN_DIR --out report.md                 # one arm
+    python sim/hu_fresh_report.py WARM_DIR --other FRESH_DIR --out cmp.md  # both arms
 
 RUN_DIR/eval holds, on identical decks within each seed set:
 - dev_<tag>.json: rival and PHH freezeouts on the development seeds (v3, v6, ck0100 ...);

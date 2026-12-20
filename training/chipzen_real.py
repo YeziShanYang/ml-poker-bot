@@ -30,7 +30,7 @@ there is one):
 
 The replay JSON is untrusted: run this with `python -I`, from outside the data folder.
 
-    python -I holdem/training/chipzen_real.py <replay dir> <out.npz> [--workers 8] [--format 6max]
+    python -I training/chipzen_real.py <replay dir> <out.npz> [--workers 8] [--format 6max]
 """
 
 import argparse

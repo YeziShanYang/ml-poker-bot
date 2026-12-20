@@ -21,8 +21,8 @@ best-responds to it within the jam/fold game, beyond the equilibrium value (in b
 blinds), and the hand classes where the bot's calls and all-ins differ from the
 equilibrium's.
 
-    python holdem/sim/cfr_shortstack.py --depths 10,15,20,30 --out new.json
-    python holdem/sim/cfr_shortstack.py --bot cfr_bot100 --out old.json
+    python sim/cfr_shortstack.py --depths 10,15,20,30 --out new.json
+    python sim/cfr_shortstack.py --bot cfr_bot100 --out old.json
 """
 
 import argparse

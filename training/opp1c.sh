@@ -1,5 +1,5 @@
 #!/bin/bash
-# Opponent model phase 1c (holdem/PLAN.md, opponent model redesign): one run that
+# Opponent model phase 1c (PLAN.md, opponent model redesign): one run that
 #   1. turns the recorded card-revealed Chipzen matches into real-data rows (chipzen_real.py);
 #   2. generates simulated heads-up data in long sessions (150-450 hands, starting stacks restored
 #      after a bust, 30% Chipzen freezeouts) with counterfactual replies, mixed population bots and
@@ -15,7 +15,7 @@
 #      (opponent_compare.py) and writes report.txt with a summary.
 # Every step skips work whose output exists, so a rerun resumes. Run from the repository root.
 set -u
-OUT=${OUT:-holdem/training/runs/opp1c}
+OUT=${OUT:-training/runs/opp1c}
 PY=${PY:-.venv/bin/python}
 CPUS=${CPUS:-${SLURM_CPUS_PER_TASK:-8}}
 WORKERS=${WORKERS:-$CPUS}
@@ -34,8 +34,8 @@ PATIENCE=${PATIENCE:-3}
 AUX=${AUX:-1.0}
 TRAIN_THREADS=${TRAIN_THREADS:-$(( CPUS / 4 > 0 ? CPUS / 4 : 1 ))}   # two trainings: half the CPUs
 EVAL_THREADS=${EVAL_THREADS:-$(( CPUS / 5 > 0 ? CPUS / 5 : 1 ))}     # five evaluations at once
-REAL_DIR=${REAL_DIR:-holdem/training/runs/chipzen_top_cards}
-OLD_MODEL=${OLD_MODEL:-holdem/training/runs/opponent_v2/stage_b.pt}
+REAL_DIR=${REAL_DIR:-training/runs/chipzen_top_cards}
+OLD_MODEL=${OLD_MODEL:-training/runs/opponent_v2/stage_b.pt}
 DEVICE=${DEVICE:-cpu}
 mkdir -p "$OUT/compare" "$OUT/M" "$OUT/T"
 log() { echo "[$(date '+%m-%d %H:%M:%S')] $*" | tee -a "$OUT/progress.txt"; }
@@ -54,19 +54,19 @@ EOF
 # 1. recorded matches
 if [ ! -s "$OUT/real.npz" ]; then
     log "parsing recorded matches"
-    $PY -I holdem/training/chipzen_real.py "$REAL_DIR" "$OUT/real.npz" --workers "$WORKERS" \
+    $PY -I training/chipzen_real.py "$REAL_DIR" "$OUT/real.npz" --workers "$WORKERS" \
         ${REAL_MAX_MATCHES:+--max-matches "$REAL_MAX_MATCHES"} > "$OUT/real.log" 2>&1 \
         || { log "chipzen_real failed"; exit 1; }
 fi
 # 2. simulated data
 if [ ! -s "$OUT/data_train.npz" ] || [ ! -s "$OUT/data_heldout.npz" ]; then
     log "generating simulated data"
-    $PY holdem/training/train_opponent.py --out "$OUT" --mix long --decisions "$DECISIONS" \
+    $PY training/train_opponent.py --out "$OUT" --mix long --decisions "$DECISIONS" \
         --heldout-decisions "$HELDOUT" --workers "$WORKERS" --chunks 1 --seed "$SEED" --generate-only \
         > "$OUT/gen.log" 2>&1 || { log "generation failed"; exit 1; }
 fi
 if [ ! -s "$OUT/eval_sim.npz" ]; then
-    $PY holdem/training/opponent_compare.py prepare --data "$OUT/data_train.npz" --out "$OUT/eval_sim.npz" \
+    $PY training/opponent_compare.py prepare --data "$OUT/data_train.npz" --out "$OUT/eval_sim.npz" \
         --seed "$SEED" >> "$OUT/gen.log" 2>&1 || { log "prepare failed"; exit 1; }
 fi
 log "data ready: $(tail -n 3 "$OUT/gen.log" | tr '\n' ' ')"
@@ -75,7 +75,7 @@ log "data ready: $(tail -n 3 "$OUT/gen.log" | tr '\n' ' ')"
 train() {  # name pool
     local name=$1 pool=$2
     [ -s "$OUT/$name/stage_b.pt" ] && return 0
-    $PY holdem/training/train_opponent.py --out "$OUT/$name" --data "$OUT/data_train.npz" \
+    $PY training/train_opponent.py --out "$OUT/$name" --data "$OUT/data_train.npz" \
         --heldout-data "$OUT/data_heldout.npz" --real "$OUT/real.npz" --pool "$pool" --aux-weight "$AUX" \
         --epochs "$EPOCHS_A" --stage-b-epochs "$EPOCHS_B" --passes "$PASSES" --patience "$PATIENCE" \
         --deadline-a "$DEADLINE_A" --deadline-b "$DEADLINE_B" --seed "$SEED" --real-seed "$REAL_SEED" --train-only \
@@ -86,11 +86,11 @@ train M mean & PID_M=$!
 train T attn & PID_T=$!
 (
     if [ ! -s "$OUT/pairs_data.npz" ]; then
-        $PY holdem/training/opponent_compare.py pairs --out "$OUT/pairs_data.npz" --decisions "$PAIRS_DECISIONS" \
+        $PY training/opponent_compare.py pairs --out "$OUT/pairs_data.npz" --decisions "$PAIRS_DECISIONS" \
             > "$OUT/pairs.log" 2>&1
     fi
     if [ ! -s "$OUT/compare/baselines.npz" ]; then
-        $PY holdem/training/opponent_compare.py baselines --sim "$OUT/eval_sim.npz" --heldout "$OUT/data_heldout.npz" \
+        $PY training/opponent_compare.py baselines --sim "$OUT/eval_sim.npz" --heldout "$OUT/data_heldout.npz" \
             --real "$OUT/real.npz" --seed "$SEED" --real-seed "$REAL_SEED" --torch-threads 2 \
             --out "$OUT/compare/baselines.npz" \
             > "$OUT/compare/baselines.log" 2>&1
@@ -108,7 +108,7 @@ evaluate() {  # name weights pool aux(0/1) light(0/1)
     local flags=()
     [ "$aux" = 1 ] && flags+=(--aux)
     [ "$light" = 1 ] && flags+=(--light)
-    $PY holdem/training/opponent_compare.py eval --name "$name" --weights "$w" --pool "$pool" \
+    $PY training/opponent_compare.py eval --name "$name" --weights "$w" --pool "$pool" \
         --sim "$OUT/eval_sim.npz" --heldout "$OUT/data_heldout.npz" --real "$OUT/real.npz" \
         --pairs "$OUT/pairs_data.npz" --baselines "$OUT/compare/baselines.npz" --seed "$SEED" --real-seed "$REAL_SEED" \
         --torch-threads "$EVAL_THREADS" --device "$DEVICE" --out "$OUT/compare/$name.json" \
@@ -122,7 +122,7 @@ evaluate M_stageA "$OUT/M/stage_a.pt" mean 1 1 &
 evaluate T_stageA "$OUT/T/stage_a.pt" attn 1 1 &
 wait
 log "writing the report"
-$PY holdem/training/opponent_compare.py report --notes "$OUT/notes.txt" --out "$OUT/report.txt" \
+$PY training/opponent_compare.py report --notes "$OUT/notes.txt" --out "$OUT/report.txt" \
     --inputs "$OUT/compare/M.json" "$OUT/compare/T.json" "$OUT/compare/1b.json" \
     "$OUT/compare/M_stageA.json" "$OUT/compare/T_stageA.json" > "$OUT/compare/report.log" 2>&1
 log "done"

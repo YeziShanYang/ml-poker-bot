@@ -23,10 +23,10 @@ and mean finishing place; for every copy it reports the same rates, to compare w
 bots' records. `--format table` plays one winner-take-all table of six from 10,000 chips (the
 00:00 event's usual form) with the same entrant draw instead.
 
-    python -I holdem/sim/chipzen_event.py run --copies runs/chipzen_clone6 --models runs/chipzen_v63/bot/models \\
+    python -I sim/chipzen_event.py run --copies runs/chipzen_clone6 --models runs/chipzen_v63/bot/models \\
         --events 400 --out runs/chipzen_event/v63.json
-    python -I holdem/sim/chipzen_event.py run --copies runs/chipzen_clone6 --no-hero --events 400 --out field.json
-    python -I holdem/sim/chipzen_event.py compare a.json b.json
+    python -I sim/chipzen_event.py run --copies runs/chipzen_clone6 --no-hero --events 400 --out field.json
+    python -I sim/chipzen_event.py compare a.json b.json
 """
 
 import argparse

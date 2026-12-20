@@ -35,7 +35,7 @@ and compares real players with what the bot assumes:
 - the strength of tracked lines (preflop 4-bets, river third barrels) against the bot's
   range model read, alone and with the live 4-bet prior.
 
-    python holdem/training/train_predictor.py --data runs/phh/shards --out runs/phh/predictor \
+    python training/train_predictor.py --data runs/phh/shards --out runs/phh/predictor \
         --torch-threads 16
 """
 

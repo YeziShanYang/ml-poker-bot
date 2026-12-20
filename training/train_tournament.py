@@ -24,7 +24,7 @@ one, so long matches do not dominate. Reports validation log loss against W = s 
 a single fitted k, a calibration table and the mean k per opponent, and saves
 `bot/models/tournament.npz` for `nlhe.tournament.TournamentModel`.
 
-    python holdem/training/train_tournament.py
+    python training/train_tournament.py
 """
 
 import argparse

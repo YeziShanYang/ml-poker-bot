@@ -21,8 +21,8 @@ features averaged over the live opponents, and as the label whether the bot fini
 first. `--solver` and `--tournament` set the bot's configuration (default: river
 solver off, tournament veto on at margin 0.02, as shipped).
 
-    python holdem/training/build_tournament_data.py --pairs-per-opponent 90
-    python holdem/training/build_tournament_data.py --seats 6 --matches 2000 --out multi.npz
+    python training/build_tournament_data.py --pairs-per-opponent 90
+    python training/build_tournament_data.py --seats 6 --matches 2000 --out multi.npz
 """
 
 import argparse

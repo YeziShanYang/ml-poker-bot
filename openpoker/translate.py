@@ -1,6 +1,6 @@
 """Open Poker messages to the Chipzen-shaped messages the bot reads, and back.
 
-The bot (holdem/bot/bot.py) was written against Chipzen's protocol: `match_start`,
+The bot (bot/bot.py) was written against Chipzen's protocol: `match_start`,
 `round_start`, a `turn_request` turned into a `GameState`, `phase_change` and
 `round_result` with a Chipzen `action_history`. `HandState` rebuilds that history
 from Open Poker's stream:

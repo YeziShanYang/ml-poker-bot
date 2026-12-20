@@ -1,6 +1,6 @@
 """Report for a v7 heads-up run (training/hu_v7.sh).
 
-    python holdem/sim/hu_v7_report.py RUN_DIR --out RUN_DIR/report.md [--thresholds 70,80]
+    python sim/hu_v7_report.py RUN_DIR --out RUN_DIR/report.md [--thresholds 70,80]
 
 RUN_DIR holds split.json (training and held-out copies), primary.json (the v7 checkpoint
 chosen on the development seeds), distill/ (phi_fit.json, distill_log.jsonl), policy/log.jsonl

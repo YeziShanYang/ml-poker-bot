@@ -1,6 +1,6 @@
 """NumPy forward pass of the policy/value transformer (weights from an .npz file).
 
-Architecture (mirrored exactly by `holdem/training/model_torch.py`):
+Architecture (mirrored exactly by `training/model_torch.py`):
 
     tokens: [STATE] + 7 card slots + 32 action slots, each embedded as
         state:  W_s @ numeric + b_s

@@ -13,8 +13,8 @@ seat row) and (b) the opponent model's state, on sessions held out of the fit. T
 reply head's predicted fold rate to our small and large bets is compared with the
 observed rate for each player.
 
-    python holdem/training/opponent_pairs.py --model holdem/training/runs/opponent_pilot/opponent.npz \
-        --out holdem/training/runs/opponent_pilot/pairs.txt
+    python training/opponent_pairs.py --model training/runs/opponent_pilot/opponent.npz \
+        --out training/runs/opponent_pilot/pairs.txt
 """
 
 import argparse

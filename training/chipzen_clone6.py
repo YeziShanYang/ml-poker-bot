@@ -31,12 +31,12 @@ of the remaining matches validation, no whole bots held out; `train --half A|B` 
 alternate matches of each bot for transfer checks. The replay JSON is untrusted: run with
 `python -I`, from outside the data folder.
 
-    python -I holdem/training/chipzen_clone6.py build <replays> --out runs/chipzen_clone6 --with-hu
-    python -I holdem/training/chipzen_clone6.py events <replays> --out runs/chipzen_clone6
-    python -I holdem/training/chipzen_clone6.py train --out runs/chipzen_clone6 --only-multi --name copy6_multi.npz
-    python -I holdem/training/chipzen_clone6.py fidelity --out runs/chipzen_clone6 --model copy6_multi.npz
-    python -I holdem/training/chipzen_clone6.py stats --out runs/chipzen_clone6 --model copy6_all.npz
-    python -I holdem/training/chipzen_clone6.py report --out runs/chipzen_clone6
+    python -I training/chipzen_clone6.py build <replays> --out runs/chipzen_clone6 --with-hu
+    python -I training/chipzen_clone6.py events <replays> --out runs/chipzen_clone6
+    python -I training/chipzen_clone6.py train --out runs/chipzen_clone6 --only-multi --name copy6_multi.npz
+    python -I training/chipzen_clone6.py fidelity --out runs/chipzen_clone6 --model copy6_multi.npz
+    python -I training/chipzen_clone6.py stats --out runs/chipzen_clone6 --model copy6_all.npz
+    python -I training/chipzen_clone6.py report --out runs/chipzen_clone6
 """
 
 import argparse

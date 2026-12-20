@@ -29,14 +29,14 @@ whole target bots are held out (`HOLDOUT`), so their decisions test the populati
 5% of the remaining matches are validation. The replay JSON is untrusted: run with
 `python -I`, from outside the data folder.
 
-    python -I holdem/training/chipzen_clone.py build <replays> --out runs/chipzen_clone
-    python -I holdem/training/chipzen_clone.py train --out runs/chipzen_clone [--frac 0.5]
-    python -I holdem/training/chipzen_clone.py fidelity --out runs/chipzen_clone
-    python -I holdem/training/chipzen_clone.py stats --out runs/chipzen_clone
-    python -I holdem/training/chipzen_clone.py play --out runs/chipzen_clone --models <dir>
-    python -I holdem/training/chipzen_clone.py robin --out runs/chipzen_clone --ratings ratings.json
-    python -I holdem/training/chipzen_clone.py report <replays> --out runs/chipzen_clone
-    python -I holdem/training/chipzen_clone.py split <replays> --out runs/chipzen_clone \
+    python -I training/chipzen_clone.py build <replays> --out runs/chipzen_clone
+    python -I training/chipzen_clone.py train --out runs/chipzen_clone [--frac 0.5]
+    python -I training/chipzen_clone.py fidelity --out runs/chipzen_clone
+    python -I training/chipzen_clone.py stats --out runs/chipzen_clone
+    python -I training/chipzen_clone.py play --out runs/chipzen_clone --models <dir>
+    python -I training/chipzen_clone.py robin --out runs/chipzen_clone --ratings ratings.json
+    python -I training/chipzen_clone.py report <replays> --out runs/chipzen_clone
+    python -I training/chipzen_clone.py split <replays> --out runs/chipzen_clone \
         --force-meta runs/opp1c/M/train_meta.json --n-heldout 11
 """
 

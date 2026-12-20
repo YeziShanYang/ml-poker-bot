@@ -7,14 +7,14 @@ simulated opponents, so the copy network they come from must not have seen those
     exclude  chipzen_clone.py rows (<clone dir>/data.npz) without any decision of the bots
              held out by the real-data split of `--real` -> <out>/data.npz and
              <out>/excluded.json (bot ids and names). Then train the copies with
-             `python holdem/training/chipzen_clone.py train --out <out>`.
+             `python training/chipzen_clone.py train --out <out>`.
     check    the bots held out by a real.npz split are the ones in excluded.json; exit 1 if
              not (a job runs this before generating data with the copies)
 
 Bots are matched by id through the replay manifest; names in the real-data rows come from
 the same manifest.
 
-    python -I holdem/training/opp_copies.py exclude --clone-dir runs/chipzen_clone_x \\
+    python -I training/opp_copies.py exclude --clone-dir runs/chipzen_clone_x \\
         --real runs/opp1d/real.npz --manifest runs/chipzen_top_cards/manifest.json --out runs/opp1d_copies
 """
 

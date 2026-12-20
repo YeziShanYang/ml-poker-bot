@@ -1,4 +1,4 @@
-"""Tests for the heads-up river subgame solver (holdem/bot/nlhe/river_solver.py)."""
+"""Tests for the heads-up river subgame solver (bot/nlhe/river_solver.py)."""
 
 import os
 import sys

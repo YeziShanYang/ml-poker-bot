@@ -4,12 +4,12 @@
 # alias in FARMSHARE_HOST (default `farmshare`) without prompting, so a shared ssh
 # connection must already be open.
 #
-#   holdem/training/fetch_run.sh holdem/training/runs/refine
+#   training/fetch_run.sh training/runs/refine
 set -euo pipefail
 RUN=${1:?usage: fetch_run.sh <run directory relative to the repository root>}
 FARMSHARE_HOST=${FARMSHARE_HOST:-farmshare}
 REMOTE_ROOT=${REMOTE_ROOT:-poker/ml-poker-bot}
-LOCAL_ROOT=${LOCAL_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}
+LOCAL_ROOT=${LOCAL_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 mkdir -p "$LOCAL_ROOT/$RUN"
 rsync -a --prune-empty-dirs -e "ssh -o BatchMode=yes" \
     --include='*/' --include='*.md' --include='*.txt' --include='*.json' --include='*.jsonl' \

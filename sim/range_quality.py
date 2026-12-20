@@ -7,7 +7,7 @@ uniform guess over unblocked combos. Each is mixed 5% with uniform, and the scor
 the log-probability it gives the opponent's actual combo (higher is better; reported
 as cross-entropy in nats, lower is better).
 
-    python holdem/sim/range_quality.py --opponents rival,station,maniac,self --hands 300
+    python sim/range_quality.py --opponents rival,station,maniac,self --hands 300
 """
 
 import argparse

@@ -1,6 +1,6 @@
 """Report for a heads-up run scored on copies of recorded Chipzen bots (training/hu_copies.sh).
 
-    python holdem/sim/hu_copies_report.py RUN_DIR --out RUN_DIR/report.md [--thresholds 70,80]
+    python sim/hu_copies_report.py RUN_DIR --out RUN_DIR/report.md [--thresholds 70,80]
 
 RUN_DIR holds split.json (`chipzen_clone.py split`: the training and held-out copies, with
 display names) and primary.json (the checkpoint chosen on the development seeds), and

@@ -6,9 +6,9 @@ each pair is one independent unit for the 95% interval. Results are in big blind
 per 100 hands for the bot under test, raw and with all-in luck removed (`sim.luck`;
 same expectation, less noise).
 
-    python holdem/sim/evaluate.py --policy holdem/bot/models/policy.npz --hands 500
-    python holdem/sim/evaluate.py --policy A.npz --baseline B.npz   # paired A vs B
-    python holdem/sim/evaluate.py --compare run_a.json run_b.json    # paired difference
+    python sim/evaluate.py --policy bot/models/policy.npz --hands 500
+    python sim/evaluate.py --policy A.npz --baseline B.npz   # paired A vs B
+    python sim/evaluate.py --compare run_a.json run_b.json    # paired difference
 
 Two runs with the same --seed, --hands and --chunks play identical decks, so their
 per-pair results can be differenced pair by pair.

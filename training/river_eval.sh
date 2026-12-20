@@ -18,7 +18,7 @@
 # before it is skipped), PY.
 set -euo pipefail
 PY=${PY:-.venv/bin/python}
-RUNS=holdem/training/runs
+RUNS=training/runs
 : "${OUT:?}" "${CPUS:?}" "${OPPONENTS:?}"
 SEED=${SEED:-6100}
 PAIRS_SCALE=${PAIRS_SCALE:-0.3}
@@ -26,12 +26,12 @@ ARMS=${ARMS:-read copy}
 JOB_END=${JOB_END:-0}
 M=$OUT/models
 mkdir -p "$M"
-cp holdem/bot/models/*.npz "$M/"
+cp bot/models/*.npz "$M/"
 cp $RUNS/hu_copies_s929/policy/policy_0250.npz "$M/policy.npz"
 cp $RUNS/v6_hu_s616/range.npz "$M/range.npz"
 log() { echo "[$(date '+%m-%d %H:%M:%S')] $*"; }
-HERO=(--tournament 0.02 --tournament-model holdem/bot/models/tournament.npz
-      --tournament-table holdem/bot/models/tournament_table.npz --raise-prior --equity-samples 2000
+HERO=(--tournament 0.02 --tournament-model bot/models/tournament.npz
+      --tournament-table bot/models/tournament_table.npz --raise-prior --equity-samples 2000
       --levels chipzen --models "$M" --workers "$CPUS" --seed "$SEED" --pairs-scale "$PAIRS_SCALE")
 run_arm() {  # NAME ARGS...
     local name=$1
@@ -39,7 +39,7 @@ run_arm() {  # NAME ARGS...
     if [ -f "$OUT/$name.json" ]; then log "$name: done earlier"; return 0; fi
     if [ "$JOB_END" -gt 0 ] && [ $(( $(date +%s) + 1800 )) -gt "$JOB_END" ]; then log "$name: skipped (time)"; return 0; fi
     log "$name: start"
-    $PY holdem/sim/match_risk.py --opponents "$OPPONENTS" "${HERO[@]}" "$@" --out "$OUT/$name.json" \
+    $PY sim/match_risk.py --opponents "$OPPONENTS" "${HERO[@]}" "$@" --out "$OUT/$name.json" \
         > "$OUT/$name.txt" 2>&1
     log "$name: done"
 }
@@ -55,5 +55,5 @@ for arm in $ARMS; do
 done
 ons=()
 for arm in $ARMS; do [ -f "$OUT/$arm.json" ] && ons+=("$OUT/$arm.json"); done
-[ ${#ons[@]} -gt 0 ] && $PY holdem/sim/river_eval_report.py "$OUT/off.json" "${ons[@]}" --out "$OUT/report.md"
+[ ${#ons[@]} -gt 0 ] && $PY sim/river_eval_report.py "$OUT/off.json" "${ons[@]}" --out "$OUT/report.md"
 log "end"

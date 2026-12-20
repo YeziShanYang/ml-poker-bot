@@ -1,8 +1,8 @@
 """Play heads-up no-limit hold'em against the bot in the terminal.
 
-    python holdem/play.py                 # 100 big blinds each, freezeout
-    python holdem/play.py --stack 50 --no-solver --seed 3
-    python holdem/play.py --reveal        # show the bot's mixed strategy and its cards
+    python play.py                 # 100 big blinds each, freezeout
+    python play.py --stack 50 --no-solver --seed 3
+    python play.py --reveal        # show the bot's mixed strategy and its cards
 
 You are seat 0. The match runs through the same harness and protocol messages the
 bot sees on Chipzen; you are just another `Bot` whose `decide` reads the keyboard.

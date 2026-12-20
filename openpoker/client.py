@@ -1,13 +1,13 @@
 """Open Poker WebSocket client: lobby, turns, logging, reconnects and a clean exit.
 
-    python holdem/openpoker/client.py --minutes 30            # the transformer bot
-    python holdem/openpoker/client.py --minutes 3 --passive   # check/fold only
+    python openpoker/client.py --minutes 30            # the transformer bot
+    python openpoker/client.py --minutes 3 --passive   # check/fold only
 
 The API key comes from OPEN_POKER_API_KEY, or else ~/.config/openpoker/api_key. It
 is sent only in the connection's Authorization header and is never logged.
 
 Every message received and sent goes to one JSONL file per session under
-holdem/training/runs/openpoker/ (time, direction, message). Hand results carry the
+training/runs/openpoker/ (time, direction, message). Hand results carry the
 cards shown at showdown, which is the data the session is for.
 
 Protocol: https://docs.openpoker.ai/llms-full.txt. The bot is seated through the

@@ -1,6 +1,6 @@
 """Paired report of match_risk runs with the river re-solve on against the same bot with it off.
 
-    python holdem/sim/river_eval_report.py OFF.json ON.json [ON2.json ...] --out report.md
+    python sim/river_eval_report.py OFF.json ON.json [ON2.json ...] --out report.md
 
 Each file is a `sim/match_risk.py --out` result on the same seeds. Rows: per opponent, the
 off run's luck-adjusted match-win rate and each on run's difference from it over the decks

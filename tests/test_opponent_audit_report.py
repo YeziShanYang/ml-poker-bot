@@ -22,11 +22,11 @@ def test_share_key():
     assert R.share_key("pop:reg") == "pop_reg"
     assert R.share_key("agent:cfr_bot") == "cfr_bot"
     assert R.share_key("train:tag") == "tag"
-    assert R.share_key("policy:holdem/bot/models/policy.npz") == str((R.REPO / "holdem/bot/models/policy.npz").resolve())
+    assert R.share_key("policy:bot/models/policy.npz") == str((R.REPO / "bot/models/policy.npz").resolve())
 
 
 def test_shares_with_anchors(tmp_path):
-    a, b = "holdem/a.npz", "holdem/b.npz"
+    a, b = "a.npz", "b.npz"
     write_run(tmp_path / "run", {"pool_anchors": f"{a},{b}"}, [
         {"iter": 0, "results": {**results(self=40, pool=40, cfr_bot=20), "seats:cfr_bot": {"hands": 20}},
          "anchor_picks": [a, b]},
@@ -40,7 +40,7 @@ def test_shares_with_anchors(tmp_path):
 
 
 def test_shares_with_initial_pool_entries_evicted(tmp_path):
-    init = ["holdem/x.npz", "holdem/y.npz"]
+    init = ["x.npz", "y.npz"]
     rows = [{"iter": i, "results": results(self=10, pool=12)} for i in range(4)]
     write_run(tmp_path / "run", {"pool_init": ",".join(init), "snapshot": 1, "pool_size": 3}, rows)
     s = R.run_shares(tmp_path / "run")

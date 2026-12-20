@@ -8,17 +8,17 @@
 # Seed 27100: match_risk plays seeds SEED + 7919 i, and 27100 differs from every earlier
 # freezeout base seed (3100, 16420, 16600, 19250, 19850, 23117) by a non-multiple of 7919.
 #
-#   bash holdem/training/opponent_audit.sh
-#   ONLY="cfr_bot pop_reg" bash holdem/training/opponent_audit.sh
+#   bash training/opponent_audit.sh
+#   ONLY="cfr_bot pop_reg" bash training/opponent_audit.sh
 set -euo pipefail
 PY=${PY:-.venv/bin/python}
-OUT=${OUT:-holdem/training/runs/opponent_audit}
+OUT=${OUT:-training/runs/opponent_audit}
 SEED=${SEED:-27100}
 PAIRS=${PAIRS:-200}
 WORKERS=${WORKERS:-8}
 ONLY=${ONLY:-}
-RUNS=holdem/training/runs
-MODELS=holdem/bot/models
+RUNS=training/runs
+MODELS=bot/models
 CFG=(--no-solver --tournament 0.02 --tournament-model $MODELS/tournament.npz
      --tournament-table $MODELS/tournament_table.npz --raise-prior --equity-samples 8000)
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
@@ -49,10 +49,10 @@ for opp in "${OPPONENTS[@]}"; do
         continue
     fi
     start=$(date +%s)
-    $PY holdem/sim/match_risk.py --opponents "$opp" --pairs "$PAIRS" "${CFG[@]}" --opponent-stats \
+    $PY sim/match_risk.py --opponents "$opp" --pairs "$PAIRS" "${CFG[@]}" --opponent-stats \
         --workers "$WORKERS" --seed "$SEED" --out "$OUT/$label.json.tmp" > "$OUT/$label.txt" 2>&1
     mv "$OUT/$label.json.tmp" "$OUT/$label.json"
     echo "[$(date '+%H:%M:%S')] $label done in $(( $(date +%s) - start ))s: $(sed -n 2p "$OUT/$label.txt")" \
         | tee -a "$OUT/log.txt"
 done
-$PY holdem/sim/opponent_audit_report.py "$OUT" > /dev/null
+$PY sim/opponent_audit_report.py "$OUT" > /dev/null

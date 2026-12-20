@@ -16,7 +16,7 @@ That game is small enough to solve exactly over the 169 starting-hand classes:
 Writes bot/models/pushfold.npz: depths (bb), jam[depth, class], call[depth, class],
 the game value and exploitability per depth, and the equity table.
 
-    python holdem/training/build_pushfold.py --boards 60000
+    python training/build_pushfold.py --boards 60000
 """
 
 import argparse

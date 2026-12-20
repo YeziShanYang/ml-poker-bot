@@ -35,7 +35,7 @@ not reopen betting and the odd-chip order.
 ```sh
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install numpy==2.5.5 torch chipzen-bot==0.7.1 pytest
-pytest holdem/tests
+pytest tests
 ```
 
 The trained weights are not in the repository. The bot and its Dockerfile expect them in
@@ -45,20 +45,20 @@ The trained weights are not in the repository. The bot and its Dockerfile expect
 ## Playing against it
 
 ```sh
-python holdem/play.py              # heads-up, 100 big blinds each
-python holdem/play.py --reveal     # also show the bot's action probabilities and its cards
+python play.py              # heads-up, 100 big blinds each
+python play.py --reveal     # also show the bot's action probabilities and its cards
 ```
 
 ## Evaluating
 
 ```sh
 # heads-up freezeouts against the held-out rival on Chipzen's blind levels
-python holdem/sim/match_risk.py --opponents rival --pairs 400 --levels chipzen --out hu.json
+python sim/match_risk.py --opponents rival --pairs 400 --levels chipzen --out hu.json
 # Chipzen-format 6-max freezeouts against the Chipzen-like bots (lineups A to D)
-python holdem/sim/chipzen6.py --lineup A --matches 1000 --out a.json
+python sim/chipzen6.py --lineup A --matches 1000 --out a.json
 # paired difference between two runs on the same seeds
-python holdem/sim/match_risk.py --compare new.json old.json
-python holdem/sim/chipzen6.py --compare new.json old.json
+python sim/match_risk.py --compare new.json old.json
+python sim/chipzen6.py --compare new.json old.json
 ```
 
 `--models <dir>` points either script at another model folder. Other tools: `sim/evaluate.py`
@@ -69,9 +69,9 @@ python holdem/sim/chipzen6.py --compare new.json old.json
 ## Training
 
 ```sh
-MODE=hu   holdem/training/v6.sh    # heads-up policy: range model, distillation, PPO, evaluation
-MODE=6max holdem/training/v6.sh    # 6-max policy
-holdem/field/train_depths.sh       # CFR blueprints at several stack depths for cfr_bot
+MODE=hu   training/v6.sh    # heads-up policy: range model, distillation, PPO, evaluation
+MODE=6max training/v6.sh    # 6-max policy
+field/train_depths.sh       # CFR blueprints at several stack depths for cfr_bot
 ```
 
 `v6.sh` marks each finished stage, so a rerun resumes. The cluster jobs in `training/jobs/` (not
@@ -85,8 +85,8 @@ other weights). The strategy modules are compiled with Cython and the image runs
 non-root user. Chipzen runs linux/amd64.
 
 ```sh
-chipzen-sdk validate holdem/bot/ --check-connectivity
-cd holdem/bot
+chipzen-sdk validate bot/ --check-connectivity
+cd bot
 docker buildx build --platform linux/amd64 --provenance=false --sbom=false -t holdem-transformer:v1 --load .
 docker run --rm --entrypoint id holdem-transformer:v1     # must not print uid=0
 docker save holdem-transformer:v1 | gzip > holdem-transformer.tar.gz
@@ -98,7 +98,7 @@ opponent's display name to a weight file in that folder. In a hand dealt to two 
 heads-up policy plays the listed opponent's weights. `training/specialists_pack.py` writes the
 folder from a specialists run.
 
-Remote play from this machine instead: `chipzen run-external holdem/bot/bot.py`, with an
+Remote play from this machine instead: `chipzen run-external bot/bot.py`, with an
 external-API token in `chipzen.toml`.
 
 ## Playing on Open Poker
@@ -111,7 +111,7 @@ Chipzen-shaped messages the bot reads. The all-in check is off there, since the 
 chip totals.
 
 ```sh
-python holdem/openpoker/client.py --minutes 30
+python openpoker/client.py --minutes 30
 ```
 
 ## Layout

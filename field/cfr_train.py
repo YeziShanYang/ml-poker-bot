@@ -27,9 +27,9 @@ stack depth
   The pool depends only on the cards and the bucket count, so depths can share one
   that is already built.
 
-    python holdem/field/cfr_train.py --hours 1.5 --workers 2
-    python holdem/field/cfr_train.py --resume   # continue from the checkpoint
-    python holdem/field/cfr_train.py --stack 20 --hours 0.5 --workers 4
+    python field/cfr_train.py --hours 1.5 --workers 2
+    python field/cfr_train.py --resume   # continue from the checkpoint
+    python field/cfr_train.py --stack 20 --hours 0.5 --workers 4
 """
 
 import argparse

@@ -11,7 +11,7 @@ board scores h against all 1,326 combos at once (`evaluator.combo_values`), and 
 scored only on boards that miss its cards, which is the right conditional distribution. The
 two estimates of each pair (h vs c and c vs h) are averaged.
 
-    python holdem/training/build_v7_tables.py --out holdem/training/runs/v7_tables/preflop_pairs.npz
+    python training/build_v7_tables.py --out training/runs/v7_tables/preflop_pairs.npz
 """
 
 import argparse

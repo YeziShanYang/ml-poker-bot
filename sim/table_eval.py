@@ -10,9 +10,9 @@ the rotations, is one unit for the 95% interval. Runs with the same --seed, --ha
 Lineup names are field bots (`field/styles.py`) or `shipped` (the shipped transformer
 configuration, a strong opponent).
 
-    python holdem/sim/table_eval.py --lineup shipped,shipped,rival,tag,lag --hands 300
-    python holdem/sim/table_eval.py --policy new.npz --out new.json
-    python holdem/sim/table_eval.py --compare new.json shipped.json
+    python sim/table_eval.py --lineup shipped,shipped,rival,tag,lag --hands 300
+    python sim/table_eval.py --policy new.npz --out new.json
+    python sim/table_eval.py --compare new.json shipped.json
 """
 
 import argparse

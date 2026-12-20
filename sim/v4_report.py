@@ -14,7 +14,7 @@ and writes report.md: paired differences with 95% intervals, all-in sizing (the 
 of all-ins that add at least 4x the pot before them), and a recommendation. It ships
 nothing.
 
-    python holdem/sim/v4_report.py holdem/training/runs/v4/eval --out holdem/training/runs/v4/report.md
+    python sim/v4_report.py training/runs/v4/eval --out training/runs/v4/report.md
 """
 
 import argparse

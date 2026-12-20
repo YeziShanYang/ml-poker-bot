@@ -26,7 +26,7 @@ The gate (written down before the results):
      opponent has faced only a few large bets; the report also shows the old criterion
      (half the observed gap).
 
-    python holdem/training/opponent_compare.py eval --name M --weights run/M/stage_b.pt --pool mean --aux \\
+    python training/opponent_compare.py eval --name M --weights run/M/stage_b.pt --pool mean --aux \\
         --sim run/eval_sim.npz --heldout run/data_heldout.npz --real run/real.npz --pairs run/pairs_data.npz \\
         --baselines run/compare/baselines.npz --out run/compare/M.json
 """

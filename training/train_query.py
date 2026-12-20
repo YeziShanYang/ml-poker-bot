@@ -12,7 +12,7 @@
 4. Report held-out agreement: KL(teacher || student), total-variation distance and
    how often the most likely action matches, by street.
 
-    python holdem/training/train_query.py --decisions 1500000 --out holdem/training/runs/query_v1
+    python training/train_query.py --decisions 1500000 --out training/runs/query_v1
 """
 
 import argparse

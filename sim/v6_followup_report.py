@@ -1,7 +1,7 @@
 """Checkpoint selection and the report for the v6 follow-up evaluation (training/v6_followup.sh).
 
-    python holdem/sim/v6_followup_report.py select EVAL_DIR CK1 CK2 ...   # prints the chosen tag
-    python holdem/sim/v6_followup_report.py report EVAL_DIR --out report.md
+    python sim/v6_followup_report.py select EVAL_DIR CK1 CK2 ...   # prints the chosen tag
+    python sim/v6_followup_report.py report EVAL_DIR --out report.md
 
 File names in EVAL_DIR, all paired on identical seeds within a group:
 

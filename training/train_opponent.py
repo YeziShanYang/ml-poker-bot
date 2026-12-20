@@ -44,9 +44,9 @@ cards only mask combos in the loss, as the bot masks them in play.
    rows: each reply's log loss summed over hidden cards for the stage-A and stage-B models
    against running reply frequencies, and combo log loss where the combo is known.
 
-    python holdem/training/train_opponent.py --decisions 150000 --out holdem/training/runs/opponent_v1
-    python holdem/training/train_opponent.py --data <dir>/data_train.npz --heldout-data <dir>/data_heldout.npz \
-        --real holdem/training/runs/chipzen_top/real.npz --out holdem/training/runs/opponent_v2
+    python training/train_opponent.py --decisions 150000 --out training/runs/opponent_v1
+    python training/train_opponent.py --data <dir>/data_train.npz --heldout-data <dir>/data_heldout.npz \
+        --real training/runs/chipzen_top/real.npz --out training/runs/opponent_v2
 """
 
 import argparse

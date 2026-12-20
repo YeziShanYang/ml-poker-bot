@@ -14,7 +14,7 @@ depth, weighted by how often each class is dealt:
   (in big blinds); and, when the policy as the button only folds or moves all in,
   the same for its button strategy.
 
-    python holdem/sim/pushfold_gap.py --depths 5,8,10,12,15,20,25
+    python sim/pushfold_gap.py --depths 5,8,10,12,15,20,25
 """
 
 import argparse

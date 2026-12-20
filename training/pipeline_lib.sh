@@ -1,9 +1,9 @@
 # Shared settings and steps for training/league.sh and training/refine.sh (sourced, not run).
 # Expects OUT, PY and WORKERS to be set by the caller.
 
-QUERY=holdem/bot/models/query.npz
-RANGE=holdem/bot/models/range.npz
-SHIPPED_POLICY=${SHIPPED_POLICY:-holdem/bot/models/policy.npz}
+QUERY=bot/models/query.npz
+RANGE=bot/models/range.npz
+SHIPPED_POLICY=${SHIPPED_POLICY:-bot/models/policy.npz}
 WEAK_TABLE=rival,tag,lag,station,maniac
 STRONG_TABLE=shipped,shipped,rival,tag,lag
 # Confirmation: fresh seeds relative to in-run evaluations; every policy plays identical decks.
@@ -25,20 +25,20 @@ log() { echo "[$(date '+%m-%d %H:%M:%S')] $*" | tee -a "$OUT/summary.txt"; }
 confirm_policy() {
     local tag=$1 policy=$2 h2h=${3:-0} C="$OUT/confirm"
     mkdir -p "$C"
-    [ -f "$C/rival_$tag.json" ] || $PY holdem/sim/evaluate.py --fixed-work --policy "$policy" \
+    [ -f "$C/rival_$tag.json" ] || $PY sim/evaluate.py --fixed-work --policy "$policy" \
         --query-ranges $QUERY --opponents rival --hands $C_RIVAL_PAIRS --chunks $CONFIRM_CHUNKS \
         --workers $WORKERS --seed $CONFIRM_SEED --out "$C/rival_$tag.json" > "$C/rival_$tag.txt" 2>&1
-    [ -f "$C/t6s_$tag.json" ] || $PY holdem/sim/table_eval.py --lineup $STRONG_TABLE --hands $C_TABLE_DECKS \
+    [ -f "$C/t6s_$tag.json" ] || $PY sim/table_eval.py --lineup $STRONG_TABLE --hands $C_TABLE_DECKS \
         --chunks $CONFIRM_CHUNKS --workers $WORKERS --fixed-work --seed $CONFIRM_SEED --policy "$policy" \
         --out "$C/t6s_$tag.json" > "$C/t6s_$tag.txt" 2>&1
-    [ -f "$C/t6w_$tag.json" ] || $PY holdem/sim/table_eval.py --lineup $WEAK_TABLE --hands $C_TABLE_DECKS \
+    [ -f "$C/t6w_$tag.json" ] || $PY sim/table_eval.py --lineup $WEAK_TABLE --hands $C_TABLE_DECKS \
         --chunks $CONFIRM_CHUNKS --workers $WORKERS --fixed-work --seed $CONFIRM_SEED --policy "$policy" \
         --out "$C/t6w_$tag.json" > "$C/t6w_$tag.txt" 2>&1
-    [ -f "$C/fz_$tag.json" ] || $PY holdem/sim/matches.py --opponent rival --matches $C_FZ_PAIRS \
+    [ -f "$C/fz_$tag.json" ] || $PY sim/matches.py --opponent rival --matches $C_FZ_PAIRS \
         --workers $WORKERS --fixed-work --seed $CONFIRM_SEED --policy "$policy" \
         --out "$C/fz_$tag.json" > "$C/fz_$tag.txt" 2>&1
     if [ "$h2h" = 1 ]; then
-        [ -f "$C/h2h_$tag.json" ] || $PY holdem/sim/evaluate.py --fixed-work --policy "$policy" \
+        [ -f "$C/h2h_$tag.json" ] || $PY sim/evaluate.py --fixed-work --policy "$policy" \
             --query-ranges $QUERY --baseline "$SHIPPED_POLICY" --baseline-query-ranges $QUERY \
             --hands $C_H2H_PAIRS --chunks $CONFIRM_CHUNKS --workers $WORKERS --seed $CONFIRM_SEED \
             --out "$C/h2h_$tag.json" > "$C/h2h_$tag.txt" 2>&1

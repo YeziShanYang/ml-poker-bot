@@ -1,6 +1,6 @@
 """Build models/tables.npz: preflop pot share of each starting-hand class vs 1-5 random hands.
 
-Usage: python holdem/training/build_tables.py [--samples 40000]
+Usage: python training/build_tables.py [--samples 40000]
 """
 
 import argparse

@@ -5,7 +5,7 @@ that copy on the confirmation seeds (the same decks for every policy, so differe
 paired by deck), and the learning curve on the development seeds. Intervals are 95% and
 describe evaluation noise only (one training seed per specialist).
 
-    python holdem/training/specialists_report.py <run dir> --out <run dir>/report.md
+    python training/specialists_report.py <run dir> --out <run dir>/report.md
 """
 
 import argparse
