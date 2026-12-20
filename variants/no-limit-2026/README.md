@@ -207,3 +207,7 @@ python sim/latency.py --hero bot --field field/rival field/tag field/lag field/n
 
 poker-agent pack bot ml-poker-bot.zip && poker-agent check ml-poker-bot.zip
 ```
+
+---
+
+Copyright © 2026 Jason Shi. All rights reserved. See [LICENSE](../../LICENSE).

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Strengthen chosen 6-max copies by reinforcement learning while keeping them close to their
 cloned play.
 

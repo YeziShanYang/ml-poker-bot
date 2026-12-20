@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """nlhe.safe_resolve: the safe river re-solve gives no opponent combo more than the blueprint does."""
 
 import sys

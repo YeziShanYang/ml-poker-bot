@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 # Opponent model phase 1d (PLAN.md, opponent model redesign): copies of recorded Chipzen
 # bots as simulated opponents, and the restated gates. One run that
 #   1. turns the recorded card-revealed Chipzen matches into real-data rows (chipzen_real.py) and

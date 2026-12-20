@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Report for a heads-up run scored on copies of recorded Chipzen bots (training/hu_copies.sh).
 
     python sim/hu_copies_report.py RUN_DIR --out RUN_DIR/report.md [--thresholds 70,80]

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Zero-sum matrix games, solved by regret matching+ with linear averaging.
 
 A neutral fight tick (both fighters free) is a one-shot simultaneous game: the

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """The seven-action set (2x pot appended after all-in) and six-action weights."""
 
 import sys

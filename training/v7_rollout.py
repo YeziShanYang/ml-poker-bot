@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Rollout workers for v7: sessions, decisions, objective rewards.
 
 Sessions are `selfplay.Session` tables run as freezeouts on Chipzen's blind schedule (every v7

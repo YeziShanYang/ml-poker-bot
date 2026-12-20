@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 # Refine one policy: a single long PPO run from START_CKPT, stopped on time, then the
 # final policy, the starting policy and the shipped policy are evaluated on fresh,
 # identical seeds (see pipeline_lib.sh). sim/league_report.py writes OUT/report.md with

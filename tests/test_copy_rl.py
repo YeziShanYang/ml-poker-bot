@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Fine-tuning 6-max copies by PPO with a KL penalty (training/copy_rl.py): strong-bot selection,
 reward assembly, advantages, the copy file round trip, and one rollout and update."""
 

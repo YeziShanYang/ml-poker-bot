@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """PyTorch twin of `nlhe.v7.V7Model`: the v7 network for training and export.
 
 `V7Net` = `pub` (an `OpponentNet`, the public trunk) + `pol` (`V7Policy`, the policy trunk).

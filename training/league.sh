@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 # League training with automatic selection, confirmation and a ship gate. Each round:
 #   1. trains a fresh exploiter against the current policy (heads-up, policy frozen);
 #   2. measures it against the policy alone, as it was trained, and against the full

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Check that the refactored bot makes exactly the decisions of the submitted c016.
 
 Plays seeded sit-and-gos with a "dual" hero: at every decision the archived submission

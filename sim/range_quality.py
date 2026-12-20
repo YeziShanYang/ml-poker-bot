@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """How well each range method predicts the opponent's actual cards in play.
 
 The bot plays heads-up hands against an opponent. At each of its flop, turn and river

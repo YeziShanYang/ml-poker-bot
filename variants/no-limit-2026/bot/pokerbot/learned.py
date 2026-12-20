@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Load the fitted models and precomputed tables from `bot/models/`.
 
 Everything here is produced offline by `training/` and read once at import time; the bot

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Rule baseline for postflop betting: bet by tier, call by pot odds, c-bet some air.
 
 A phase-swap experiment (`sim/experiments/make_hybrid.py`) found this tight-aggressive

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Fit a bounded river action likelihood from legally shown heads-up hands."""
 import json,math,sys
 from pathlib import Path

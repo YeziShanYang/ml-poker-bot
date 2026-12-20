@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """The opponent model on tables of three to six players: the recorded-match parser's 6-max
 format (training/chipzen_real.py) and the 6-max simulated mix (training/train_opponent.py)."""
 

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """6-max training tables drawn from the daily event, with copies of its field in the seats.
 
 The daily 6-max event (`sim/chipzen_event.py`) seats its entrants at first-round tables of up to

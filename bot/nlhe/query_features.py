@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Inputs for the hand-query model, split by whether they depend on our hole cards.
 
 The public part (state numbers that do not involve our cards, the board and the

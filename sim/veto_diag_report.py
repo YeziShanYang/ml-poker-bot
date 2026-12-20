@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Report: heads-up freezeouts with the all-in veto on and off, for several policies.
 
     python sim/veto_diag_report.py training/runs/hu_veto_diag \\

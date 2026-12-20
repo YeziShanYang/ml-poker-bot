@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """The 4-bet prior: when it applies, how it is weighted, and the read in a recorded hand.
 
 The hand: heads-up, blinds 50/100, 9,295 against 10,705 (93 big blinds effective).

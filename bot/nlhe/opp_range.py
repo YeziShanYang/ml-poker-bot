@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """The opponent's range in a hand dealt heads-up, by Bayes over a copy of the opponent.
 
 The copy network (`nlhe.copy_model`) gives, for any hole the opponent could hold, the chance of

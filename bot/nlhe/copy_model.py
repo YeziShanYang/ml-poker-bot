@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """The copy network of recorded heads-up bots: features, action classes and NumPy inference.
 
 `field/clone_bot.py` plays a copy as a bot; the live bot uses the same network as a model of a

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """nlhe.hand_probs: the policy's probabilities for every candidate hole match Policy.evaluate on the hand held."""
 
 import sys

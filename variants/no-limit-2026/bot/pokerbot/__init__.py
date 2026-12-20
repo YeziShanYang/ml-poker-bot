@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """A no-limit tournament bot for three-card hold'em with a flop discard and reveal.
 
 `agent.Agent.act` routes each decision by phase:

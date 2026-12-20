@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """How opponents respond to our preflop raises: fitted models and measured rates.
 
 - `call_probability`: logistic regression fitted on 594,350 opponent decisions facing a

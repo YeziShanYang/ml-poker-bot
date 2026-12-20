@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """The heads-up policy reads with its own equity deal count when its folder or the caller sets one,
 and with the main count otherwise."""
 

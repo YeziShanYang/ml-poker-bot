@@ -343,3 +343,7 @@ docker save b3-bot:v2 | gzip > b3-bot-v2.tar.gz  # upload this on chipzen.ai as 
   the neutral matrix.
 - The previous version is the arena's only strong opponent, and 120 games against it pin a
   win rate to about 9 points either way.
+
+---
+
+Copyright © 2026 Jason Shi. All rights reserved. See [LICENSE](../../LICENSE).

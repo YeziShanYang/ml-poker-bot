@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Fit P(an opponent continues facing a preflop all-in) by logistic regression.
 
 Input is the aggregated counts from `compile_jam_calls.py`; each row is weighted by how

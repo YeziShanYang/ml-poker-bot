@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Opponent tendencies, carried between decisions in the table's memory bytes.
 
 The platform keeps nothing between calls: any copy of the bot may answer any turn. The

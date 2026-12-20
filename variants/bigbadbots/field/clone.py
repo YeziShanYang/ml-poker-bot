@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Copies of platform bots, fitted from their public replays.
 
 A clone plays what the real bot chose in the same situation, sampled from the

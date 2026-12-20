@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """A tight prior on preflop 4-bets, blended into the range model's read (live bot only).
 
 The range model learned from self-play and loose rule bots, where 4-bets are often

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Smoke check for RivalBot: hand-built GameStates, printed decisions and timing.
 
 Run: python field/rival/check_rival.py

@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 # One cluster job: a v6 specialist for one format, trained and then evaluated against its
 # starting policy. Run MODE=hu and MODE=6max as two jobs; the bot routes hands dealt
 # heads-up to the heads-up policy (bot.TransformerBot hu_models, or models/hu/).

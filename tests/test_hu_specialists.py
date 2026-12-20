@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Heads-up specialists: per-opponent weights for the heads-up policy, chosen by display name.
 
 The heads-up folder here is a temporary copy with the shipped main policy as its heads-up policy,

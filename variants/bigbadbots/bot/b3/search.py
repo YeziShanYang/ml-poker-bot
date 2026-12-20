@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Searching exchanges with the fitted engine.
 
 ``World`` rebuilds the fight as an engine state from the bot's view each tick:

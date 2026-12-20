@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Stack/position re-jam priors from the round 250d256c spot analysis."""
 from poker_agent_sdk import Action
 import rival_pre as pre

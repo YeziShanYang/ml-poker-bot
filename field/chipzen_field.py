@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Opponents modeled on the Chipzen 6-max field, for evaluation only.
 
 Chipzen 6-max replays show three kinds of bots (`sim/chipzen6.py --field-stats`

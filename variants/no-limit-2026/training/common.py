@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Shared pieces of the training pipeline: hand-history reading, Adam, metrics.
 
 Hand-history downloads are JSON lines (optionally gzipped, possibly several gzip members

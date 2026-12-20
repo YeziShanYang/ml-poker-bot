@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Open Poker messages to the Chipzen-shaped messages the bot reads, and back.
 
 The bot (bot/bot.py) was written against Chipzen's protocol: `match_start`,

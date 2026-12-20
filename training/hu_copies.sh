@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 # Heads-up training against copies of recorded Chipzen bots, on the corrected heads-up setup
 # (PLAN.md: "Use the copies in heads-up training and as a held-out test" and "Corrected
 # heads-up control run"). One run; nothing ships.

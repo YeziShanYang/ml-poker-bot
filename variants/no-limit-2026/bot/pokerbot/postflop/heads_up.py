@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Heads-up flop and turn play shaped by the real field's measured responses.
 
 Measured in downloaded rounds (`analysis/history_spots.py`): heads-up flop c-bets made

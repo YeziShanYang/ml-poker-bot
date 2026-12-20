@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Predict real players' actions and hole cards from the PHH rows of `phh_data.py`.
 
 The model is the range transformer (`model_torch.RangeTransformer`: policy tokens with

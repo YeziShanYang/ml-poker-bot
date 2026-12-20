@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Range-based preflop baseline: open, re-raise, call or fold by equity against ranges.
 
 Every hand is a percentile (see `strength.percentile`). Opening ranges narrow with the

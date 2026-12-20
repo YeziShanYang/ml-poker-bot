@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Match-win probability, and a veto on stack-risking all-ins that lower it.
 
 `TournamentModel` (trained by `training/train_tournament.py`) gives the chance of

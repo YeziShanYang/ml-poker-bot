@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Profile every entry in a hand-history file: points, style stats and prize-relevant counts.
 
 Works on a tournament hand-history download and on local `poker-agent play --history`

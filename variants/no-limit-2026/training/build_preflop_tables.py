@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Precompute preflop strength for all 22,100 three-card hands by Monte Carlo.
 
 Three hole cards break hold'em's preflop charts: the hand that matters is whichever two

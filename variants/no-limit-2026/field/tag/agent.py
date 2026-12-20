@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Field bot: tight-aggressive (TAG).
 
 Plays roughly 15-20% of 3-card holdings (by position), opens 2.5 BB, 3-bets premiums, folds

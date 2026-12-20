@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Harness: seeded eight-seat sit-and-gos on the kit's real engine, scored in points.
 
 It plays tables exactly as `poker-agent play` does (same seating, table seeds, rules,

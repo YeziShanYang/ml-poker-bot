@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Field bot: random.
 
 Picks uniformly among the legal action kinds; a raise goes to a uniformly random legal total.

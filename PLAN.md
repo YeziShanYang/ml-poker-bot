@@ -381,3 +381,7 @@ Each line says what was tried and what came of it.
 - Fixed blinds hide short-stack play. Chipzen's blind levels are now the main heads-up test.
 - Three- and four-seat lineups showed v6 is not weaker short-handed against the held-out bots.
 - Slumbot plays 200 big blind cash hands, a depth outside most training. v3 lost to it.
+
+---
+
+Copyright © 2026 Jason Shi. All rights reserved. See [LICENSE](LICENSE).

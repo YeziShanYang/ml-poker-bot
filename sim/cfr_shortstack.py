@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """cfr_bot's preflop play at short stacks, next to the jam/fold equilibrium.
 
 For each depth, every one of the 169 starting-hand classes is dealt into two heads-up

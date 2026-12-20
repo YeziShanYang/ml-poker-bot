@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 # One run that trains and evaluates a candidate with the 2x pot size, deep stacks and a
 # real-player opponent, against the shipped policy. Each stage writes OUT/<stage>.done,
 # so a rerun (or a requeued job) resumes where it stopped. Nothing is shipped; the

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Heads-up jam-or-fold equilibrium by stack depth, for short-stack play.
 
 At short stacks heads-up preflop play is close to a game with two decisions: the

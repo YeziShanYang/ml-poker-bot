@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Deep per-entry breakdown of a hand-history file: where chips come from and how each entry plays.
 
   python sim/history_deep.py HISTORY.jsonl[.gz] [--min-hands 3000] [--names A,B,...] [--out FILE.json]

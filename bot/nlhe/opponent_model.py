@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Opponent model: a learned running state per opponent, a range over all 1,326 combos,
 and each combo's response to our candidate actions (NumPy forward pass).
 

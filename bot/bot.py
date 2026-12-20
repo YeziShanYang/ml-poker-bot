@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 # cython: language_level=3str
 """Chipzen no-limit hold'em bot: a transformer policy with a heads-up river solver.
 

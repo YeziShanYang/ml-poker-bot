@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Repeated decisions on one state give nearly the same mix.
 
 The postflop equity features and the read's pot share are Monte Carlo estimates. With

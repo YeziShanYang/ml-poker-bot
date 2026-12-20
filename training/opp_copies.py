@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Copy network for the opponent model's simulated opponents (`train_opponent.py --mix copies`).
 
 The opponent model holds out whole real bots (`train_opponent.real_splits`) to test reads

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """League results: per-round table, candidate selection, confirmation gate and report.
 
 `training/league.sh` saves, for its starting policy and for every round's policy, a

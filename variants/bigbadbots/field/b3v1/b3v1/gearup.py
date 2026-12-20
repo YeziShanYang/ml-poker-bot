@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Gear-up: valuing builds, choosing a body, bidding, fitting.
 
 A build is scored by ``rating()``: its log-odds of winning a round, linear in

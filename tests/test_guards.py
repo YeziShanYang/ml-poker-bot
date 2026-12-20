@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Decision-layer guards: commitment to all-in and folds overruled on price.
 
 The spot is rebuilt from a recorded 6-max match: blinds 50/100, five players left,

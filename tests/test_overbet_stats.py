@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """All-in sizing in sim/match_risk.py: chips added against the pot before the bet."""
 
 from sim.match_risk import OVERBET, raise_sizes

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Fold-out rates of bets into checked pots (flop stabs, delayed c-bets, turn probes).
 
 Population response rates, not causal profit. Our own entry is excluded as the actor.

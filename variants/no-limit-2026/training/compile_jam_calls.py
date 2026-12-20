@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Compile sufficient statistics for the jam-call model in one streaming pass.
 
 For every opponent decision facing a preflop all-in (our own decisions excluded), record

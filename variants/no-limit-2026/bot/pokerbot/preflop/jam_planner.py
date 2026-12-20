@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Preflop expected-value planner against one or two opponents, at 13-50 big blinds.
 
 For each plan (call, a normal raise, all in) it predicts how opponents respond with the

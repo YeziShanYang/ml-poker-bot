@@ -252,3 +252,7 @@ No model trains on them yet.
 - River search with distillation: a new offline stage that solves river spots and distills the
   solutions into the policy as in training step 4. No cost at play time.
 - Width 128: the policy architecture in training steps 4 and 5.
+
+---
+
+Copyright © 2026 Jason Shi. All rights reserved. See [LICENSE](LICENSE).

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Bounded-cost re-jams at full tables, with pessimistic multi-caller value."""
 import math
 from poker_agent_sdk import Action

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Heads-up bots copied from recorded Chipzen bots (trained by `training/chipzen_clone.py`).
 
 One network plays every copied bot. It reads the decision's features and a per-bot vector

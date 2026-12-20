@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """A local replica of Chipzen's daily 12:00 UTC 6-max event, played by copies of its real field.
 
 The event, as the recorded tables show (`training/chipzen_clone6.py events`):

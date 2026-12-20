@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 # Copies a league or refine run's report, summaries, results and candidate weights from
 # the cluster to the same path in this checkout, then prints the report. Uses the ssh
 # alias in FARMSHARE_HOST (default `farmshare`) without prompting, so a shared ssh

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Entry point loaded by the platform: `Agent.act(state, memory) -> (Action, memory)`.
 
 The platform calls `act` on our turn and allows 1 ms per decision (a 100 ms time bank

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """A real-player opponent built from the PHH predictor (`train_predictor.py`).
 
 The predictor has two heads over the public view of a decision: the action

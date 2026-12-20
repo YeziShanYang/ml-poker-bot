@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Checkpoint selection and the report for the v6 follow-up evaluation (training/v6_followup.sh).
 
     python sim/v6_followup_report.py select EVAL_DIR CK1 CK2 ...   # prints the chosen tag

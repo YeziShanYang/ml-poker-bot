@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Position-first opening ranges for unopened pots, with open-jams at 13-30 big blinds.
 
 Hand-history analysis of the real field showed the strongest entries raised or folded

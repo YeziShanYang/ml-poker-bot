@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Bet when a heads-up raised pot is checked to us: the raiser checked, or the flop checked through.
 
 In 2,000 downloaded real tables (267,031 hands, our own entry excluded), heads up with no

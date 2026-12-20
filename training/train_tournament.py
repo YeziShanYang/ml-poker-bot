@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Fit the tournament model: the chance of winning a heads-up freezeout from its state.
 
 The model is the win probability of a random walk with drift between absorbing

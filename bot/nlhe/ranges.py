@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Hand ranges from the betting so far: Bayes over the transformer's action probabilities.
 
 For a player's range, each of their past decisions in the hand is replayed through

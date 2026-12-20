@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Frame data and rule constants read from ``match_start.game_config.rule_set``.
 
 The full rule set (moves, specials, bodies, parts, fighter and combat sections)

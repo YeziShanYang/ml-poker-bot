@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """PPO training controls: hand-share balancing, pool anchors, 6-max sessions that stop at two players
 the training reward unit and returns that run across hands."""
 

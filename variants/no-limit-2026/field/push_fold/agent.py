@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Field bot: tight-normal when deep, pure all-in-or-fold at 15 big blinds or fewer.
 
 The short-stack range follows a heads-up push chart, widened by stack size and position,

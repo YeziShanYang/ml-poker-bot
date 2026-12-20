@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 # Shared settings and steps for training/league.sh and training/refine.sh (sourced, not run).
 # Expects OUT, PY and WORKERS to be set by the caller.
 

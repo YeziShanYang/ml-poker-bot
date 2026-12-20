@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """sim/opponent_audit_report.py: training-hand shares from run logs, and the sorted audit table."""
 
 import json

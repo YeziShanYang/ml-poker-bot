@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 # Heads-up specialists against fixed copies of recorded Chipzen bots: a measure of how much a
 # copy can be exploited by a policy that knows exactly which opponent it faces (PLAN.md,
 # fixed-opponent specialists). One specialist per copy, trained in parallel; nothing ships.

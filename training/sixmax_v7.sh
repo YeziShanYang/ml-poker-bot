@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 # v7 6-max (PLAN.md): the 6-max model, separate from the heads-up one, trained on the tournament
 # objective. One run; nothing ships.
 #

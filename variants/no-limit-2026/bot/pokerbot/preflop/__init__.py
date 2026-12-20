@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Preflop: a rule-based proposal, refined by model-based expected-value planners.
 
 Each step receives the action proposed so far and may replace it:

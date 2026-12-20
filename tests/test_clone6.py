@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """6-max copies and the event replica: the replay parser labels every multi-player decision as
 played, copies play legally at a full table, and the replica's tables and rounds follow the
 recorded event's rules."""

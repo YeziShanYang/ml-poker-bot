@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Training opponents built the way the PPO rollouts build them, for evaluation.
 
 `training/selfplay.py` plays each kind of opponent in its own way, so an evaluation that

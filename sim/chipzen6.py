@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """6-max freezeouts against bots modeled on the Chipzen 6-max field.
 
 The 6-seat runs in `matches.py --table` use the style bots, which call bets by their

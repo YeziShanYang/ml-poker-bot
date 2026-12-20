@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Open Poker WebSocket client: lobby, turns, logging, reconnects and a clean exit.
 
     python openpoker/client.py --minutes 30            # the transformer bot

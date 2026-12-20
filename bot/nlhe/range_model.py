@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Range transformer: a distribution over one opponent's 1,326 possible hole-card combos.
 
 Inputs are the policy's tokens for the current decision (state, card slots, this hand's

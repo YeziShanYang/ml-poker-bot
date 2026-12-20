@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Monte Carlo bet selection with Bayesian inference over opponents' hidden cards.
 
 Every opponent has exposed one card, so each holds one unknown card. For a sample of

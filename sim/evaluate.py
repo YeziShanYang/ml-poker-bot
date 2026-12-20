@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Heads-up duplicate evaluation of a bot against the field and the held-out rival.
 
 For each opponent, `--hands` duplicate pairs at 100 big blinds (or each depth in

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Tournament value of chip stacks.
 
 Tables pay places (50/30/20 points by default), so a chip won is worth less than a chip

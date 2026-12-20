@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Report for the heads-up training-opponent audit (training/opponent_audit.sh).
 
     python sim/opponent_audit_report.py AUDIT_DIR [--out AUDIT_DIR/report.md]

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """nlhe.opp_range: the opponent's range by Bayes over the copy network, and the bot's use of it."""
 
 import sys

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """One arena match: gear-up, then rounds of the fight, between two Players.
 
 Gear-up follows protocol section 6.1: private body offers drawn per seat, a

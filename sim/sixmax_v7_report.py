@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Report of a v7 6-max run (`training/sixmax_v7.sh`): report.md from the run folder.
 
     python sim/sixmax_v7_report.py training/runs/sixmax_v7_s1061 --out report.md

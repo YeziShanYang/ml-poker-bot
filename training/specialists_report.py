@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Report of a heads-up specialists run (training/hu_specialists.sh).
 
 For each copy: the starting policy's and the specialists' luck-adjusted match wins against

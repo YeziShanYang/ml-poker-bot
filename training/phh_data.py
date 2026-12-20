@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Real hands from the PHH dataset as rows for opponent prediction.
 
 The PHH dataset (Zenodo record 13997158, github.com/uoftcprg/phh-dataset) holds 21.6

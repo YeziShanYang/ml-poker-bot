@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """No-limit hold'em engine that follows the Chipzen poker protocol (Layer 2, v1).
 
 It reproduces the rules a bot can observe on Chipzen, from

@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 # 6-max trained for the daily event's format (training/event6.py): PPO (training/ppo.py) from the
 # deployed 6-max policy, on the event's tables (first-round tables that stop at three, later rounds
 # with carried stacks and the blind level reached, final tables played to one with the deployed

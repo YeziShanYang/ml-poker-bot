@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """What one attribute is worth in the fight, measured in self-play.
 
 The bot plays a copy of itself on the same body with the body's base stats,

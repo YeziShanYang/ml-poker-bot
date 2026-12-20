@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Value-heavy big-bettor on cfr_bot's blueprint (`field/cfr_styles.py`, style "value").
 
 For training: `ppo.py --population --agent-bots cfr_value --agent-share ...`; for evaluation:

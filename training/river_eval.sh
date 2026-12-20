@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 # Heads-up river re-solve in complete matches. The v6.2 heads-up setup (hu_copies_s929 checkpoint
 # 250, the v6 heads-up range model, 2,000 equity deals, the 4-bet prior and the all-in check) plays
 # freezeouts on Chipzen's blind levels with the re-solve off and with each re-solve setting on, on

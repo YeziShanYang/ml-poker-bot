@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 # Opponent model phase 1c (PLAN.md, opponent model redesign): one run that
 #   1. turns the recorded card-revealed Chipzen matches into real-data rows (chipzen_real.py);
 #   2. generates simulated heads-up data in long sessions (150-450 hands, starting stacks restored

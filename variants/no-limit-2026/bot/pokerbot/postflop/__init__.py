@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Postflop: rules for most spots, models and exact enumeration where they apply.
 
 1. River guard   heads up, if the opponent's exposed card plus the board already beats

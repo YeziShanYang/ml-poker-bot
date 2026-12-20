@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """PyTorch twin of `nlhe.opponent_model.OpponentModel`, for training and export.
 
 Two ways to turn an opponent's earlier hands into the state the range transformer reads

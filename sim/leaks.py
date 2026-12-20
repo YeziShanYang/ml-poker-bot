@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Where the bot gains and loses chips against one opponent, from duplicate hands.
 
 A heads-up duplicate pair plays the same deck twice with the seats swapped. Where

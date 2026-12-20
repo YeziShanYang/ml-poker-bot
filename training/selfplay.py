@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Rollout workers for self-play PPO.
 
 Each worker keeps a set of tables. A table is a session: the same agents play

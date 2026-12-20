@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Our own range in a hand dealt heads-up, by Bayes over our own decision pipeline.
 
 We know how we decide, so after each of our decisions the chance that we would have sent the same

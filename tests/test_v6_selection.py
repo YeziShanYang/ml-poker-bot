@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """V6 specialists must earn recommendations on usable non-training opponents."""
 
 from sim.v4_report import recommend_specialist

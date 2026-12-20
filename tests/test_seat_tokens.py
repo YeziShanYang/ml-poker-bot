@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Opponent tokens, candidate-action head and their features: NumPy matches PyTorch,
 widening keeps old decisions, and the new feature rows describe the situation."""
 

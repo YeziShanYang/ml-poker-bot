@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """``turn_request`` messages as the server builds them (protocol section 4.3).
 
 Each seat sees its own side in full and the opponent masked (section 5): the

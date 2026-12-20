@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Blueprints at several stack depths: the trainer's tree at a given depth, and CfrBot
 playing the blueprint nearest each hand's effective stack."""
 

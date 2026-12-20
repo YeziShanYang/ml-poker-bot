@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Field bot: a tight-aggressive player that folds to every all-in.
 
 It imitates a rival whose slow jam-decision logic times out: whenever calling would put

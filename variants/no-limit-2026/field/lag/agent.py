@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Field bot lag: a loose-aggressive version of tag, modelled on the top real-field entries
 (VPIP ~0.38, PFR ~0.30, jam ~9% of hands, postflop aggression ~0.55): wide raise-or-fold
 opens, more 3-bets and jams, frequent c-bets with any pair or air."""

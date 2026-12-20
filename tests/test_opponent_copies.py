@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Opponent model phase 1d: copies of recorded bots as simulated opponents (field/clone_bot.make,
 train_opponent COPIES_MIX), mixing data at a share, test sessions kept out of training, and the
 restated gates (ideal estimate for the paired test, replies against the running count)."""

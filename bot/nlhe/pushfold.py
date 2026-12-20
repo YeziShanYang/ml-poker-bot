@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Heads-up jam-or-fold play at short stacks, from a precomputed equilibrium.
 
 `training/build_pushfold.py` solves the game in which the small blind (the button)

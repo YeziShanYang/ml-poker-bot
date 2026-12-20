@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """End-of-match lines for the Chipzen match log.
 
 The platform keeps what the bot writes to stderr. At match end the bot writes the

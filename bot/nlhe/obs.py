@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """The decision state, reconstructed from what a Chipzen `GameState` carries.
 
 `observe(state, big_blind)` accepts the SDK's `GameState` (training builds the same

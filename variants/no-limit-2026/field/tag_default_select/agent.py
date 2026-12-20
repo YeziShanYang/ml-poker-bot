@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Field bot tag_default_select: the tag bot, but it never handles selection and always takes
 the default (discard the third card, expose the first). A team that skipped the variant."""
 """Field bot: tight-aggressive (TAG).

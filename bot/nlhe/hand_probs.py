@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """The policy's action probabilities at one heads-up decision for every hand the decider could hold.
 
 `Policy.evaluate` decides from the actual hole cards: equity features, a read of the

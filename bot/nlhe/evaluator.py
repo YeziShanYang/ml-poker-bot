@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Vectorized 5-, 6- and 7-card hold'em hand evaluation in NumPy.
 
 A hand's value is an int where larger is better:

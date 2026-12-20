@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Per-opponent calibration of range reads from the hands they show down.
 
 The range model reads every opponent the same way: it learned what betting means for

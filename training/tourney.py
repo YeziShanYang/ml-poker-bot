@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """The 6-max tournament objective (v7) and a tournament simulator that fits it.
 
 Chipzen's 6-max events, as the recorded tables show (training/runs/chipzen_top_cards):

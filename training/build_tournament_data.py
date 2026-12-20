@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Match-state data for the tournament model: heads-up freezeouts, labeled by who won.
 
 Plays duplicate heads-up freezeouts (1,000 chips, blinds 5/10, fixed solver work)

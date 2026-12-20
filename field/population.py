@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """A population of range-tracking rule-based players, for training and as opponents.
 
 The style bots in `styles.py` call by their equity against random hands, so a tight

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Paired report of match_risk runs with the river re-solve on against the same bot with it off.
 
     python sim/river_eval_report.py OFF.json ON.json [ON2.json ...] --out report.md

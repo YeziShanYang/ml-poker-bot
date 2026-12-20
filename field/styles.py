@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Opponent bots for local evaluation.
 
 The field mixes the Chipzen SDK's own example bots (which new entrants copy) with

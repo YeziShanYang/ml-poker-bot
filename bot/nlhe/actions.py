@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """The abstract action set the policy chooses from, and its translation to Chipzen.
 
 Seven actions: fold, check/call, four raise sizes and all-in. A raise of fraction f

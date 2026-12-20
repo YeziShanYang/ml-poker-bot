@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 # 6-max opponent model (v7's public trunk for the 6-max model; PLAN.md, the read check on
 # real 6-max hands): one run that
 #   1. turns the recorded card-revealed 6-max tables into real-data rows (chipzen_real.py --format 6max);

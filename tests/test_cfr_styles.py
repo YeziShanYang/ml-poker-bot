@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Styled cfr_bot opponents (field/cfr_styles.py): legal play in edge cases, determinism,
 each style's rules on fixed inputs, and the play statistics the styles produce."""
 

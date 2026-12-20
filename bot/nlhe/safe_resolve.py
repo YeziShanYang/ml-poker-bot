@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Safe heads-up river re-solve: never more exploitable than the policy, whatever the opponent's range.
 
 The plain re-solve (`river_solver.solve_river`) needs the opponent's range, and the range

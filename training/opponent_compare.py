@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Side-by-side evaluation of opponent models (`train_opponent.py`) on the same rows.
 
 Subcommands, run in this order (the evals can run in parallel):

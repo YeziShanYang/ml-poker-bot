@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Re-jams over a single open at full tables, and a cap on very deep all-ins.
 
 Real-field data showed all-ins over a single open at 15-50 BB fold everyone out 74-78% of

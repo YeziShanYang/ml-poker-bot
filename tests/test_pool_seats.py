@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Pool seats in the PPO rollouts: per-seat opponent rows from their own point of view, and
 each anchor's own range model (ppo.py --pool-anchors policy.npz@range.npz)."""
 

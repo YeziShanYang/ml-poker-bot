@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Per-match cap on bot log volume (#5198).
 
 A Big Bad Bots (``bigbadbots``) bot is asked for an action on every tick, so a

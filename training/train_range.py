@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Train the range transformer on simulated hands with known opponent cards.
 
 1. Generate data with rollout workers: the policy plays sessions (heads-up and up to

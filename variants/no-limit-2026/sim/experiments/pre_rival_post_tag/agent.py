@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Decomposition bot: preflop from field/rival, select from c002, postflop betting from
 field/tag. All three see every turn; rival owns the table memory. Not a candidate."""
 

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Train and evaluate the opponent model (`nlhe/opponent_model.py`) on simulated heads-up
 sessions and, with `--real`, recorded Chipzen matches (`training/chipzen_real.py`). With
 `--format 6max` the same model is trained on tables of three to six players (the v6 6-max

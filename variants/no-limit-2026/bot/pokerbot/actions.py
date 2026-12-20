@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Building legal actions. Every action the bot returns is made by one of these helpers."""
 
 from poker_agent_sdk import Action

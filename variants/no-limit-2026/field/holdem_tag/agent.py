@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Field bot holdem_tag: the tag bot with a hold'em habit: preflop it rates only the first two
 cards dealt, ignoring the third. Selection still keeps the best pair."""
 """Field bot: tight-aggressive (TAG).

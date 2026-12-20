@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Report for a v7 heads-up run (training/hu_v7.sh).
 
     python sim/hu_v7_report.py RUN_DIR --out RUN_DIR/report.md [--thresholds 70,80]

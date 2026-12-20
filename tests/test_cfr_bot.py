@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """CfrBot: legal actions, no exceptions, off-tree sizes, showdown sums and decision time."""
 
 import random

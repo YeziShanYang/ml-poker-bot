@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Field bot: imitates a rival whose Monte Carlo bot always times out.
 
 The platform's fallback then checks when it can, otherwise folds, and makes the default

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """v7: one network per format that reads its opponents and decides (NumPy forward pass).
 
 Trained by `training/v7_net.py` (PyTorch twin `V7Net`). Two trunks:

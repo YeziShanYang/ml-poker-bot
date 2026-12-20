@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Paired-opponent test for the opponent model (`training/train_opponent.py`).
 
 Two population players share every parameter except `read`, how much our bet size

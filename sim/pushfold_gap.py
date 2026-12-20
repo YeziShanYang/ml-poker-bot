@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """How far the policy's short-stack preflop play is from the jam/fold equilibrium.
 
 For each depth, every one of the 169 starting-hand classes is put in the two

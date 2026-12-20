@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """The arena's engine is the bot's own fitted engine (``bot/b3/engine.py``)."""
 
 from __future__ import annotations

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Cards, hand ranks and straight-draw masks shared by every stage of the bot.
 
 Cards are two-character strings such as "Ah" or "7c". Every lookup here is built once at

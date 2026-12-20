@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Local matches between Chipzen `Bot` objects, through the SDK's own parsing.
 
 Each bot receives the same message sequence the SDK client would hand it: the

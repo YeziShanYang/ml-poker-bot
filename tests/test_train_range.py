@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """train_range.py: the session number and opponent name that `range_records` stores, the
 generation config flags, and the slice selection of the report, on tiny inputs."""
 

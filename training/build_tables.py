@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Build models/tables.npz: preflop pot share of each starting-hand class vs 1-5 random hands.
 
 Usage: python training/build_tables.py [--samples 40000]

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """The variant's flop decision: which of three hole cards to discard, and which to expose.
 
 After the flop every player still in discards one card face down and exposes one of the

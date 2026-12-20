@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Bots copied from recorded Chipzen 6-max play (trained by `training/chipzen_clone6.py`).
 
 The heads-up copies (`field/clone_bot.py`) read one opponent. These read the whole table:

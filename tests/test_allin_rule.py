@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """The optional all-in rule (nlhe.actions.allin_allowed): which spots offer the all-in, the
 weight-file setting, and that the bot samples from the restricted action set."""
 

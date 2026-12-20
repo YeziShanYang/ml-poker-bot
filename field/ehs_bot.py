@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """EhsBot: a Loki/Poki-style effective-hand-strength bot for no-limit hold'em.
 
 Postflop it enumerates every opponent holding on the current board, weights each

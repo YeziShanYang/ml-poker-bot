@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Per-seat tendencies over a match, from completed hands' public action histories.
 
 The bot calls `Tracker.update(action_history)` from `on_round_result`; the trainer

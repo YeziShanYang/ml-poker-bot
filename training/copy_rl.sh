@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 # Fine-tune the strongest 6-max copies (training/copy_rl.py) at several KL costs in parallel, then
 # score each arm in the event replica (sim/chipzen_event.py) at checkpoints about 1/6, 1/3 and 2/3
 # of the way through training and at its final policy, on the same event seeds as the unchanged

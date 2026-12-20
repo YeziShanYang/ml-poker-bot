@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Simulation-search bot: Monte Carlo rollouts over a belief about each opponent's hand.
 
 At each decision the bot scores fold, check/call and several raise sizes by playing the

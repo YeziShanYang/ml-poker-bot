@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """NumPy forward pass of the policy/value transformer (weights from an .npz file).
 
 Architecture (mirrored exactly by `training/model_torch.py`):

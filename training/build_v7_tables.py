@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Preflop all-in equity of every hole combo against every other (v7's preflop equity table).
 
 v7 computes our equity against a predicted range the same way in training and play: exact on

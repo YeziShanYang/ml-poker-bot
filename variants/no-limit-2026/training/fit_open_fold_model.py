@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Fit P(everyone folds) to our unopened-pot raises, with a calibration table.
 
 Each of our first raises in an unraised preflop pot is one example: did it win the pot

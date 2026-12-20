@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Bluff-heavy big-bettor on cfr_bot's blueprint (`field/cfr_styles.py`, style "bluff").
 
 For training: `ppo.py --population --agent-bots cfr_bluff --agent-share ...`; for evaluation:

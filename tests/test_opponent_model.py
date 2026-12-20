@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
+# Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 """Opponent model (nlhe/opponent_model.py): NumPy and PyTorch agree, the opponent state uses
 only earlier hands with equal weights, hand records hide cards that were not shown, and the
 rollout records replies and hand records."""
