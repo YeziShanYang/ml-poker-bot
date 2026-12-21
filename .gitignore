@@ -17,6 +17,7 @@ bot/models/query.npz
 bot/models/pushfold.npz
 bot/models/tournament.npz
 bot/models/tournament_table.npz
+bot/models/hu/
 field/cfr_data/
 
 # Local-only material from the No Limit 2026 event: raw round downloads, the organizers'
