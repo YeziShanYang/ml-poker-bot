@@ -1,7 +1,7 @@
 #!/bin/bash
 # Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
 # Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
-# Heads-up training-opponent audit: v3 with its deployment settings (as hu_fresh.sh evaluates it)
+# Heads-up training-opponent audit: v3 with its deployment settings
 # against every opponent the heads-up runs train with, each built the way the rollouts build it
 # (sim/training_opponents.py), in duplicate freezeout pairs (sim/match_risk.py --opponent-stats).
 # One json and txt per opponent in OUT; a rerun skips opponents already done. Then

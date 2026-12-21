@@ -1,12 +1,12 @@
 #!/bin/bash
 # Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
 # Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
-# Copies a league or refine run's report, summaries, results and candidate weights from
+# Copies a run's report, summaries, results and candidate weights from
 # the cluster to the same path in this checkout, then prints the report. Uses the ssh
 # alias in FARMSHARE_HOST (default `farmshare`) without prompting, so a shared ssh
 # connection must already be open.
 #
-#   training/fetch_run.sh training/runs/refine
+#   training/fetch_run.sh training/runs/hu_copies_s929
 set -euo pipefail
 RUN=${1:?usage: fetch_run.sh <run directory relative to the repository root>}
 FARMSHARE_HOST=${FARMSHARE_HOST:-farmshare}

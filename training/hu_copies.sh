@@ -6,8 +6,9 @@
 # heads-up control run"). One run; nothing ships.
 #
 #   start:     the v6 heads-up distilled student (as the warm, cover and reward arms).
-#   sessions:  20% self-play, 30% pool, 50% rule-bot seats. Pool: the anchors of hu_cover.sh (2 of
-#              the 4 pool opponents each iteration), each with its own range model.
+#   sessions:  20% self-play, 30% pool, 50% rule-bot seats. Pool: v3, v6 heads-up, the two
+#              reward arms, v5, league round 3 and its round 5 exploiter (2 of the 4 pool
+#              opponents each iteration), each with its own range model.
 #   rule bots: 80% agent bots, 20% population (reg 0.35, lag 0.25, overbettor 0.15, maniac 0.10,
 #              nit 0.075, limper 0.075). Agent bots: the CFR family (cfr_bot and its styled variants
 #              at weight 1, sim_bot 0.5; every one plays the blueprint nearest the hand's stack

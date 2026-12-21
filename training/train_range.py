@@ -31,7 +31,7 @@ for the new model and the baseline.
 
 Opponent population. By default the data come from the fixed mix above (160 tables,
 30% self-play, 50% earlier checkpoints, 20% rule bots, 60% heads-up). The flags below
-rebuild the rollout config that `ppo.py` / `v5.sh` train against, so a range model can
+rebuild the rollout config that `ppo.py` trains against, so a range model can
 be retrained for the opponents the policy now meets:
 
     --format hu|6max|both   hu: every session heads-up. 6max: no heads-up sessions, most
