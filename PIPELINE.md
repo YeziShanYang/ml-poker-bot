@@ -1,15 +1,10 @@
 # Data pipeline
 
-Scope note (2026-12-03): the detailed pipeline below primarily describes deployed v6.1 and
-the older v6 training recipe. The new opponent-model and copy-policy experiments train on
-recorded Chipzen data, including retrospective hole-card labels unavailable during live
-play; the copy-policy run uses 2,000 equity deals and the 4-bet prior in training. Statements
-below that no model trains on replays, cards are only available at showdown, or training
-always uses 64 deals do not describe those experiments. See [PLAN.md](PLAN.md) for their status.
-
-How data moves through the bot when it plays, how each model is trained, where each stage is
-limited, and where the proposed changes in [PLAN.md](PLAN.md) attach. Sizes are those of the
-v6.1 image.
+How data moves through the bot when it plays, how each model is trained, and where each stage
+is limited. Sizes are those of the v6 network, used in every image from v6 to v6.4. Training
+below is the v6 recipe (`training/v6.sh`). The deployed heads-up policy and the 6-max policy of
+v6.4 continued from it against copies of recorded Chipzen bots, as described in
+[VERSIONS.md](VERSIONS.md).
 
 Play, one decision:
 
@@ -51,7 +46,7 @@ opponent bots, past policies, cfr_bot ──► simulated sessions, every seat's
    └─► freezeout results ──────────────────────────────► match-win model     (fitted)
 CFR trainer ──► blueprints ──► cfr_bot
 human hand histories ──► PHH bot, evaluation only
-Chipzen replays ──► analysis only, nothing trains on them yet
+Chipzen replays, every hole card ──► copies of real bots ──► training and evaluation opponents
 ```
 
 ## Playing a decision
@@ -190,9 +185,10 @@ Training differs from play in three places: equity inputs come from 64 deals ins
 - Hand-query network (`training/train_query.py`). The policy distilled into a form that
   scores all 1,326 hands in one pass.
 
-Real data in use: the human hand histories, through the PHH bot (and range rows in v4).
-Chipzen replays are analyzed with `sim/chipzen_replay.py` and set the z-bots' parameters.
-No model trains on them yet.
+Real data in use: the human hand histories, through the PHH bot (and range rows in v4), and
+Chipzen's recorded matches, which show every hole card. They set the z-bots' parameters
+(`sim/chipzen_replay.py`) and train the copies of real bots (`training/chipzen_clone.py`) that
+the heads-up policy, the specialists, and `format6` trained against.
 
 ## Evaluation
 
@@ -229,29 +225,8 @@ No model trains on them yet.
 - CFR opponents. Their abstraction holds them near v3's strength.
 - Cluster. About two 32-core jobs at a time. Home directories are slow on compute nodes, so
   jobs run from staged archives in node-local storage.
-- Real data. Chipzen replays show cards only at showdown, and there are about 50 rated 6-max
-  matches.
-
-## Where the proposals attach
-
-- Range output head: training step 3 and the range transformer's output. Trained and compared offline on the same
-  rows. The policy needs retraining only if the new head wins.
-- Opponent-response model: a new model beside the range transformer, trained on the
-  simulated rows of training step 3 with the opponent's next action after our bet as the label.
-  Its predictions feed the policy's per-action numbers, which needs distillation and PPO, and
-  the all-in check's fold estimate, which does not.
-- Read check on real 6-max hands: scores the range transformer against real hands.
-- Cross-hand memory: the match memory and the range transformer's inputs, after a test with paired
-  opponents.
-- Range embedding: a new policy input in place of or beside the 12 read numbers per opponent.
-  Needs distillation and PPO.
-- Corrected control run: training steps 2, 5 and 6, and the three training-play differences.
-- Fitted Chipzen opponents: seats in training step 2, complete hands for training step 3, and
-  held-out fits for evaluation.
-- Larger CFR abstraction and a 30 bb tree: the CFR blueprints, which feed training step 2.
-- River search with distillation: a new offline stage that solves river spots and distills the
-  solutions into the policy as in training step 4. No cost at play time.
-- Width 128: the policy architecture in training steps 4 and 5.
+- Real data. Copies of real bots match their action frequencies but win fewer showdowns than
+  the real bots, so results against copies are for paired comparisons only.
 
 ---
 

@@ -13,24 +13,26 @@ prize ($180 in lifetime winnings).
 
 - 14–4 in Season 18 heads-up matches, a 78% win rate
 - Two transformers: a 170K-weight range model and a 150K-weight policy
-- Trained by PPO on 170 million simulated decisions (120 million heads-up, 50 million at
-  6-max), 11 hours per format on 32 CPU cores
+- Trained by PPO on about 117 million simulated decisions: 85 million across the 6-max
+  policy's three runs, and 32 million for the heads-up policy against copies of real bots
 - 25 ms per decision on average, in NumPy within Chipzen's limit of half a CPU and 256 MB
 
 The range transformer reads the betting and predicts a probability distribution over each
 opponent's 1,326 possible hole-card combos. The policy transformer picks an action from those
-distributions and the hand's betting. It was trained by self-play on Stanford's FarmShare
-cluster against past versions of itself, CFR bots, and bots that read bet sizes. For heads-up
-matches, the bot also carries policies trained against copies of rival bots cloned from their
-public recorded hands, including a specialist for each of 51 rivals.
+distributions and the hand's betting. It was trained by self-play PPO on Stanford's FarmShare
+cluster against past versions of itself, CFR bots, bots that read bet sizes, and copies of real
+Chipzen bots cloned from their recorded hands. For heads-up matches the bot also carries a
+specialist policy for each of 61 rivals.
 
 [`variants/`](#variants) holds two earlier bots: one for No Limit 2026, a three-card hold'em
 tournament, and one for Chipzen's robot-fighting game.
 
 | Document | Contents |
 | --- | --- |
+| [VERSIONS.md](VERSIONS.md) | The deployed models, and what each version and Chipzen image changed |
+| [RESULTS.md](RESULTS.md) | What has been tested and what came of it |
+| [PLAN.md](PLAN.md) | Standing decisions and open work |
 | [PIPELINE.md](PIPELINE.md) | How data moves through a decision and through training, and the limits of each stage |
-| [PLAN.md](PLAN.md) | The deployed setup, the to-do list, and what has been tried |
 | `training/runs/<run>/report.md` | Numbers for each training run |
 
 ## Architecture
@@ -101,7 +103,8 @@ each decision                                   kept between hands
 
 ### Training
 
-One job per format (`training/v6.sh`) on 32 FarmShare cores, about 14 hours.
+The v6 recipe, one job per format (`training/v6.sh`) on 32 FarmShare cores, about 14 hours.
+The deployed policies continued from it against copies of real bots (below).
 
 1. Simulated play (`training/selfplay.py`) in the bot's own rules engine and feature code,
    with every seat's cards recorded. Heads-up sessions are 30% self-play, 25% past policies,
@@ -128,15 +131,20 @@ Training and evaluation opponents include `cfr_bot`, which plays heads-up CFR bl
 (`field/cfr_train.py`): 128 card buckets per street, 3 raise sizes, 243,000 decision points at
 100 big blinds, and separate trees at 7 to 60.
 
-### Heads-up copies and specialists
+### Training against copies
 
 - Copy network (`training/chipzen_clone.py`, `bot/nlhe/copy_model.py`): Chipzen's recorded
   matches show every seat's hole cards, so each rival's decisions are fitted directly by
   behavior cloning. One network covers every rival through a learned vector per bot, and
   outputs ten action classes (fold, check or call, seven raise sizes, and all-in).
-- The heads-up policy is trained by PPO against those copies, then fine-tuned into one
-  specialist per rival. The bot looks up the opponent's display name in
-  `bot/models/hu/specialists/index.json` and plays that specialist's weights.
+- The heads-up policy (`training/hu_copies.sh`) starts from the v6 distilled student and trains
+  by PPO for 32 million decisions with copies in about a quarter of sessions, half the copies
+  held out for selection. It is then fine-tuned into one specialist per rival. The bot looks up
+  the opponent's display name in `bot/models/hu/specialists/index.json` and plays that
+  specialist's weights.
+- The 6-max policy (`training/format6.sh`) is the v6 6-max policy trained for another 9 million
+  decisions on tables in the format of Chipzen's daily event, with copies of that event's bots
+  in most seats.
 
 ### All-in check
 
