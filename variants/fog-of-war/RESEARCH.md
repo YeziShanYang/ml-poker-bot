@@ -12,7 +12,8 @@ Research for the Chipzen Fog of War bot, collected on 24 December 2026. The desi
 1. **Strong open opening data exists, so no opening computation was needed.** The best source is
    10,000 self-play games of Obscuro, the first superhuman Fog of War AI. White should open 1.d4
    (66%) or 1.c4 (30%). Black should answer with ...Nc6, ...c6, ...e6 or ...Nf6, and avoid an
-   early ...d5 without ...c6.
+   early ...d5 without ...c6. Tests with this bot agree: d4 set-ups were best for White, and ...c6 with
+   ...d5 and ...e6 best for Black.
 2. **The opening is mostly about one tactic.** The a4–e8 and e1–a5 diagonals open as soon as the d-pawn
    or c-pawn moves, and an unseen queen on a4 or a5 then takes the king. In 3,135 human
    games, 9% ended within 16 plies with a queen taking the king on e8 or e1.
@@ -83,7 +84,7 @@ move can be met. That mixture is worth almost a pawn.
 
 ### Human games (measured here)
 
-I analysed 3,135 chess.com games from a crawl published with
+This analysis covers 3,135 chess.com games from a crawl published with
 [obscuro-chess](https://github.com/opowell/obscuro-chess) (MIT licence). The quartiles of player rating are
 1329, 1666, 1975 and 2106. "Edge" is the score minus what the ratings predict. These are observations of human
 choices, so they are noisy and do not prove that an opening causes the result.
@@ -127,21 +128,47 @@ The chess.com pages refuse automated reading, so this comes from search excerpts
 - Knights are worth more than usual because the piece they attack
   [often cannot see them](https://www.chess.com/forum/view/chess-variants/fog-of-war-chess-tips-123632502).
 
+### Set-ups tested with this bot (measured here)
+
+Each set-up below played 70 games in its colour, from the starting position at 40 ms a move, against
+the same bot without a repertoire. One standard error is about 6 points. The bot played both sides, so
+this measures which set-ups suit this bot, not the truth about the opening.
+
+| White | Score | | Black | Score |
+| --- | --- | --- | --- | --- |
+| **d4 c4 Nc3 Bf4** | 66% | | **Nf6 c6 e6 d5** | 60% |
+| **d4 Nf3 Bf4** | 66% | | **c6 d5 e6 Nd7** | 56% |
+| **c4 Nc3 g3** | 59% | | **e6 c6 Nf6 d5** | 56% |
+| c4 e3 Nc3 Nf3 | 46% | | Nf6 g6 Bg7 | 49% |
+| e4 Nc3 Nf3 | 46% | | Nc6 e6 Nf6 Be7 | 48% |
+| Nf3 g3 Bg2 | 44% | | e6 Nf6 Be7 b6 | 42% |
+| | | | e6 Nf6 Be7 | 41% |
+| | | | c5 Nc6 e6 | 40% |
+
+- This agrees with Obscuro for White: 1.d4 first, 1.c4 second.
+- For Black, all three set-ups that play ...c6, ...d5 and ...e6 score 56% or more, and all five others score
+  below 50%. That fits the a4–e8 explanation, Greek Gift's choice and Preface's triangle.
+- Kingside fianchettoes, which looked good in human games, did not do well here.
+
+Left alone, an early version of the bot opened 1.c4 and 2.Qa4 as White and ...c5 with ...Qa5 as Black, and
+lost its queen to the unseen queen opposite. A small penalty on early queen moves was added.
+
 ### Repertoire chosen
 
 The bot follows set-ups, not lines, because it cannot see the opponent's moves. It draws one per game, and
 the search can overrule every move of it.
 
-| Colour | Set-up | Drawn | Why |
-| --- | --- | --- | --- |
-| White | d4 c4 Nc3 Bf4 e3 Nf3 Bd3 O-O | 50% | Obscuro's and Greek Gift's main choice |
-| White | d4 Nf3 Bf4 e3 c4 | 25% | Same structure, different order |
-| White | c4 Nc3 g3 Bg2 Nf3 O-O | 25% | Obscuro's second choice |
-| Black | c6 d5 e6 Nd7 Nf6 Bd6 O-O | 50% | Closes a4–e8 before the d-pawn moves |
-| Black | Nf6 g6 Bg7 O-O d6 c6 | 25% | Early castling, good in both data sources |
-| Black | e6 Nf6 Be7 O-O d5 c6 | 25% | Obscuro's third choice |
+| Colour | Set-up | Drawn |
+| --- | --- | --- |
+| White | d4 c4 Nc3 Bf4 e3 Nf3 Bd3 O-O | 45% |
+| White | d4 Nf3 Bf4 e3 c4 Nc3 Bd3 O-O | 35% |
+| White | c4 Nc3 g3 Bg2 Nf3 O-O | 20% |
+| Black | c6 d5 e6 Nd7 Nf6 Bd6 O-O | 40% |
+| Black | Nf6 c6 e6 d5 Be7 O-O | 35% |
+| Black | e6 c6 Nf6 d5 Be7 O-O | 25% |
 
-...Nc6 is left out because of its human results, although Obscuro likes it.
+A first repertoire, chosen from the literature alone, included ...Nf6–g6 and ...e6–Be7 and scored 42% against no
+repertoire. This one scores **61.7% ± 2.9** over 300 new games.
 
 ## 3. Methods
 
@@ -213,4 +240,46 @@ Fifty-four teams played with 180+2 seconds and two cores. Their write-ups agree 
 | Move choice | Alpha-beta on sampled positions, averaged | Best documented under short clocks |
 | Evaluation | Linear, fitted to Fog of War results | Fitting to Stockfish hurt others |
 | King safety | Risk counted over thousands of positions, with a correction | Handles the main way games are lost |
-| Openings | Set-ups the search can overrule | The opponent's moves are hidden |
+| Openings | Tested set-ups the search can overrule | The opponent's moves are hidden |
+
+## 6. Results
+
+All matches are the bot against itself with one setting changed, in colour-swapped pairs. "±" is one
+standard error. From the third row on, each pair starts from its own balanced position after 8 plies.
+
+| Change | Score of the changed bot | Games | Kept |
+| --- | --- | --- | --- |
+| Tested repertoire, against none | 61.7% ± 2.9 | 300 | yes |
+| First repertoire removed (early version) | 57.7% ± 2.5 | 240 | replaced |
+| Old evaluation, with noisy square values | 34.2% ± 3.3 | 200 | no |
+| No opponent model (all moves equally likely) | 34.5% ± 3.1 | 200 | no |
+| No king-risk correction | 42.0% ± 3.6 | 200 | no |
+| Larger late king-risk correction (5 for 2.5) | 45.5% ± 3.1 | 200 | no |
+| Smaller late king-risk correction (1.5 for 2.5) | 50.6% ± 3.6 | 180 | no |
+| Early queen moves penalised | 55.0% ± 3.4 | 200 | yes |
+| Extra cost for a hidden threat to the queen | 52.2% ± 3.3 | 200 | no |
+| Evaluation refitted with 2,260 self-play games | 50.8% ± 3.6 | 180 | no |
+| Move model refitted on more self-play | 57.2% ± 3.5 | 180 | no: the opponent there is the bot itself |
+
+At 300 ms a move, a belief of 20,000 positions scored 45.0% ± 5.1 against 6,000 over 80 games, which settles
+nothing. The bot uses 20,000 because it then never lost track of the game (0% of turns rebuilt from scratch,
+against 0.34%).
+
+The two largest gains, the opponent model and a well-regularised evaluation, are the two the MIT teams reported.
+Risk aversion (0 to 0.25), 40 to 200 searched positions and 1,500 to 6,000 belief positions made no measurable
+difference in an early version of the bot.
+
+### Limits
+
+- **No outside opponent was tested.** Preface or Misty would be the right test, but neither was run. The
+  bot has only met itself and two weak players: the SDK's starter rule and one that imitates average human moves.
+- Self-play gains transfer poorly, by the MIT teams' own measurements. Expect smaller real gains than the table shows.
+- Most matches ran at 25–60 ms a move. Real games give about 1–2 seconds.
+- About 3,000 self-play games went into the opponent model, so it knows this bot's habits better than a stranger's.
+- Set-up scores rest on 70 games each. Only the split between the ...c6–d5–e6 group and the rest is clear.
+
+### What to try next
+
+1. Play ranked matches on Chipzen and refit the move model and evaluation on real opponents' games.
+2. Run a match against an outside bot.
+3. Replace averaging over positions with a small game solver, as Crimson Fog did (67% against its own averaging bot).

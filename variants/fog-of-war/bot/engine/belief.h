@@ -15,7 +15,7 @@ namespace fog {
 struct Particle { Pos p; float w; };
 
 struct BeliefParams {
-    size_t cap = 40000;    // positions kept after each turn
+    size_t cap = 20000;    // positions kept after each turn
     float floor = 0.10f;   // share of the opponent's moves taken as uniformly random
     float keep_power = 0.7f;  // below 1, thinning keeps more unlikely positions
     bool prior = true;     // false: every opponent move equally likely

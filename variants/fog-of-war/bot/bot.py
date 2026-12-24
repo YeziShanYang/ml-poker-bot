@@ -49,7 +49,7 @@ def engine_path():
 def think_ms(window_ms, bank_ms, ply):
     """How long to search: the free window, plus a share of what is left in the bank."""
     free = window_ms - NETWORK_MS - REPLY_MS
-    moves_left = max(18, 45 - ply // 2)
+    moves_left = max(14, 36 - ply // 2)
     share = max(0, bank_ms - BANK_KEEP_MS) / moves_left
     return max(MIN_THINK_MS, free + share)
 

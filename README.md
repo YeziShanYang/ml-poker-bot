@@ -24,8 +24,8 @@ cluster against past versions of itself, CFR bots, bots that read bet sizes, and
 Chipzen bots cloned from their recorded hands. For heads-up matches the bot also carries a
 specialist policy for each of 61 rivals.
 
-[`variants/`](#variants) holds two earlier bots: one for No Limit 2026, a three-card hold'em
-tournament, and one for Chipzen's robot-fighting game.
+[`variants/`](#variants) holds three other bots: one for No Limit 2026, a three-card hold'em
+tournament, one for Chipzen's robot-fighting game, and one for Fog of War chess.
 
 | Document | Contents |
 | --- | --- |
@@ -263,10 +263,11 @@ python openpoker/client.py --minutes 30
 | `play.py` | Terminal game against the bot |
 | `variants/no-limit-2026/` | The No Limit 2026 three-card bot, kept for reference |
 | `variants/bigbadbots/` | The Big Bad Bots bot |
+| `variants/fog-of-war/` | The Fog of War chess bot and its research |
 
 ## Variants
 
-Earlier bots for other games, each with its own README. They share no code with the hold'em
+Bots for other games, each with its own README. They share no code with the hold'em
 bot.
 
 ### No Limit 2026
@@ -289,6 +290,17 @@ ticks a second. It uses the same `.venv`:
 
 ```sh
 python -m pytest variants/bigbadbots/tests
+```
+
+### Fog of War
+
+[`variants/fog-of-war/`](variants/fog-of-war/README.md) is a bot for Fog of War chess, where each side sees
+only the squares its pieces can reach and taking the king wins. A C++ engine keeps a weighted set
+of possible positions and searches across them; a thin Python bot connects it to Chipzen. The
+strategy and openings research is in [RESEARCH.md](variants/fog-of-war/RESEARCH.md).
+
+```sh
+python -m pytest variants/fog-of-war/tests
 ```
 
 ## License

@@ -22,7 +22,7 @@ struct Params {
     float aversion = 0.10f;     // standard deviations taken off the average
     float hidden_early = 12;    // king risk is multiplied by this for the first 10 moves ...
     float hidden_late = 2.5f;   // ... and by this later, for attackers the belief holds unlikely
-    float queen_early = 0;      // taken off queen moves in the first 8 moves, captures aside
+    float queen_early = 0.05f;  // taken off queen moves in the first 8 moves, captures aside
     float queen_risk = 0;       // extra cost of a hidden piece taking our queen, times its chance
     float ignored = 0.5f;       // trust in the move model's chance that a check goes unanswered
     float book_margin = 0.04f;  // a repertoire move may score this much below the best
@@ -34,23 +34,17 @@ struct Params {
 
 // Set-ups rather than lines, because the opponent's moves are hidden. The next move is the first
 // one listed that can be played and was not played before, if the search agrees within a margin.
+// Every Black set-up plays c6 before d5, which keeps a queen on a4 away from the king.
+// The measured score of these and of the set-ups left out is in RESEARCH.md.
 struct System { int side; float weight; const char* name; std::vector<const char*> moves; };
 inline const std::vector<System>& repertoire() {
     static const std::vector<System> all = {
-        {WHITE, 0.50f, "d4 c4 Nc3 Bf4", {"d2d4", "c2c4", "b1c3", "c1f4", "e2e3", "g1f3", "f1d3", "e1g1", "a1c1", "h2h3"}},
-        {WHITE, 0.25f, "d4 Nf3 Bf4", {"d2d4", "g1f3", "c1f4", "e2e3", "c2c4", "b1c3", "f1d3", "e1g1", "h2h3"}},
-        {WHITE, 0.25f, "c4 Nc3 g3", {"c2c4", "b1c3", "g2g3", "f1g2", "g1f3", "e1g1", "d2d3", "c1d2", "a1b1"}},
-        {BLACK, 0.50f, "c6 d5 e6 Nd7", {"c7c6", "d7d5", "e7e6", "b8d7", "g8f6", "f8d6", "e8g8", "b7b6", "c8b7"}},
-        {BLACK, 0.25f, "Nf6 g6 Bg7", {"g8f6", "g7g6", "f8g7", "e8g8", "d7d6", "c7c6", "b8d7", "e7e5"}},
-        {BLACK, 0.25f, "e6 Nf6 Be7", {"e7e6", "g8f6", "f8e7", "e8g8", "d7d5", "c7c6", "b8d7", "b7b6", "c8b7"}},
-        {WHITE, 0, "Nf3 g3 Bg2", {"g1f3", "g2g3", "f1g2", "e1g1", "c2c4", "d2d3", "b1c3"}},
-        {WHITE, 0, "c4 e3 Nc3 Nf3", {"c2c4", "e2e3", "b1c3", "g1f3", "f1e2", "e1g1", "d2d4", "b2b3"}},
-        {WHITE, 0, "e4 Nc3 Nf3", {"e2e4", "b1c3", "g1f3", "f1e2", "e1g1", "d2d3"}},
-        {BLACK, 0, "Nc6 e6 Nf6 Be7", {"b8c6", "e7e6", "g8f6", "f8e7", "e8g8", "d7d6"}},
-        {BLACK, 0, "c5 Nc6 e6", {"c7c5", "b8c6", "e7e6", "g8f6", "f8e7", "e8g8", "d7d6"}},
-        {BLACK, 0, "e6 c6 Nf6 d5", {"e7e6", "c7c6", "g8f6", "d7d5", "f8e7", "e8g8", "b8d7"}},
-        {BLACK, 0, "Nf6 c6 e6 d5", {"g8f6", "c7c6", "e7e6", "d7d5", "f8e7", "e8g8", "b8d7"}},
-        {BLACK, 0, "e6 Nf6 Be7 b6", {"e7e6", "g8f6", "f8e7", "e8g8", "b7b6", "c8b7", "d7d6", "b8d7"}},
+        {WHITE, 0.45f, "d4 c4 Nc3 Bf4", {"d2d4", "c2c4", "b1c3", "c1f4", "e2e3", "g1f3", "f1d3", "e1g1", "a1c1", "h2h3"}},
+        {WHITE, 0.35f, "d4 Nf3 Bf4", {"d2d4", "g1f3", "c1f4", "e2e3", "c2c4", "b1c3", "f1d3", "e1g1", "h2h3"}},
+        {WHITE, 0.20f, "c4 Nc3 g3", {"c2c4", "b1c3", "g2g3", "f1g2", "g1f3", "e1g1", "d2d3", "c1d2", "a1b1"}},
+        {BLACK, 0.40f, "c6 d5 e6 Nd7", {"c7c6", "d7d5", "e7e6", "b8d7", "g8f6", "f8d6", "e8g8", "b7b6", "c8b7"}},
+        {BLACK, 0.35f, "Nf6 c6 e6 d5", {"g8f6", "c7c6", "e7e6", "d7d5", "f8e7", "e8g8", "b8d7"}},
+        {BLACK, 0.25f, "e6 c6 Nf6 d5", {"e7e6", "c7c6", "g8f6", "d7d5", "f8e7", "e8g8", "b8d7"}},
     };
     return all;
 }

@@ -215,8 +215,8 @@ int main(int argc, char** argv) {
     }
     Adam ev(prior, 1e-3);
     // Square values stay near the prior: one per square is more than a few thousand games can settle.
-    double square = getenv("SQUARE_L2") ? atof(getenv("SQUARE_L2")) : 1e-2;
-    for (int h = 0; h < 2; h++) for (int i = 0; i < E_MATERIAL; i++) ev.l2[size_t(h * E_COUNT + i)] = square;
+    // Of 3e-4 to 1e-1, 1e-2 to 3e-2 had the lowest held-out loss.
+    for (int h = 0; h < 2; h++) for (int i = 0; i < E_MATERIAL; i++) ev.l2[size_t(h * E_COUNT + i)] = 2e-2;
     auto eval_loss = [&](bool held, const std::vector<double>& w, std::vector<double>* grad, size_t from, size_t to) {
         std::vector<std::vector<double>> gs(k, std::vector<double>(grad ? w.size() : 0));
         std::vector<double> ls(k), ns(k);

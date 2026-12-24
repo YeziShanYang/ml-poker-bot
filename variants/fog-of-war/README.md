@@ -16,7 +16,7 @@ opponent moves            our turn starts                            our move is
 ```
 
 1. **Belief** (`engine/belief.h`). A weighted set of full positions that fit everything seen so far. It starts from
-   the opening position and is exact until it passes 40,000 positions, then thinned at random without bias.
+   the opening position and is exact until it passes 20,000 positions, then thinned at random without bias.
    The opponent's replies are worked out while the opponent thinks.
 2. **Opponent model** (`engine/model.h`). A softmax over 828 move features weights the opponent's hidden moves. It
    distinguishes threats the opponent can see from threats it cannot.
@@ -25,7 +25,7 @@ opponent moves            our turn starts                            our move is
 4. **Search** (`engine/search.h`). Alpha-beta on up to 96 positions drawn from the belief. Weak moves are dropped as the
    depth grows. The score is the average chance of winning, less a small amount for uncertainty.
 5. **Repertoire**. One opening set-up is drawn per game. Its next move is played when the search rates it
-   within 4 percentage points of the best and it adds no king risk.
+   within 4 percentage points of the best and it adds no king risk. Queen moves are discouraged early.
 
 `bot.py` is the Chipzen side. It translates each request, sets the deadline, and answers by itself if the engine is
 late or gone.
@@ -33,7 +33,7 @@ late or gone.
 ## Time
 
 Chipzen gives 1 second a move and a 60-second bank that never refills. The bot searches for about 0.79 s of
-the free second, plus the unspent bank above 8 s divided by the moves it expects to need (45 at the start, never fewer than 18).
+the free second, plus the unspent bank above 8 s divided by the moves it expects to need (36 at the start, never fewer than 14).
 
 ## Layout
 
@@ -50,9 +50,14 @@ bot/
   Dockerfile          compiles both; no source in the final image
 tools/
   fit.cpp             fits the move model and the evaluation from game records
+  crawl.py            human games into fit.cpp's format
   arena.cpp           matches between two settings, with the belief checked against the true position
 tests/                rules against python-chess and the SDK's recorded requests; whole games through bot.py
 ```
+
+The shipped weights were fitted on 3,056 human games (the crawl published with
+[obscuro-chess](https://github.com/opowell/obscuro-chess), MIT licence), with 3,040 self-play games added for the
+move model only. The game files are not in the repository.
 
 ## Commands
 
@@ -63,10 +68,20 @@ python -m pytest tests                                        # tests
 g++ -O3 -march=native -std=c++17 -pthread tools/arena.cpp -o /tmp/arena
 /tmp/arena 100 25 4 cap=6000,aversion=0 cap=6000              # 200 games, 25 ms a move, 4 threads
 g++ -O3 -march=native -std=c++17 -pthread tools/fit.cpp -o /tmp/fit
-/tmp/fit bot/engine/weights.h games.txt                       # refit
+/tmp/fit bot/engine/weights.h human.txt moves:selfplay.txt    # refit; arena writes selfplay.txt
 docker build --platform linux/amd64 -t fog-bot bot            # image
 docker save fog-bot | gzip > fog-bot.tar.gz                   # upload this
 chipzen-sdk validate bot --game fogofwar
 ```
 
-@@RESULTS@@
+## Status
+
+- 100 wins in 100 games against the SDK's starter rule, and 100 in 100 against a player that imitates
+  average human moves, at 50 ms a move.
+- Against itself, the opponent model, the fitted evaluation, the king-risk correction and the tested repertoire
+  each gain between 8 and 16 percentage points.
+- On Chipzen's clock (seven full games through `bot.py`), no engine failures and at least 11 s of bank left.
+- It passes `chipzen-sdk validate`. The timing warning there is expected: the bot spends bank time on purpose.
+- **Not done yet:** the Docker image has not been built, no outside bot has been played, and nothing has been uploaded.
+
+The full results, the openings tested and the limits are in [RESEARCH.md](RESEARCH.md#6-results).

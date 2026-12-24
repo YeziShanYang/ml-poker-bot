@@ -102,7 +102,7 @@ def test_fallback_prefers_the_king():
 def test_time_is_never_planned_past_the_bank():
     for bank in (0, 500, 8_000, 60_000):
         for ply in (0, 40, 299):
-            assert fog.think_ms(1000, bank, ply) <= 1000 - fog.NETWORK_MS + max(0, bank - fog.BANK_KEEP_MS) / 18
+            assert fog.think_ms(1000, bank, ply) <= 1000 - fog.NETWORK_MS + max(0, bank - fog.BANK_KEEP_MS) / 14
 
 
 def test_en_passant_is_read_from_the_legal_moves():
