@@ -22,6 +22,8 @@ struct Params {
     float aversion = 0.10f;     // standard deviations taken off the average
     float hidden_early = 12;    // king risk is multiplied by this for the first 10 moves ...
     float hidden_late = 2.5f;   // ... and by this later, for attackers the belief holds unlikely
+    float queen_early = 0;      // taken off queen moves in the first 8 moves, captures aside
+    float queen_risk = 0;       // extra cost of a hidden piece taking our queen, times its chance
     float ignored = 0.5f;       // trust in the move model's chance that a check goes unanswered
     float book_margin = 0.04f;  // a repertoire move may score this much below the best
     int book_moves = 12;
@@ -67,7 +69,7 @@ public:
     Belief belief;
     int us = WHITE, moves = 0;
 
-    explicit Player(Params p = Params()) : par(p) {}
+    explicit Player(Params p = Params()) : par(p), search_(*p.weights) {}
     void start(const Pos& p, int side, u64 seed) {
         us = side;
         moves = 0;
@@ -107,10 +109,11 @@ public:
     }
 
 private:
-    struct Candidate { Move m; std::vector<float> v; float risk, score; bool drop; };
+    struct Candidate { Move m; std::vector<float> v; float risk, queen, score; };
     Rng rng_;
     Search search_;
     const System* system_ = nullptr;
+    u64 seen_ = 0;
     std::vector<float> weight_;  // of each searched position
     std::vector<Move> played_;
     std::map<u64, int> shapes_;  // our own arrangements after each move, to avoid shuffling
@@ -138,7 +141,8 @@ private:
         if (l.n < 2) return;
 
         std::vector<Candidate> c;
-        for (Move m : l) if (m.promo == NONE || m.promo == QUEEN) c.push_back({m, {}, 0, 0, false});
+        for (Move m : l) if (m.promo == NONE || m.promo == QUEEN) c.push_back({m, {}, 0, 0, 0});
+        seen_ = v.seen;
         king_risk(c, deadline);
         for (Candidate& x : c) d.risk = std::max(d.risk, x.risk);
 
@@ -150,7 +154,6 @@ private:
         for (Candidate& x : c) x.v.assign(n, 0);
         search_.new_turn();
         search_.deadline = deadline;
-        search_.weights = par.weights;
         search_.plies_left = std::max(1, 300 - (2 * moves + first_ply_));
         static const size_t widest[] = {0, 256, 14, 9, 6, 5, 4, 4, 4};
         for (int depth = 1; depth <= std::min(par.max_depth, 8) && !search_.stopped; depth++) {
@@ -243,6 +246,9 @@ private:
         // The boost is for risks the belief may understate; a known risk is already right.
         r = std::max(double(x.risk), std::min(r, 0.25 + 0.75 * x.risk));
         x.score = float((1 - r) * std::max(0.0, mean - par.aversion * sd));
+        const Pos& p = belief.at[0].p;
+        if (moves < 8 && p.sq[x.m.from] == QUEEN && p.sq[x.m.to] == NONE) x.score -= par.queen_early;
+        x.score -= par.queen_risk * x.queen;
         auto it = shapes_.find(shape(belief.at[0].p, x.m));
         if (it != shapes_.end() && x.score > 0.45f) x.score -= 0.015f * float(it->second);
     }
@@ -256,7 +262,7 @@ private:
         return mean + 2.5 * se < 0;
     }
     void king_risk(std::vector<Candidate>& c, double deadline) {
-        std::vector<double> bad(c.size());
+        std::vector<double> bad(c.size()), queen(c.size());
         double w = 0, end = std::min(deadline - 5, now_ms() + std::max(5.0, (deadline - now_ms()) * 0.15));
         const std::vector<Particle>& all = belief.at;
         bool every = all.size() <= size_t(par.risk_boards);
@@ -275,10 +281,17 @@ private:
                 Pos q = p;
                 q.make(c[k].m);
                 if (q.can_take_king(us ^ 1)) bad[k] += x;
+                else if (par.queen_risk > 0) for (u64 b = q.pieces(us, QUEEN); b;) {
+                    int s = pop(b);
+                    u64 by = q.attackers(us ^ 1, s, q.occ());
+                    // Seen attackers are in the search already; a defended queen may take a queen back.
+                    if (!by || (by & seen_)) continue;
+                    if ((by & ~q.type[QUEEN]) || !q.attacked(us, s)) { queen[k] += x; break; }
+                }
             }
             if ((j & 63) == 63 && now_ms() > end) break;
         }
-        for (size_t k = 0; k < c.size(); k++) c[k].risk = float(w > 0 ? bad[k] / w : 0);
+        for (size_t k = 0; k < c.size(); k++) { c[k].risk = float(w > 0 ? bad[k] / w : 0); c[k].queen = float(w > 0 ? queen[k] / w : 0); }
     }
     static size_t gcd(size_t a, size_t b) { return b ? gcd(b, a % b) : a; }
 

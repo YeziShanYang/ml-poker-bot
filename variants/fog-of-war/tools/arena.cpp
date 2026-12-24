@@ -2,7 +2,9 @@
 // Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 //
 // Plays two settings of the engine against each other, in colour-swapped pairs, and referees.
-//   arena <pairs> <ms per move> <threads> <A settings> <B settings> [seed] [games file]
+//   arena <pairs> <ms per move> <threads> <A settings> <B settings> [seed] [games file] [plies]
+// With plies, each pair starts from its own balanced position, that many human-like plies in,
+// which both sides are told. Without it, games start from the usual position.
 // Settings are "name=value,name=value", or "-" for the defaults. Two simple opponents:
 // "greedy", the SDK starter bot's rule, and "human", which draws from the fitted move model.
 #include <fstream>
@@ -59,6 +61,8 @@ static Setting parse(const std::string& s, double ms) {
         else if (k == "aversion") p.aversion = v;
         else if (k == "early") p.hidden_early = v;
         else if (k == "late") p.hidden_late = v;
+        else if (k == "queen_early") p.queen_early = v;
+        else if (k == "queen_risk") p.queen_risk = v;
         else if (k == "ignored") p.ignored = v;
         else if (k == "margin") p.book_margin = v;
         else if (k == "shuffle") p.shuffle = v;
@@ -98,6 +102,18 @@ static Move human(const Pos& p, Rng& r) {
 
 struct Stats { double lost = 0, truth = 0, turns = 0, late = 0, depth = 0, boards = 0, belief = 0, hit = 0; };
 
+static Pos opening(Pos start, int plies, Rng& r) {
+    Search s;
+    for (;;) {
+        Pos p = start;
+        bool good = true;
+        for (int i = 0; i < plies && good; i++) { p.make(human(p, r)); good = p.king(0) >= 0 && p.king(1) >= 0; }
+        if (!good || p.can_take_king(0) || p.can_take_king(1)) continue;
+        s.new_turn();
+        if (std::abs(s.alpha_beta(p, 4, -INF, INF, 1)) < 500) return p;
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc < 6) return 1;
     int pairs = atoi(argv[1]), threads = atoi(argv[3]);
@@ -105,6 +121,7 @@ int main(int argc, char** argv) {
     u64 seed = argc > 6 ? strtoull(argv[6], nullptr, 10) : 1;
     std::ofstream out;
     if (argc > 7) out.open(argv[7]);
+    int plies_in = argc > 8 ? atoi(argv[8]) : 0;
     Pos start;
     start.from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
     std::mutex lock;
@@ -119,10 +136,12 @@ int main(int argc, char** argv) {
             int pair;
             { std::lock_guard<std::mutex> g(lock); if (next >= pairs) return; pair = next++; }
             double got = 0;
+            Pos first = start;
+            if (plies_in) { Rng o; o.seed(seed * 7919 + u64(pair)); first = opening(start, plies_in, o); }
             for (int g = 0; g < 2; g++) {
                 Rng r;
                 r.seed(seed * 1000003 + u64(pair) * 2 + u64(g));
-                Pos p = start;
+                Pos p = first;
                 for (int i = 0; i < 2; i++) if (!set[i].greedy) pl[i]->start(p, i ^ g, r.next());
                 std::map<u64, int> seen;
                 std::string moves, end;
@@ -180,7 +199,7 @@ int main(int argc, char** argv) {
                     double* m = &mine[i].lost;
                     for (int k = 0; k < 8; k++) f[k] += m[k];
                 }
-                if (out) out << result << " 1" << moves << "\n";
+                if (out && !plies_in) out << result << " 1" << moves << "\n";
             }
             std::lock_guard<std::mutex> lk(lock);
             sum += got / 2;

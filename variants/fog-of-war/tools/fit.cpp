@@ -2,7 +2,8 @@
 // Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 //
 // Fits bot/engine/weights.h from game records.
-//   fit <out weights.h> <games.txt> [<games.txt> ...]
+//   fit <out weights.h> <games.txt> [moves:<games.txt> ...]
+// Files marked "moves:" train the move model only.
 // A line is "<result> <weight for the move model> <move> <move> ...", with the result 1, 0 or 0.5
 // for White and moves in UCI or SAN. One game in ten, chosen by its first plies, is held out.
 #include <cstdio>
@@ -53,14 +54,13 @@ static Move read_move(const Pos& p, std::string s) {
 }
 
 struct Adam {
-    std::vector<double> w, prior, m, v;
-    double l2;
+    std::vector<double> w, prior, m, v, l2;
     int t = 0;
-    Adam(std::vector<double> p, double reg) : w(p), prior(p), m(p.size()), v(p.size()), l2(reg) {}
+    Adam(std::vector<double> p, double reg) : w(p), prior(p), m(p.size()), v(p.size()), l2(p.size(), reg) {}
     void step(std::vector<double>& g, double lr) {
         t++;
         for (size_t i = 0; i < w.size(); i++) {
-            double d = g[i] + l2 * (w[i] - prior[i]);
+            double d = g[i] + l2[i] * (w[i] - prior[i]);
             m[i] = 0.9 * m[i] + 0.1 * d;
             v[i] = 0.999 * v[i] + 0.001 * d * d;
             w[i] -= lr * (m[i] / (1 - pow(0.9, t))) / (sqrt(v[i] / (1 - pow(0.999, t))) + 1e-8);
@@ -89,7 +89,9 @@ int main(int argc, char** argv) {
     rng.seed(7);
     int games = 0, cut = 0;
     for (int a = 2; a < argc; a++) {
-        std::ifstream in(argv[a]);
+        std::string path = argv[a];
+        bool moves_only = path.rfind("moves:", 0) == 0;
+        std::ifstream in(moves_only ? path.substr(6) : path);
         for (std::string line; std::getline(in, line);) {
             std::istringstream ss(line);
             Game g;
@@ -111,7 +113,7 @@ int main(int argc, char** argv) {
             games++;
             for (size_t i = 0; i < seq.size(); i++) {
                 const Pos& q = seq[i].first;
-                if (g.weight > 0 && rng.uniform() < 0.8 && choices.size() < 260000) {
+                if (g.weight > 0 && rng.uniform() < 0.8 && choices.size() < 400000) {
                     MoveContext c(q);
                     MoveList l;
                     q.generate(l);
@@ -126,7 +128,7 @@ int main(int argc, char** argv) {
                     if (ch.chosen >= 0 && l.n > 1) choices.push_back(std::move(ch));
                 }
                 // Quiet positions only: the search resolves captures before it evaluates.
-                if (i >= 8 && rng.uniform() < 0.35 && points.size() < 1500000 && q.captured(seq[i].second) == NONE &&
+                if (!moves_only && i >= 8 && rng.uniform() < 0.35 && points.size() < 1500000 && q.captured(seq[i].second) == NONE &&
                     !q.can_take_king(q.side) && !q.can_take_king(q.side ^ 1)) {
                     Point pt;
                     eval_features(q, [&](int j, float v) { pt.row.push_back({j, v}); });
@@ -211,7 +213,10 @@ int main(int argc, char** argv) {
         w[E_PAIR] = 0.1; w[E_TEMPO] = 0.05; w[E_ISOLATED] = w[E_DOUBLED] = -0.05;
         w[E_ROOK_OPEN] = 0.12; w[E_ROOK_SEMI] = 0.06;
     }
-    Adam ev(prior, 3e-4);
+    Adam ev(prior, 1e-3);
+    // Square values stay near the prior: one per square is more than a few thousand games can settle.
+    double square = getenv("SQUARE_L2") ? atof(getenv("SQUARE_L2")) : 1e-2;
+    for (int h = 0; h < 2; h++) for (int i = 0; i < E_MATERIAL; i++) ev.l2[size_t(h * E_COUNT + i)] = square;
     auto eval_loss = [&](bool held, const std::vector<double>& w, std::vector<double>* grad, size_t from, size_t to) {
         std::vector<std::vector<double>> gs(k, std::vector<double>(grad ? w.size() : 0));
         std::vector<double> ls(k), ns(k);

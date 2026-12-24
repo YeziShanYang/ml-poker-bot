@@ -173,13 +173,21 @@ struct Weights {
 };
 extern const Weights FITTED;  // weights.h
 
-// White's log-odds of winning.
-inline float evaluate(const Pos& p, const Weights& w) {
-    float s[2] = {0, 0};
-    eval_features(p, [&](int i, float v) { s[0] += v * w.eval[0][i]; s[1] += v * w.eval[1][i]; });
-    float mid = phase(p) / 24.f;
-    return s[0] * mid + s[1] * (1 - mid);
-}
+// The evaluation weights mixed ahead of time for each phase, so that a call adds up one table.
+struct Evaluator {
+    float mix[25][E_COUNT];
+    explicit Evaluator(const Weights& w) {
+        for (int h = 0; h < 25; h++)
+            for (int i = 0; i < E_COUNT; i++) mix[h][i] = (w.eval[0][i] * float(h) + w.eval[1][i] * float(24 - h)) / 24;
+    }
+    // White's log-odds of winning.
+    float operator()(const Pos& p) const {
+        const float* w = mix[phase(p)];
+        float s = 0;
+        eval_features(p, [&](int i, float v) { s += v * w[i]; });
+        return s;
+    }
+};
 
 inline float move_score(const Pos& p, const MoveContext& c, Move m, const Weights& w) {
     float s = 0;
