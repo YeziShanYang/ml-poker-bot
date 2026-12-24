@@ -3,7 +3,8 @@
 //
 // Plays two settings of the engine against each other, in colour-swapped pairs, and referees.
 //   arena <pairs> <ms per move> <threads> <A settings> <B settings> [seed] [games file]
-// Settings are "name=value,name=value", or "greedy" for the starter bot's rule, or "-" for none.
+// Settings are "name=value,name=value", or "-" for the defaults. Two simple opponents:
+// "greedy", the SDK starter bot's rule, and "human", which draws from the fitted move model.
 #include <fstream>
 #include <iostream>
 #include <mutex>
@@ -16,16 +17,37 @@
 const fog::Tables fog::T;
 using namespace fog;
 
-struct Setting { Params p; bool greedy = false; double ms = 0; };
+struct Setting { Params p; bool greedy = false, human = false; double ms = 0; };
+// Another weights file written by fit.cpp, for comparing fits.
+static const Weights* load(const std::string& path) {
+    std::ifstream in(path);
+    std::string s((std::istreambuf_iterator<char>(in)), {});
+    Weights* w = new Weights;
+    float* f = &w->move[0];
+    size_t n = 0, want = sizeof(Weights) / sizeof(float), i = s.find("FITTED");
+    for (i = s.find('{', i); i < s.size() && n < want; i++) {
+        if (!strchr("-0123456789", s[i])) continue;
+        size_t used;
+        f[n++] = std::stof(s.substr(i, 24), &used);
+        i += used;
+    }
+    if (n != want) { std::cerr << "cannot read weights from " << path << "\n"; exit(2); }
+    return w;
+}
+
 static Setting parse(const std::string& s, double ms) {
     Setting x;
     x.ms = ms;
-    if (s == "greedy") { x.greedy = true; return x; }
+    x.human = s == "human";
+    x.greedy = x.human || s == "greedy";
+    if (x.greedy) return x;
     std::istringstream in(s);
     for (std::string kv; std::getline(in, kv, ',');) {
         size_t e = kv.find('=');
         if (e == std::string::npos) continue;
         std::string k = kv.substr(0, e);
+        if (k == "eval") { x.p.weights = load(kv.substr(e + 1)); continue; }
+        if (k == "model") { x.p.belief.weights = load(kv.substr(e + 1)); continue; }
         float v = std::stof(kv.substr(e + 1));
         Params& p = x.p;
         if (k == "boards") p.boards = int(v);
@@ -40,7 +62,9 @@ static Setting parse(const std::string& s, double ms) {
         else if (k == "ignored") p.ignored = v;
         else if (k == "margin") p.book_margin = v;
         else if (k == "shuffle") p.shuffle = v;
-        else if (k == "system") p.system = int(v);
+        else if (k == "white") p.system[WHITE] = int(v);
+        else if (k == "black") p.system[BLACK] = int(v);
+        else if (k == "book_moves") p.book_moves = int(v);
         else if (k == "depth") p.max_depth = int(v);
         else if (k == "ms") x.ms = v;
         else { std::cerr << "unknown setting " << k << "\n"; exit(2); }
@@ -59,6 +83,17 @@ static Move greedy(const Pos& p, Rng& r) {
         if (v == best && r.next() % u64(++n) == 0) pick = m;
     }
     return pick;
+}
+
+static Move human(const Pos& p, Rng& r) {
+    MoveList l;
+    p.generate(l);
+    float w[256];
+    for (Move m : l) if (p.captured(m) == KING) return m;
+    move_probabilities(p, l, 0, FITTED, w);
+    double u = r.uniform();
+    for (int i = 0; i < l.n; i++) if ((u -= w[i]) < 0) return l.m[i];
+    return l.m[0];
 }
 
 struct Stats { double lost = 0, truth = 0, turns = 0, late = 0, depth = 0, boards = 0, belief = 0, hit = 0; };
@@ -103,7 +138,7 @@ int main(int argc, char** argv) {
                     if (++seen[p.hash()] >= 3) { end = "threefold"; break; }
                     int who = p.side ^ g;
                     Move m;
-                    if (set[who].greedy) m = greedy(p, r);
+                    if (set[who].greedy) m = set[who].human ? human(p, r) : greedy(p, r);
                     else {
                         View v;
                         v.of(p, p.side);

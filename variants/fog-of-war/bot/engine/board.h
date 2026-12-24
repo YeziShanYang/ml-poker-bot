@@ -282,15 +282,17 @@ struct View {
     uint8_t sq[64];       // type on seen squares, NONE when empty or unseen
     u64 own = 0, opp = 0;  // pieces on seen squares
     uint8_t castle = 0;    // own rights only
+    uint8_t ep = 64;       // the legal moves show it even when the squares alone do not
     void of(const Pos& p, int c) {
         seen = p.visible(c);
         own = p.color[c];
         opp = p.color[c ^ 1] & seen;
         for (int s = 0; s < 64; s++) sq[s] = seen & bit(s) ? p.sq[s] : uint8_t(NONE);
         castle = p.castle & (c == WHITE ? 3 : 12);
+        ep = p.ep;
     }
     bool matches(const Pos& p, int c) const {
-        if (p.color[c] != own || (p.color[c ^ 1] & seen) != opp) return false;
+        if (p.ep != ep || p.color[c] != own || (p.color[c ^ 1] & seen) != opp) return false;
         for (u64 b = own | opp; b;) { int s = pop(b); if (p.sq[s] != sq[s]) return false; }
         return p.visible(c) == seen;
     }

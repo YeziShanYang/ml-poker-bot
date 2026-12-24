@@ -1,0 +1,6 @@
+# Only bot.py, requirements.txt and engine/ belong in the build context.
+*
+!bot.py
+!requirements.txt
+!engine/*.h
+!engine/*.cpp

@@ -15,7 +15,7 @@ Research for the Chipzen Fog of War bot, collected on 24 December 2026. The desi
    early ...d5 without ...c6.
 2. **The opening is mostly about one tactic.** The a4–e8 and e1–a5 diagonals open as soon as the d-pawn
    or c-pawn moves, and an unseen queen on a4 or a5 then takes the king. In 3,135 human
-   games, 9% ended by a queen (or another piece) taking a king that had never moved, within 16 plies.
+   games, 9% ended within 16 plies with a queen taking the king on e8 or e1.
 3. **No open-source engine plays this game the way Stockfish plays chess.** Lc0 and Stockfish need the
    full position. Fog of War bots use them only to score guessed positions. Obscuro's code has not been
    released. The open bots are Misty and a group of class projects from MIT.

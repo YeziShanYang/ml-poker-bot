@@ -15,6 +15,7 @@ namespace fog {
 
 struct Params {
     BeliefParams belief;
+    const Weights* weights = &FITTED;  // for the evaluation; the belief has its own
     int boards = 96;            // positions searched per move
     int risk_boards = 8000;     // positions checked for king risk
     float scale = 1.0f;         // log-odds to probability
@@ -23,8 +24,9 @@ struct Params {
     float hidden_late = 2.5f;   // ... and by this later, for attackers the belief holds unlikely
     float ignored = 0.5f;       // trust in the move model's chance that a check goes unanswered
     float book_margin = 0.04f;  // a repertoire move may score this much below the best
+    int book_moves = 12;
     float shuffle = 0.008f;     // early moves within this of the best are chosen at random
-    int system = -1;            // -1: drawn by weight; 100: no repertoire
+    int system[2] = {-1, -1};   // by colour. -1: drawn by weight; 100: no repertoire
     int max_depth = 8;
 };
 
@@ -39,6 +41,14 @@ inline const std::vector<System>& repertoire() {
         {BLACK, 0.50f, "c6 d5 e6 Nd7", {"c7c6", "d7d5", "e7e6", "b8d7", "g8f6", "f8d6", "e8g8", "b7b6", "c8b7"}},
         {BLACK, 0.25f, "Nf6 g6 Bg7", {"g8f6", "g7g6", "f8g7", "e8g8", "d7d6", "c7c6", "b8d7", "e7e5"}},
         {BLACK, 0.25f, "e6 Nf6 Be7", {"e7e6", "g8f6", "f8e7", "e8g8", "d7d5", "c7c6", "b8d7", "b7b6", "c8b7"}},
+        {WHITE, 0, "Nf3 g3 Bg2", {"g1f3", "g2g3", "f1g2", "e1g1", "c2c4", "d2d3", "b1c3"}},
+        {WHITE, 0, "c4 e3 Nc3 Nf3", {"c2c4", "e2e3", "b1c3", "g1f3", "f1e2", "e1g1", "d2d4", "b2b3"}},
+        {WHITE, 0, "e4 Nc3 Nf3", {"e2e4", "b1c3", "g1f3", "f1e2", "e1g1", "d2d3"}},
+        {BLACK, 0, "Nc6 e6 Nf6 Be7", {"b8c6", "e7e6", "g8f6", "f8e7", "e8g8", "d7d6"}},
+        {BLACK, 0, "c5 Nc6 e6", {"c7c5", "b8c6", "e7e6", "g8f6", "f8e7", "e8g8", "d7d6"}},
+        {BLACK, 0, "e6 c6 Nf6 d5", {"e7e6", "c7c6", "g8f6", "d7d5", "f8e7", "e8g8", "b8d7"}},
+        {BLACK, 0, "Nf6 c6 e6 d5", {"g8f6", "c7c6", "e7e6", "d7d5", "f8e7", "e8g8", "b8d7"}},
+        {BLACK, 0, "e6 Nf6 Be7 b6", {"e7e6", "g8f6", "f8e7", "e8g8", "b7b6", "c8b7", "d7d6", "b8d7"}},
     };
     return all;
 }
@@ -69,19 +79,22 @@ public:
         played_.clear();
         shapes_.clear();
         first_ply_ = p.side == side ? 0 : 1;
-        if (par.system >= 0) { if (par.system < int(repertoire().size()) && repertoire()[size_t(par.system)].side == side) system_ = &repertoire()[size_t(par.system)]; }
-        if (par.system < 0) {
+        int fixed = par.system[side];
+        if (fixed >= 0 && fixed < int(repertoire().size())) system_ = &repertoire()[size_t(fixed)];
+        if (fixed < 0) {
             double u = rng_.uniform();
-            for (const System& s : repertoire()) if (s.side == side) { system_ = &s; if ((u -= s.weight) < 0) break; }
+            for (const System& s : repertoire()) if (s.side == side && s.weight > 0) { system_ = &s; if ((u -= s.weight) < 0) break; }
         }
     }
+    // Joins a game after n of our moves, knowing nothing but the next view.
+    void resume(int n) { moves = n; belief.forget(); }
     const char* system() const { return system_ ? system_->name : "none"; }
 
     Decision turn(const View& v, double deadline) {
         Decision d;
         d.rebuilt = !belief.see(v);
         d.belief = belief.at.size();
-        decide(d, deadline);
+        decide(v, d, deadline);
         return d;
     }
     // Call once the move is sent.
@@ -98,6 +111,7 @@ private:
     Rng rng_;
     Search search_;
     const System* system_ = nullptr;
+    std::vector<float> weight_;  // of each searched position
     std::vector<Move> played_;
     std::map<u64, int> shapes_;  // our own arrangements after each move, to avoid shuffling
     int first_ply_ = 0;
@@ -109,10 +123,16 @@ private:
         return h;
     }
 
-    void decide(Decision& d, double deadline) {
+    void decide(const View& v, Decision& d, double deadline) {
         const std::vector<Particle>& all = belief.at;
         MoveList l;
         all[0].p.generate(l);
+        if (d.rebuilt) {  // the guess may allow moves that the view rules out
+            int n = 0;
+            for (Move m : l) if (v.seen & bit(m.to)) l.m[n++] = m;
+            l.n = n;
+        }
+        if (!l.n) return;
         d.move = l.m[0];
         for (Move m : l) if (all[0].p.sq[m.to] == KING) { d.move = m; d.score = 1; return; }
         if (l.n < 2) return;
@@ -122,11 +142,15 @@ private:
         king_risk(c, deadline);
         for (Candidate& x : c) d.risk = std::max(d.risk, x.risk);
 
-        std::vector<const Pos*> boards = belief.sample(size_t(par.boards));
+        std::vector<const Pos*> boards;
+        weight_.clear();
+        if (all.size() <= size_t(par.boards)) for (const Particle& x : all) { boards.push_back(&x.p); weight_.push_back(x.w); }
+        else { boards = belief.sample(size_t(par.boards)); weight_.assign(boards.size(), 1.f / float(boards.size())); }
         size_t n = boards.size();
         for (Candidate& x : c) x.v.assign(n, 0);
         search_.new_turn();
         search_.deadline = deadline;
+        search_.weights = par.weights;
         search_.plies_left = std::max(1, 300 - (2 * moves + first_ply_));
         static const size_t widest[] = {0, 256, 14, 9, 6, 5, 4, 4, 4};
         for (int depth = 1; depth <= std::min(par.max_depth, 8) && !search_.stopped; depth++) {
@@ -197,7 +221,7 @@ private:
             MoveList l;
             after.generate(l);
             float w[256], miss = 0;
-            move_probabilities(after, l, 0, w);
+            move_probabilities(after, l, 0, *par.belief.weights, w);
             for (int i = 0; i < l.n; i++) {
                 if (after.captured(l.m[i]) == KING) continue;
                 Pos q = after;
@@ -209,10 +233,12 @@ private:
         return p;
     }
     void rate(Candidate& x) const {
-        double s = 0, s2 = 0;
-        int n = 0;
-        for (float v : x.v) if (v >= 0) { s += v; s2 += double(v) * v; n++; }
-        double mean = n ? s / n : 0, sd = n ? std::sqrt(std::max(0.0, s2 / n - mean * mean)) : 0;
+        double s = 0, s2 = 0, n = 0;
+        for (size_t i = 0; i < x.v.size(); i++) {
+            double v = x.v[i], w = weight_[i];
+            if (v >= 0) { s += w * v; s2 += w * v * v; n += w; }
+        }
+        double mean = n > 0 ? s / n : 0, sd = n > 0 ? std::sqrt(std::max(0.0, s2 / n - mean * mean)) : 0;
         double r = std::min(1.0, x.risk * double(moves < 10 ? par.hidden_early : par.hidden_late));
         // The boost is for risks the belief may understate; a known risk is already right.
         r = std::max(double(x.risk), std::min(r, 0.25 + 0.75 * x.risk));
@@ -220,11 +246,13 @@ private:
         auto it = shapes_.find(shape(belief.at[0].p, x.m));
         if (it != shapes_.end() && x.score > 0.45f) x.score -= 0.015f * float(it->second);
     }
-    static bool hopeless(const Candidate& a, const Candidate& b) {
-        double s = 0, s2 = 0;
-        int n = 0;
-        for (size_t i = 0; i < a.v.size(); i++) { double x = std::max(a.v[i], 0.f) - std::max(b.v[i], 0.f); s += x; s2 += x * x; n++; }
-        double mean = s / n, se = std::sqrt(std::max(0.0, s2 / n - mean * mean) / n);
+    bool hopeless(const Candidate& a, const Candidate& b) const {
+        double s = 0, s2 = 0, n = 0;
+        for (size_t i = 0; i < a.v.size(); i++) {
+            double x = std::max(a.v[i], 0.f) - std::max(b.v[i], 0.f), w = weight_[i];
+            s += w * x; s2 += w * x * x; n += w;
+        }
+        double mean = s / n, se = std::sqrt(std::max(0.0, s2 / n - mean * mean) / double(a.v.size()));
         return mean + 2.5 * se < 0;
     }
     void king_risk(std::vector<Candidate>& c, double deadline) {
@@ -265,7 +293,7 @@ private:
         }
     }
     Move book_move(const MoveList& l) const {
-        if (!system_ || moves >= 12) return Move();
+        if (!system_ || moves >= par.book_moves) return Move();
         const Pos& p = belief.at[0].p;
         for (const char* s : system_->moves) {
             Move m = parse_uci(s);

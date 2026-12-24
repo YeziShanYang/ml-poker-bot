@@ -259,8 +259,8 @@ int main(int argc, char** argv) {
         char s[32];
         for (size_t i = a; i < b; i++) { snprintf(s, sizeof s, "%.4gf,", w[i]); std::string x = s; if (x.find_first_of(".en") == std::string::npos) x.insert(x.size() - 2, "."); out << x << ((i - a) % 16 == 15 ? "\n" : " "); }
     };
-    out << "const float MOVE_W[M_COUNT] = {\n"; put(mv.w, 0, M_COUNT);
-    out << "};\n\nconst float EVAL_W[2][E_COUNT] = {{\n"; put(ev.w, 0, E_COUNT);
+    out << "const Weights FITTED = {{\n"; put(mv.w, 0, M_COUNT);
+    out << "}, {{\n"; put(ev.w, 0, E_COUNT);
     out << "}, {\n"; put(ev.w, E_COUNT, 2 * E_COUNT);
-    out << "}};\n\n}  // namespace fog\n";
+    out << "}}};\n\n}  // namespace fog\n";
 }

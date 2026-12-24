@@ -167,20 +167,23 @@ template <class F> inline void eval_features(const Pos& p, F f) {
     f(E_TEMPO, p.side ? -1.f : 1.f);
 }
 
-extern const float MOVE_W[M_COUNT];
-extern const float EVAL_W[2][E_COUNT];  // [middlegame, endgame]
+struct Weights {
+    float move[M_COUNT];
+    float eval[2][E_COUNT];  // [middlegame, endgame]
+};
+extern const Weights FITTED;  // weights.h
 
 // White's log-odds of winning.
-inline float evaluate(const Pos& p) {
+inline float evaluate(const Pos& p, const Weights& w) {
     float s[2] = {0, 0};
-    eval_features(p, [&](int i, float v) { s[0] += v * EVAL_W[0][i]; s[1] += v * EVAL_W[1][i]; });
-    float w = phase(p) / 24.f;
-    return s[0] * w + s[1] * (1 - w);
+    eval_features(p, [&](int i, float v) { s[0] += v * w.eval[0][i]; s[1] += v * w.eval[1][i]; });
+    float mid = phase(p) / 24.f;
+    return s[0] * mid + s[1] * (1 - mid);
 }
 
-inline float move_score(const Pos& p, const MoveContext& c, Move m) {
+inline float move_score(const Pos& p, const MoveContext& c, Move m, const Weights& w) {
     float s = 0;
-    move_features(p, c, m, [&](int i, float v) { s += v * MOVE_W[i]; });
+    move_features(p, c, m, [&](int i, float v) { s += v * w.move[i]; });
     return s;
 }
 

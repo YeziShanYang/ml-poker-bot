@@ -22,6 +22,7 @@ public:
     double deadline = 1e18;
     bool stopped = false;
     long nodes = 0;
+    const Weights* weights = &FITTED;
     int plies_left = 300;  // to the move limit, from the root
 
     Search() : table_(1 << 17) {}
@@ -91,7 +92,7 @@ private:
     int quiet(const Pos& p, int alpha, int beta, int ply) {
         nodes++;
         if (p.can_take_king(p.side)) return WIN - ply;
-        double v = evaluate(p) * (p.side ? -1000 : 1000);
+        double v = evaluate(p, *weights) * (p.side ? -1000 : 1000);
         int left = std::min(100 - int(p.half), plies_left - ply);  // a draw nears: the lead is worth less
         if (left < 50) v *= std::max(left, 0) / 50.0;
         int best = int(std::min(std::max(v, -15000.0), 15000.0));

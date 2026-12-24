@@ -19,13 +19,14 @@ struct BeliefParams {
     float floor = 0.10f;   // share of the opponent's moves taken as uniformly random
     float keep_power = 0.7f;  // below 1, thinning keeps more unlikely positions
     bool prior = true;     // false: every opponent move equally likely
+    const Weights* weights = &FITTED;
 };
 
 // Fills w with the probability of each move in l.
-inline void move_probabilities(const Pos& p, const MoveList& l, float floor, float* w) {
+inline void move_probabilities(const Pos& p, const MoveList& l, float floor, const Weights& model, float* w) {
     MoveContext c(p);
     float top = -1e9f, z = 0;
-    for (int i = 0; i < l.n; i++) top = std::max(top, w[i] = move_score(p, c, l.m[i]));
+    for (int i = 0; i < l.n; i++) top = std::max(top, w[i] = move_score(p, c, l.m[i], model));
     for (int i = 0; i < l.n; i++) z += w[i] = std::exp(w[i] - top);
     for (int i = 0; i < l.n; i++) w[i] = (1 - floor) * w[i] / z + floor / float(l.n);
 }
@@ -42,17 +43,23 @@ public:
         rebuilds = 0;
         at.assign(1, {p, 1});
         ahead_.clear();
-        if (p.side != us) { before_ = at; expand(); }
+        before_.clear();
+        ends_.clear();
+        fresh_ = p.side == us;
+        if (!fresh_) { before_ = at; expand(); }
     }
+    // The history is lost: the next view rebuilds the belief.
+    void forget() { fresh_ = false; before_.clear(); ahead_.clear(); ends_.clear(); }
     // Plays our move and works out the opponent's replies. Runs on the opponent's time.
     void play(Move m) {
+        fresh_ = false;
         before_ = at;
         for (Particle& x : before_) x.p.make(m);
         expand();
     }
     // Keeps what fits the new view. False if nothing did and the belief was rebuilt from the view.
     bool see(const View& v) {
-        if (ahead_.empty() && at.size() == 1) return true;  // white's first turn
+        if (fresh_) return true;  // White's first turn
         std::vector<Particle> next;
         next.reserve(par.cap * 2);
         std::unordered_map<u64, uint32_t> index;
@@ -100,6 +107,7 @@ public:
 
 private:
     struct Branch { Move m; float w; };
+    bool fresh_ = true;  // the start position, and we move first
     std::vector<Particle> before_;  // after our move, the opponent to move
     std::vector<Branch> ahead_;
     std::vector<size_t> ends_;
@@ -112,7 +120,7 @@ private:
             MoveList l;
             x.p.generate(l);
             if (x.p.king(us ^ 1) >= 0 && l.n) {  // taking the king would have ended the game
-                if (par.prior) move_probabilities(x.p, l, par.floor, w);
+                if (par.prior) move_probabilities(x.p, l, par.floor, *par.weights, w);
                 else std::fill(w, w + l.n, 1.f / float(l.n));
                 for (int i = 0; i < l.n; i++) if (x.p.sq[l.m[i].to] != KING) ahead_.push_back({l.m[i], w[i]});
             }
@@ -153,9 +161,11 @@ private:
             Pos p;
             p.clear();
             p.side = uint8_t(us);
+            p.ep = v.ep;
             p.castle = uint8_t(v.castle | (old.castle & (us == WHITE ? 12 : 3)));
             int left[6];
             for (int t = 0; t < 6; t++) left[t] = count(old.pieces(us ^ 1, t));
+            left[KING] = 1;  // a wrong guess may have lost it
             for (u64 b = v.own; b;) { int s = pop(b); p.put(us, v.sq[s], s); }
             for (u64 b = v.opp; b;) { int s = pop(b); p.put(us ^ 1, v.sq[s], s); left[v.sq[s]]--; }
             u64 must = 0;  // an unseen square in front of our pawn holds a piece
@@ -166,6 +176,7 @@ private:
                 for (; left[t] > 0; left[t]--) {
                     u64 room = ~v.seen & ~p.occ() & (t == PAWN ? 0x00FFFFFFFFFFFF00ULL : ~0ULL);
                     u64 pick = must & room ? must & room : spots ? spots : room;
+                    if (!pick) pick = t == KING ? ~p.occ() : 0;
                     if (!pick) break;
                     for (int skip = int(rng.next() % u64(count(pick))); skip; skip--) pick &= pick - 1;
                     int s = lsb(pick);
@@ -176,12 +187,10 @@ private:
             }
             for (int s : {0, 4, 7, 56, 60, 63})  // rights need the king and rook at home
                 if (p.sq[s] != (s % 8 == 4 ? KING : ROOK) || p.color_at(s) != (s > 7)) p.castle &= uint8_t(~Pos::rights(s));
-            if (p.king(us ^ 1) < 0) continue;
             int miss = count(p.visible(us) ^ v.seen);
             if (miss < best) { best = miss; out.clear(); }
             if (miss == best) out.push_back({p, 1});
         }
-        if (out.empty()) out.push_back({from[0].p, 1});
     }
 };
 
