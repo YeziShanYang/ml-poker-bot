@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 ALIASES = {
     "b3": f"{ROOT / 'bot' / 'bot.py'}:B3Bot",
+    "b3v2": f"{ROOT / 'field' / 'b3v2' / 'bot.py'}:B3Bot",
     "b3v1": f"{ROOT / 'field' / 'b3v1' / 'bot.py'}:B3Bot",
     "librarian": f"{ROOT / 'field' / 'clone.py'}:TheLibrarian",
     "shadowboxer": f"{ROOT / 'field' / 'clone.py'}:ShadowBoxer",

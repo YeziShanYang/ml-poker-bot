@@ -29,3 +29,4 @@ training/jobs/
 *.tar.gz
 variants/bigbadbots/data/
 variants/bigbadbots/field/clones/
+variants/bigbadbots/bot/b3/libb3policy.so

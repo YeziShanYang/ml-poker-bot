@@ -31,13 +31,13 @@ def test_solver_dominated_row_gets_no_weight():
 
 
 def test_busy_fighter_idles(tables):
-    brain = FightBrain(tables)
+    brain = FightBrain(tables, use_policy=False)
     s = fight_state(me=fighter(action="kick_high", phase="recovery", frames_left=3))
     assert brain.decide(s) == "idle"
 
 
 def test_punishes_recovery_with_a_move_that_lands_in_time(tables):
-    brain = FightBrain(tables)
+    brain = FightBrain(tables, use_policy=False)
     s = fight_state(
         me=fighter(x=4.0),
         # Five recovery rows from the next one: an uppercut started now lands on
@@ -52,7 +52,7 @@ def test_punishes_recovery_with_a_move_that_lands_in_time(tables):
 
 
 def test_walks_in_to_punish_when_just_out_of_range(tables):
-    brain = FightBrain(tables)
+    brain = FightBrain(tables, use_policy=False)
     s = fight_state(
         me=fighter(x=4.0),
         opp=fighter(x=6.3, action="uppercut", phase="recovery", frames_left=12, last_attack="uppercut"),
@@ -66,14 +66,14 @@ def _prime_windups(brain, move_id, n=12):
 
 
 def test_reads_a_throw_habit_and_does_not_block(tables):
-    brain = FightBrain(tables)
+    brain = FightBrain(tables, use_policy=False)
     _prime_windups(brain, "throw")
     s = fight_state(me=fighter(x=4.0), opp=fighter(x=5.3, action="attack", phase="startup", frames_left=None))
     assert brain.decide(s) != "block"
 
 
 def test_blocks_or_beats_a_slow_strike_habit(tables):
-    brain = FightBrain(tables)
+    brain = FightBrain(tables, use_policy=False)
     _prime_windups(brain, "kick_high")
     s = fight_state(me=fighter(x=4.0), opp=fighter(x=5.3, action="attack", phase="startup", frames_left=None))
     choice = brain.decide(s)
@@ -83,7 +83,7 @@ def test_blocks_or_beats_a_slow_strike_habit(tables):
 
 
 def test_far_apart_it_walks_in(tables):
-    brain = FightBrain(tables, seed=1)
+    brain = FightBrain(tables, use_policy=False, seed=1)
     counts = Counter()
     for i in range(60):
         brain.prev = brain.track.prev = None
@@ -95,7 +95,7 @@ def test_far_apart_it_walks_in(tables):
 def test_neutral_in_range_mixes(tables):
     """Both free inside each other's reach: an alert opponent steps out of any
     wind-up, so the equilibrium mixes footsies rather than swinging."""
-    brain = FightBrain(tables, seed=2)
+    brain = FightBrain(tables, use_policy=False, seed=2)
     counts = Counter()
     for i in range(200):
         brain.prev = brain.track.prev = None
@@ -105,13 +105,13 @@ def test_neutral_in_range_mixes(tables):
 
 
 def test_dazed_opponent_gets_hit(tables):
-    brain = FightBrain(tables)
+    brain = FightBrain(tables, use_policy=False)
     s = fight_state(me=fighter(x=4.0), opp=fighter(x=5.4, action="dazed", phase="dazed", frames_left=10))
     assert brain.decide(s) in ATTACK_SET
 
 
 def test_neutral_matrix_is_finite(tables):
-    brain = FightBrain(tables)
+    brain = FightBrain(tables, use_policy=False)
     s = fight_state(me=fighter(x=4.0), opp=fighter(x=5.4))
     brain.track.observe(s)
     brain._sync_world(s)
@@ -122,7 +122,7 @@ def test_neutral_matrix_is_finite(tables):
 
 def test_learns_the_opponents_neutral_habit(tables):
     """An opponent that always steps in gets counted as stepping in."""
-    brain = FightBrain(tables, seed=3)
+    brain = FightBrain(tables, use_policy=False, seed=3)
     x_opp = 9.0
     for i in range(10):
         s = fight_state(me=fighter(x=2.0), opp=fighter(x=x_opp), tick=10 + i, seq=400 + i)
@@ -133,7 +133,7 @@ def test_learns_the_opponents_neutral_habit(tables):
 
 
 def test_round_change_resets_round_score(tables):
-    brain = FightBrain(tables)
+    brain = FightBrain(tables, use_policy=False)
     brain.decide(fight_state(opp=fighter(x=5.4, hp=166.0), tick=50, seq=1))
     brain.decide(fight_state(opp=fighter(x=5.4, hp=150.0), tick=51, seq=2))
     assert brain.track.dealt == 16.0
@@ -144,7 +144,7 @@ def test_round_change_resets_round_score(tables):
 
 def test_decide_stays_well_inside_the_window(tables):
     """Worst case is a neutral tick (matrix solve). Keep it under 40 ms in CPython."""
-    brain = FightBrain(tables, seed=4)
+    brain = FightBrain(tables, use_policy=False, seed=4)
     rng = random.Random(0)
     worst = 0.0
     for i in range(300):
@@ -160,7 +160,7 @@ def test_decide_stays_well_inside_the_window(tables):
 
 
 def test_a_late_decision_stops_adding_options(tables):
-    brain = FightBrain(tables, seed=3, deadline_ms=0.0)
+    brain = FightBrain(tables, use_policy=False, seed=3, deadline_ms=0.0)
     s = fight_state(me=fighter(x=4.0), opp=fighter(x=5.4))
     assert brain.decide(s) == "idle"  # only the first option was searched
     assert brain.stats_late > 0

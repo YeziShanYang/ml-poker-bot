@@ -10,6 +10,8 @@ The real rule set's moves, bodies and parts reach a bot only in
 from __future__ import annotations
 
 import copy
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -155,3 +157,9 @@ def tables():
     from b3.tables import Tables
 
     return Tables(copy.deepcopy(RULE_SET))
+
+
+def pytest_configure(config):
+    # Built before any test loads it: a process keeps the first copy it opens.
+    if shutil.which("g++"):
+        subprocess.run([str(Path(__file__).resolve().parents[1] / "bot" / "native" / "build.sh")], check=True)

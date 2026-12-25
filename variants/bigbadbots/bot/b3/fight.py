@@ -1,6 +1,10 @@
 # Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
 # Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
-"""The fight: one decision per tick, by searching the fitted engine.
+"""The fight: one decision per tick.
+
+The trained policy (``policy.py``) answers when it is there. The rest of this
+module is the search it replaced, which plays when the policy cannot be
+loaded or fails.
 
 Each tick the bot rebuilds the fight as an engine state (``search.World``)
 and scores its answers by simulating the exchange each one starts
@@ -26,7 +30,7 @@ import math
 import random
 import time
 
-from . import gearup, search, solver
+from . import gearup, policy, search, solver
 from .engine import ACTIVE, ATTACKS, QUICK_MOVES, STARTUP, VENOM_TICKS, Build
 from .tables import Tables
 from .tracker import NEUTRAL_ACTIONS, Tracker, bucket_of
@@ -47,7 +51,7 @@ TIME_SHARE = 0.4
 
 
 class FightBrain:
-    def __init__(self, tables: Tables, seed: int = 0, deadline_ms: float = 250.0):
+    def __init__(self, tables: Tables, seed: int = 0, deadline_ms: float = 250.0, use_policy: bool = True):
         self.t = tables
         self.budget = TIME_SHARE * deadline_ms / 1000.0
         self.started = 0.0
@@ -55,7 +59,7 @@ class FightBrain:
         self.track = Tracker(tables)
         self.rng = random.Random(seed)
         self.last_choice = "idle"
-        self.stats = {"busy": 0, "punish": 0, "read": 0, "neutral": 0, "exploit": 0}
+        self.stats = {"busy": 0, "punish": 0, "read": 0, "neutral": 0, "exploit": 0, "policy": 0}
         self.my_effects: dict[str, float] = {}
         self.opp_effects: dict[str, float] = {}
         # (base stats, slots, parts won) of the opponent, set at fitting, to
@@ -69,16 +73,36 @@ class FightBrain:
         self.pending_row: tuple[str, int] | None = None
         self.prev = None
         self.counter = None
+        self.policy = policy.load() if use_policy else None
 
     # ------------------------------------------------------------------
     def decide(self, s) -> str:
         self.started = time.perf_counter()
         self.track.observe(s)
         self._sync_world(s)
-        action = self._decide(s)
+        action = self._ask_policy(s) if self.policy is not None else None
+        if action is None:
+            action = self._decide(s)
         self._note_choice(s, action)
         self.last_choice = action
         self.prev = s
+        return action
+
+    def _ask_policy(self, s) -> str | None:
+        """The trained policy's answer, or None to search instead. An error
+        turns the policy off for the rest of the match."""
+        try:
+            mix = self.policy.view(s, (self.my_effects, self.opp_effects))
+            if mix is None:
+                self.stats["busy"] += 1
+                return "idle"
+            action = policy.INPUTS[_sample(mix, self.rng)]
+            self.policy.sent(action)
+        except Exception as exc:  # the fight must go on
+            print(f"B3ERR policy off: {exc!r}")
+            self.policy = None
+            return None
+        self.stats["policy"] += 1
         return action
 
     def _sync_world(self, s) -> None:

@@ -16,13 +16,12 @@ def _part(pid):
     return {"id": pid, "slot": data["slot"], "bonus": dict(data["bonus"]), "effects": dict(data["effects"])}
 
 
-def test_rating_never_falls_with_an_attribute_and_speed_and_reach_count_most():
+def test_rating_never_falls_with_an_attribute_and_speed_then_reach_count_most():
     base = {k: 50.0 for k in ("health", "power", "speed", "reach", "guard", "stamina")}
     r0 = gearup.rating(base)
     gains = {key: gearup.rating(dict(base, **{key: 60.0})) - r0 for key in base}
     assert all(g >= 0 for g in gains.values()), gains
-    top = max(gains.values())
-    assert {k for k, g in gains.items() if g >= top - 1e-12} == {"speed", "reach"}
+    assert sorted(gains, key=gains.get)[-2:] == ["reach", "speed"]
     assert gains["health"] > 0 and gains["power"] > 0
 
 

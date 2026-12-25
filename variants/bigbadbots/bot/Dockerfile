@@ -38,7 +38,7 @@ WORKDIR /build
 # The toolchain cost stays in the builder stage: the runtime stage below
 # only ever receives the compiled .so.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && apt-get install -y --no-install-recommends gcc g++ libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # Cython 3.x is the current stable line. setuptools provides the build
@@ -49,6 +49,11 @@ RUN pip install --no-cache-dir "cython==3.0.*" "setuptools>=68"
 # context narrow so the .dockerignore is the only allowlist.
 COPY bot.py .
 COPY b3/ ./b3/
+COPY native/ ./native/
+
+# The fight policy: a C++ library beside the b3 modules, which reads its
+# weights from b3/fight.bin. Fails the build if the two do not fit.
+RUN ./native/build.sh && python -c "import sys; sys.path.insert(0, '.'); from b3 import policy; assert policy.load()"
 
 # Compile bot.py -> bot.cpython-<abi>-<arch>-linux-gnu.so via Cython.
 # The -i flag does an in-place build, leaving the .so next to the .py.
