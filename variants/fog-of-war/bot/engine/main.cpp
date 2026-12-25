@@ -14,6 +14,7 @@
 #include <iostream>
 #include <sstream>
 
+#include "habits_table.h"
 #include "player.h"
 #include "weights.h"
 

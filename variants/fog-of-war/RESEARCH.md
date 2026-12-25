@@ -160,15 +160,17 @@ the search can overrule every move of it.
 
 | Colour | Set-up | Drawn |
 | --- | --- | --- |
-| White | d4 c4 Nc3 Bf4 e3 Nf3 Bd3 O-O | 45% |
-| White | d4 Nf3 Bf4 e3 c4 Nc3 Bd3 O-O | 35% |
-| White | c4 Nc3 g3 Bg2 Nf3 O-O | 20% |
-| Black | c6 d5 e6 Nd7 Nf6 Bd6 O-O | 40% |
-| Black | Nf6 c6 e6 d5 Be7 O-O | 35% |
-| Black | e6 c6 Nf6 d5 Be7 O-O | 25% |
+| White | c4 Nc3 g3 Bg2 Nf3 O-O | 50% |
+| White | d4 c4 Nc3 Bf4 e3 Nf3 Bd3 O-O | 30% |
+| White | d4 Nf3 Bf4 e3 c4 Nc3 Bd3 O-O | 20% |
+| Black | c6 d5 e6 Nd7 Nf6 Bd6 O-O | 60% |
+| Black | Nf6 c6 e6 d5 Be7 O-O | 20% |
+| Black | e6 c6 Nf6 d5 Be7 O-O | 20% |
+
+The shares were changed after the first ladder matches (section 7). They were 20/45/35 and 40/35/25.
 
 A first repertoire, chosen from the literature alone, included ...Nf6–g6 and ...e6–Be7 and scored 42% against no
-repertoire. This one scores **61.7% ± 2.9** over 300 new games.
+repertoire. These set-ups, in their first shares, scored **61.7% ± 2.9** over 300 new games.
 
 ## 3. Methods
 
@@ -242,7 +244,7 @@ Fifty-four teams played with 180+2 seconds and two cores. Their write-ups agree 
 | King safety | Risk counted over thousands of positions, with a correction | Handles the main way games are lost |
 | Openings | Tested set-ups the search can overrule | The opponent's moves are hidden |
 
-## 6. Results
+## 6. Results of the first version
 
 All matches are the bot against itself with one setting changed, in colour-swapped pairs. "±" is one
 standard error. From the third row on, each pair starts from its own balanced position after 8 plies.
@@ -271,15 +273,74 @@ difference in an early version of the bot.
 
 ### Limits
 
-- **No outside opponent was tested.** Preface or Misty would be the right test, but neither was run. The
-  bot has only met itself and two weak players: the SDK's starter rule and one that imitates average human moves.
+- **No outside opponent was tested before the first upload.** The
+  bot had only met itself and two weak players: the SDK's starter rule and one that imitates average human moves.
 - Self-play gains transfer poorly, by the MIT teams' own measurements. Expect smaller real gains than the table shows.
 - Most matches ran at 25–60 ms a move. Real games give about 1–2 seconds.
 - About 3,000 self-play games went into the opponent model, so it knows this bot's habits better than a stranger's.
 - Set-up scores rest on 70 games each. Only the split between the ...c6–d5–e6 group and the rest is clear.
 
+## 7. Second version: what the first ladder matches showed
+
+### The matches
+
+On 25 December 2026 the first version, as Fafnir-Haze, beat BaccaratMist in both games and lost both to
+allonzobowl_FoW. `tools/review.cpp` replays a game through the engine from one side. It found three mistakes
+that decided the losses, none of them about time (about 25 s of bank was left):
+
+| Game | Move | What went wrong |
+| --- | --- | --- |
+| Black | 7...Rh6 | Gave a rook for the bishop on f4. The belief gave the true position a weight of 0.0002 |
+| Black | 20...Qxc4 | Gave the queen for a bishop, with a queen on c2 not seen |
+| White | 31.Bxf5 | Gave the bishop for a pawn guarded by an unseen bishop on d7. True position: weight below 0.0001 |
+
+Two causes, both measured on the 47 ladder games that could be found, this bot's four included:
+
+- **The opponent model expected the wrong openings.** Several of the strongest bots develop the same way almost every
+  game: 1.d4 d5 2.Bf4 Nf6 3.e3 Nc6 4.Nd2 Bd7 5.Bd3 e6 6.Ne2 Be7. The model, fitted to humans and to this bot
+  itself, thought that unlikely.
+- **The evaluation set rooks and queens too low** (an exchange at 0.33 against a pawn at 0.56). On the ladder games it
+  predicted the winner worse than the plain starting values did.
+
+### Changes
+
+| Change | Before | After | Measured on |
+| --- | --- | --- | --- |
+| Recorded opening habits mixed into the move model | 10.79 | 8.34 | surprise at the hidden squares, ladder games, each left out in turn |
+| ... and the model refitted on humans and ladder, without self-play | 8.34 | 7.70 | the same, three folds |
+| True position still in the belief, moves 9–16 | 80% | 94% | habits alone, 6,000 positions kept |
+| Evaluation averaged with its starting values | 50% | 60.0% ± 3.5 | 180 games at 25 ms, both sides opening like the ladder |
+| c4 Nc3 g3 as White against the ladder's Black set-up | 74–76% | 87% | 100 games each |
+| c6 d5 e6 Nd7 as Black against the ladder's White set-up | 48–54% | 67% | 100 games each |
+
+- The habits (`engine/habits.h`) count which move followed each arrangement of a bot's own pieces in its first
+  12 moves. Counts are mixed with the model, which weighs as much as three games. Surprise is −log probability,
+  summed over the unseen squares.
+- They also help against a bot whose games were all left out: 10.1 to 7.6 for allonzobowl_FoW, 10.7 to 8.4 for
+  NightLantern, 11.1 to 5.0 for StrikerFog, 10.8 to 9.5 for BaccaratMist, 9.7 to 9.3 for PurpleHaze. MistOpportunity,
+  which plays unlike the rest, went from 7.2 to 7.4.
+- The bank is spent a little faster: the rest is divided by 30 moves less those played, and never fewer than 12.
+
+### Against the first version
+
+| Opponent | Score | Games |
+| --- | --- | --- |
+| First version, its own repertoire, 25 ms a move | 61.8% ± 3.5 | 200 |
+| First version, opening like the ladder bots, 25 ms | 59.8% ± 3.3 | 200 |
+| First version, its own repertoire, 150 ms | 60.8% ± 5.6 | 60 |
+
+Replaying the two lost games with habits and weights learned without them, the new version avoids 7...Rh6,
+31.Bxf5 and the last blunder 54.Kf3. It still plays 20...Qxc4 there, in a position it already rates at 21%.
+
+### Limits
+
+- Both the sparring partner and the engine are this project's own. Expect a smaller gain on the ladder.
+- 47 games from about ten bots are few. The evaluation's weights were chosen by matches among four candidates.
+- The repertoire's new shares rest on games in which the ladder's set-up was played by this engine. No ladder bot
+  has been met with 1.c4.
+- The habits go stale when opponents change. Run `tools/fetch_replays.py` and refit from time to time.
+
 ### What to try next
 
-1. Play ranked matches on Chipzen and refit the move model and evaluation on real opponents' games.
-2. Run a match against an outside bot.
-3. Replace averaging over positions with a small game solver, as Crimson Fog did (67% against its own averaging bot).
+1. Upload, play, and review the new losses with `tools/review.cpp`.
+2. Replace averaging over positions with a small game solver, as Crimson Fog did (67% against its own averaging bot).

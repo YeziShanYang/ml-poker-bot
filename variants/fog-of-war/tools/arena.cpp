@@ -13,30 +13,15 @@
 #include <sstream>
 #include <thread>
 
+#include "../bot/engine/habits_table.h"
 #include "../bot/engine/player.h"
 #include "../bot/engine/weights.h"
+#include "load.h"
 
 const fog::Tables fog::T;
 using namespace fog;
 
 struct Setting { Params p; bool greedy = false, human = false; double ms = 0; };
-// Another weights file written by fit.cpp, for comparing fits.
-static const Weights* load(const std::string& path) {
-    std::ifstream in(path);
-    std::string s((std::istreambuf_iterator<char>(in)), {});
-    Weights* w = new Weights;
-    float* f = &w->move[0];
-    size_t n = 0, want = sizeof(Weights) / sizeof(float), i = s.find("FITTED");
-    for (i = s.find('{', i); i < s.size() && n < want; i++) {
-        if (!strchr("-0123456789", s[i])) continue;
-        size_t used;
-        f[n++] = std::stof(s.substr(i, 24), &used);
-        i += used;
-    }
-    if (n != want) { std::cerr << "cannot read weights from " << path << "\n"; exit(2); }
-    return w;
-}
-
 static Setting parse(const std::string& s, double ms) {
     Setting x;
     x.ms = ms;
@@ -56,6 +41,7 @@ static Setting parse(const std::string& s, double ms) {
         else if (k == "cap") p.belief.cap = size_t(v);
         else if (k == "floor") p.belief.floor = v;
         else if (k == "power") p.belief.keep_power = v;
+        else if (k == "trust") p.belief.trust = v;
         else if (k == "prior") p.belief.prior = v > 0;
         else if (k == "scale") p.scale = v;
         else if (k == "aversion") p.aversion = v;

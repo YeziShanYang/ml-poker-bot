@@ -19,7 +19,8 @@ opponent moves            our turn starts                            our move is
    the opening position and is exact until it passes 20,000 positions, then thinned at random without bias.
    The opponent's replies are worked out while the opponent thinks.
 2. **Opponent model** (`engine/model.h`). A softmax over 828 move features weights the opponent's hidden moves. It
-   distinguishes threats the opponent can see from threats it cannot.
+   distinguishes threats the opponent can see from threats it cannot. For the first 12 moves it is mixed with
+   the recorded habits of ladder bots (`engine/habits.h`), most of which repeat one set-up.
 3. **King risk** (`engine/player.h`). For every legal move, the share of the belief in which our king could be taken
    next. It is multiplied by a correction, because a search tends to choose the moves whose risk is underestimated.
 4. **Search** (`engine/search.h`). Alpha-beta on up to 96 positions drawn from the belief. Weak moves are dropped as the
@@ -33,7 +34,7 @@ late or gone.
 ## Time
 
 Chipzen gives 1 second a move and a 60-second bank that never refills. The bot searches for about 0.79 s of
-the free second, plus the unspent bank above 8 s divided by the moves it expects to need (36 at the start, never fewer than 14).
+the free second, plus the unspent bank above 8 s divided by the moves it expects to need (30 at the start, never fewer than 12).
 
 ## Layout
 
@@ -43,6 +44,7 @@ bot/
   engine/board.h      rules: moves and visibility
   engine/model.h      features of the move model and the evaluation
   engine/weights.h    their fitted weights (written by tools/fit.cpp)
+  engine/habits.h     ladder bots' opening habits, with habits_table.h (written by tools/habits.cpp)
   engine/belief.h     the weighted positions
   engine/search.h     alpha-beta on one position
   engine/player.h     king risk, search across positions, repertoire
@@ -51,13 +53,17 @@ bot/
 tools/
   fit.cpp             fits the move model and the evaluation from game records
   crawl.py            human games into fit.cpp's format
+  habits.cpp          writes the habits table; scores the belief on real games
+  review.cpp          replays a real game through the engine and marks the costly moves
+  fetch_replays.py    Chipzen match records
+  load.h              reads weights and game files
   arena.cpp           matches between two settings, with the belief checked against the true position
 tests/                rules against python-chess and the SDK's recorded requests; whole games through bot.py
 ```
 
 The shipped weights were fitted on 3,056 human games (the crawl published with
-[obscuro-chess](https://github.com/opowell/obscuro-chess), MIT licence), with 3,040 self-play games added for the
-move model only. The game files are not in the repository.
+[obscuro-chess](https://github.com/opowell/obscuro-chess), MIT licence) and 47 ladder games, whose moves count
+30 times. The game files are not in the repository.
 
 ## Commands
 
@@ -68,7 +74,9 @@ python -m pytest tests                                        # tests
 g++ -O3 -march=native -std=c++17 -pthread tools/arena.cpp -o /tmp/arena
 /tmp/arena 100 25 4 cap=6000,aversion=0 cap=6000              # 200 games, 25 ms a move, 4 threads
 g++ -O3 -march=native -std=c++17 -pthread tools/fit.cpp -o /tmp/fit
-/tmp/fit bot/engine/weights.h human.txt moves:selfplay.txt    # refit; arena writes selfplay.txt
+/tmp/fit bot/engine/weights.h human.txt times:30:ladder.txt    # refit
+g++ -O3 -march=native -std=c++17 -pthread tools/habits.cpp -o /tmp/habits
+/tmp/habits write bot/engine/habits_table.h ladder.txt         # rebuild before scoring or playing
 docker build --platform linux/amd64 -t fog-bot bot            # image
 docker save fog-bot | gzip > fog-bot.tar.gz                   # upload this
 chipzen-sdk validate bot --game fogofwar
@@ -76,14 +84,13 @@ chipzen-sdk validate bot --game fogofwar
 
 ## Status
 
-- 100 wins in 100 games against the SDK's starter rule, and 100 in 100 against a player that imitates
-  average human moves, at 50 ms a move.
-- Against itself, the opponent model, the fitted evaluation, the king-risk correction and the tested repertoire
-  each gain between 8 and 16 percentage points.
-- On Chipzen's clock (seven full games through `bot.py`), no engine failures and at least 11 s of bank left.
-- It passes `chipzen-sdk validate`. The timing warning there is expected: the bot spends bank time on purpose.
-- The Docker image builds (47 MB compressed), passes the SDK's finished-package check, and played three full
-  games with 1 CPU, 2 GB, no network and a read-only disk.
-- **Not done yet:** no outside bot has been played, and nothing has been uploaded.
+- The first version played four tournament games on Chipzen as Fafnir-Haze: two wins against BaccaratMist, two losses to
+  allonzobowl_FoW. The second version is fitted to what those and 43 other ladder games showed. It scores about 60%
+  against the first (460 games) and **has not been played on Chipzen yet**.
+- The first version won 100 of 100 against the SDK's starter rule and 100 of 100 against a player that imitates average
+  human moves.
+- The second version's image (47 MB compressed) passes the SDK's finished-package check and played three full
+  games on Chipzen's clock with 1 CPU, 2 GB, no network and a read-only disk: no engine failures, at least 20 s of bank left.
+- It passes `chipzen-sdk validate`.
 
-The full results, the openings tested and the limits are in [RESEARCH.md](RESEARCH.md#6-results).
+The full results, the openings tested and the limits are in [RESEARCH.md](RESEARCH.md#7-second-version-what-the-first-ladder-matches-showed).

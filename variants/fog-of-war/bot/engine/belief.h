@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "habits.h"
 #include "model.h"
 
 namespace fog {
@@ -20,6 +21,8 @@ struct BeliefParams {
     float keep_power = 0.7f;  // below 1, thinning keeps more unlikely positions
     bool prior = true;     // false: every opponent move equally likely
     const Weights* weights = &FITTED;
+    const Habits* habits = &recorded_habits();
+    float trust = 3;       // the model's say against the recorded habits, in games; 0 leaves habits out
 };
 
 // Fills w with the probability of each move in l.
@@ -36,6 +39,7 @@ public:
     std::vector<Particle> at;  // our turn: weights sum to 1
     BeliefParams par;
     int us = WHITE, rebuilds = 0;
+    double surprise = 0;  // -log of the probability the last view was given
     Rng rng;
 
     void start(const Pos& p, int side) {
@@ -87,6 +91,10 @@ public:
             }
         }
         bool ok = !next.empty();
+        double fits = 0, all = 0;
+        for (const Particle& x : next) fits += double(x.w);
+        for (const Particle& x : before_) all += double(x.w);
+        surprise = ok ? -std::log(fits / all) : 20;
         if (!ok) { rebuild(v, next); rebuilds++; }
         thin(next);
         at.swap(next);
@@ -122,6 +130,7 @@ private:
             if (x.p.king(us ^ 1) >= 0 && l.n) {  // taking the king would have ended the game
                 if (par.prior) move_probabilities(x.p, l, par.floor, *par.weights, w);
                 else std::fill(w, w + l.n, 1.f / float(l.n));
+                par.habits->mix(x.p, l, par.trust, w);
                 for (int i = 0; i < l.n; i++) if (x.p.sq[l.m[i].to] != KING) ahead_.push_back({l.m[i], w[i]});
             }
             ends_.push_back(ahead_.size());

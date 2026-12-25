@@ -39,12 +39,15 @@ struct Params {
 struct System { int side; float weight; const char* name; std::vector<const char*> moves; };
 inline const std::vector<System>& repertoire() {
     static const std::vector<System> all = {
-        {WHITE, 0.45f, "d4 c4 Nc3 Bf4", {"d2d4", "c2c4", "b1c3", "c1f4", "e2e3", "g1f3", "f1d3", "e1g1", "a1c1", "h2h3"}},
-        {WHITE, 0.35f, "d4 Nf3 Bf4", {"d2d4", "g1f3", "c1f4", "e2e3", "c2c4", "b1c3", "f1d3", "e1g1", "h2h3"}},
-        {WHITE, 0.20f, "c4 Nc3 g3", {"c2c4", "b1c3", "g2g3", "f1g2", "g1f3", "e1g1", "d2d3", "c1d2", "a1b1"}},
-        {BLACK, 0.40f, "c6 d5 e6 Nd7", {"c7c6", "d7d5", "e7e6", "b8d7", "g8f6", "f8d6", "e8g8", "b7b6", "c8b7"}},
-        {BLACK, 0.35f, "Nf6 c6 e6 d5", {"g8f6", "c7c6", "e7e6", "d7d5", "f8e7", "e8g8", "b8d7"}},
-        {BLACK, 0.25f, "e6 c6 Nf6 d5", {"e7e6", "c7c6", "g8f6", "d7d5", "f8e7", "e8g8", "b8d7"}},
+        {WHITE, 0.30f, "d4 c4 Nc3 Bf4", {"d2d4", "c2c4", "b1c3", "c1f4", "e2e3", "g1f3", "f1d3", "e1g1", "a1c1", "h2h3"}},
+        {WHITE, 0.20f, "d4 Nf3 Bf4", {"d2d4", "g1f3", "c1f4", "e2e3", "c2c4", "b1c3", "f1d3", "e1g1", "h2h3"}},
+        {WHITE, 0.50f, "c4 Nc3 g3", {"c2c4", "b1c3", "g2g3", "f1g2", "g1f3", "e1g1", "d2d3", "c1d2", "a1b1"}},
+        {BLACK, 0.60f, "c6 d5 e6 Nd7", {"c7c6", "d7d5", "e7e6", "b8d7", "g8f6", "f8d6", "e8g8", "b7b6", "c8b7"}},
+        {BLACK, 0.20f, "Nf6 c6 e6 d5", {"g8f6", "c7c6", "e7e6", "d7d5", "f8e7", "e8g8", "b8d7"}},
+        {BLACK, 0.20f, "e6 c6 Nf6 d5", {"e7e6", "c7c6", "g8f6", "d7d5", "f8e7", "e8g8", "b8d7"}},
+        // What most ladder bots play. Never drawn: tools/arena.cpp uses them for realistic opponents.
+        {WHITE, 0, "field d4 Bf4 e3 Nd2", {"d2d4", "c1f4", "e2e3", "b1d2", "f1d3", "g1e2", "e1g1", "c2c4"}},
+        {BLACK, 0, "field d5 Nf6 Nc6 Bd7", {"d7d5", "g8f6", "b8c6", "c8d7", "e7e6", "f8e7", "e8g8"}},
     };
     return all;
 }

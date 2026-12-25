@@ -3,7 +3,8 @@
 //
 // Fits bot/engine/weights.h from game records.
 //   fit <out weights.h> <games.txt> [moves:<games.txt> ...]
-// Files marked "moves:" train the move model only.
+// Files marked "moves:" train the move model only. Files marked "test:" are only ever held out, and
+// then nothing else is. "times:<n>:<file>" gives a file's decisions n times the weight.
 // A line is "<result> <weight for the move model> <move> <move> ...", with the result 1, 0 or 0.5
 // for White and moves in UCI or SAN. One game in ten, chosen by its first plies, is held out.
 #include <cstdio>
@@ -88,10 +89,18 @@ int main(int argc, char** argv) {
     Rng rng;
     rng.seed(7);
     int games = 0, cut = 0;
+    bool tests = false;
+    for (int a = 2; a < argc; a++) tests |= !strncmp(argv[a], "test:", 5);
     for (int a = 2; a < argc; a++) {
         std::string path = argv[a];
-        bool moves_only = path.rfind("moves:", 0) == 0;
-        std::ifstream in(moves_only ? path.substr(6) : path);
+        bool moves_only = path.rfind("moves:", 0) == 0, test = path.rfind("test:", 0) == 0;
+        if (moves_only || test) path = path.substr(path.find(':') + 1);
+        float times = 1;
+        if (path.rfind("times:", 0) == 0) {
+            times = std::stof(path.substr(6));
+            path = path.substr(path.find(':', 6) + 1);
+        }
+        std::ifstream in(path);
         for (std::string line; std::getline(in, line);) {
             std::istringstream ss(line);
             Game g;
@@ -109,7 +118,8 @@ int main(int argc, char** argv) {
             }
             if (seq.size() < 6) continue;
             if (!key) key = p.hash();
-            g.held = key % 10 == 0;
+            g.held = tests ? test : key % 10 == 0;
+            g.weight *= times;
             games++;
             for (size_t i = 0; i < seq.size(); i++) {
                 const Pos& q = seq[i].first;
@@ -133,7 +143,7 @@ int main(int argc, char** argv) {
                     Point pt;
                     eval_features(q, [&](int j, float v) { pt.row.push_back({j, v}); });
                     pt.phase = phase(q) / 24.f; pt.y = g.result; pt.held = g.held;
-                    pt.weight = 1;
+                    pt.weight = times;
                     points.push_back(std::move(pt));
                 }
             }
@@ -228,11 +238,11 @@ int main(int argc, char** argv) {
                 for (auto& f : p.row) s += f.second * (p.phase * w[size_t(f.first)] + (1 - p.phase) * w[size_t(E_COUNT + f.first)]);
                 double q = 1 / (1 + exp(-s));
                 q = std::min(std::max(q, 1e-6), 1 - 1e-6);
-                ls[th] -= p.y * log(q) + (1 - p.y) * log(1 - q);
-                ns[th]++;
+                ls[th] -= p.weight * (p.y * log(q) + (1 - p.y) * log(1 - q));
+                ns[th] += p.weight;
                 if (grad) for (auto& f : p.row) {
-                    gs[th][size_t(f.first)] += (q - p.y) * f.second * p.phase;
-                    gs[th][size_t(E_COUNT + f.first)] += (q - p.y) * f.second * (1 - p.phase);
+                    gs[th][size_t(f.first)] += p.weight * (q - p.y) * f.second * p.phase;
+                    gs[th][size_t(E_COUNT + f.first)] += p.weight * (q - p.y) * f.second * (1 - p.phase);
                 }
             }
         });
@@ -255,6 +265,11 @@ int main(int argc, char** argv) {
         for (int t = 0; t < 5; t++) printf("  %s %.2f/%.2f", n[t], ev.w[size_t(E_MATERIAL + t)], ev.w[size_t(E_COUNT + E_MATERIAL + t)]);
         puts("");
     }
+
+    // Halfway back to the starting values. The fit follows the training games' players too closely:
+    // the average beat the fit in matches and predicted ladder results better (RESEARCH.md).
+    for (size_t i = 0; i < prior.size(); i++) ev.w[i] = (ev.w[i] + prior[i]) / 2;
+    if (!points.empty()) printf("halved       held-out %.4f\n", eval_loss(true, ev.w, nullptr, 0, points.size()));
 
     std::ofstream out(argv[1]);
     out << "// Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.\n"
