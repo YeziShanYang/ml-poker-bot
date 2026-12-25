@@ -82,6 +82,8 @@ chipzen-sdk validate bot --game fogofwar
   each gain between 8 and 16 percentage points.
 - On Chipzen's clock (seven full games through `bot.py`), no engine failures and at least 11 s of bank left.
 - It passes `chipzen-sdk validate`. The timing warning there is expected: the bot spends bank time on purpose.
-- **Not done yet:** the Docker image has not been built, no outside bot has been played, and nothing has been uploaded.
+- The Docker image builds (47 MB compressed), passes the SDK's finished-package check, and played three full
+  games with 1 CPU, 2 GB, no network and a read-only disk.
+- **Not done yet:** no outside bot has been played, and nothing has been uploaded.
 
 The full results, the openings tested and the limits are in [RESEARCH.md](RESEARCH.md#6-results).
