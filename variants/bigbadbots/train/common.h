@@ -66,6 +66,20 @@ inline void random_gear(Rng& r, Gear g[2]) {
   }
 }
 
+// The build rating in b3/gearup.py (special and effects included).
+inline double rate_gear(const Gear& g) {
+  static const double L[6] = {0.005, 0.0111, 0.2234, 0.0738, 0.0121, 0.018};
+  static const double C[6] = {-0.000145, -7e-06, 0.001047, 0.000343, -3e-06, -0.000449};
+  static const double SP[10] = {-0.19, -0.44, 1.65, 0.13, -1.04, -0.39, 0.58, -1.05, -0.37, 1.14};
+  Build b = make_build(g); double v = SP[g.body] - 0.282 * b.recovery + 0.605 * b.regen_mult + 1.488 * b.block_chip;
+  for (int k = 0; k < 6; k++) v += L[k] * b.attr[k] + C[k] * (b.attr[k] - 50) * (b.attr[k] - 50);
+  return v;
+}
+// Builds within ``gap`` log-odds of each other: rounds the play decides.
+inline void even_gear(Rng& r, Gear g[2], double gap) {
+  do random_gear(r, g); while (std::fabs(rate_gear(g[0]) - rate_gear(g[1])) > gap);
+}
+
 struct Seat {
   Observer obs; bool ok[N_ACTIONS]; float x[Observer::N]; float p[N_ACTIONS]; Net::Act c;
   // Reads the view; true when there is a choice to make.
@@ -75,8 +89,10 @@ struct Seat {
     for (int a = 0; a < N_ACTIONS; a++) ok[a] = obs.legal(a);
     return true;
   }
-  int choose(const Net& n, Rng& r, double noise = 0) {
-    obs.write(x); n.forward(x, c); Net::softmax(c.out, ok, p);
+  int choose(const Net& n, Rng& r, double noise = 0, float sharp = 1) {
+    obs.write(x); n.forward(x, c);
+    if (sharp != 1) for (int i = 0; i < N_ACTIONS; i++) c.out[i] *= sharp;
+    Net::softmax(c.out, ok, p);
     int a = -1;
     if (noise > 0 && uni(r) < noise) { do a = r() % N_ACTIONS; while (!ok[a]); }
     else { double u = uni(r); for (int i = 0; i < N_ACTIONS; i++) if (ok[i]) { a = i; u -= p[i]; if (u < 0) break; } }
@@ -147,7 +163,7 @@ inline void parallel(int n, const std::function<void(int)>& f) {
 
 // A best-of-three between two networks; returns seat 0's match score (0, 0.5, 1).
 struct Tally { double match = 0, rounds = 0, played = 0, hp = 0; };
-inline Tally play(const Net& a, const Net& b, const Gear g[2], Rng& r, double noise_b = 0) {
+inline Tally play(const Net& a, const Net& b, const Gear g[2], Rng& r, double noise_b = 0, float sharp_a = 1) {
   Sim s; Seat q[2]; int w[2] = {0, 0}; Tally out;
   s.f[0].init(make_build(g[0])); s.f[1].init(make_build(g[1]));
   q[0].obs.new_match(); q[1].obs.new_match();
@@ -155,7 +171,7 @@ inline Tally play(const Net& a, const Net& b, const Gear g[2], Rng& r, double no
     double sh = 2 * uni(r) - 1; s.start(4 + sh, 8 + sh);
     while (!s.done) {
       int in[2] = {0, 0};
-      if (q[0].see(s, 0)) in[0] = q[0].choose(a, r);
+      if (q[0].see(s, 0)) in[0] = q[0].choose(a, r, 0, sharp_a);
       if (q[1].see(s, 1)) in[1] = q[1].choose(b, r, noise_b);
       s.step(in[0], in[1]);
     }
