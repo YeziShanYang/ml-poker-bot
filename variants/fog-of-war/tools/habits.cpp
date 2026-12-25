@@ -7,6 +7,8 @@
 // "score" follows every game from both sides, as each player saw it, with the habits learned from
 // the other games only, or from the games of the last file. It prints the average surprise (-log probability) at the true content of
 // the hidden squares, at the new view, and the share of turns whose belief held the true position.
+// Then, for moves that a piece could be taken after by something unseen: how often the belief
+// expected that and how often it was so, for captures and other moves, all legal ones and those played.
 #include <algorithm>
 #include <map>
 #include <mutex>
@@ -56,6 +58,7 @@ int main(int argc, char** argv) {
     std::vector<Record> others;
     if (argc > 9) others = read_games(argv[9]);
     struct Sum { double hidden = 0, view = 0, held = 0, lost = 0, n = 0; } sum[4];  // by stage of the game
+    double guard[2][2][6][3] = {};  // [capture][played][bin][expected, true, moves]
     std::mutex lock;
     size_t next = 0;
     auto work = [&] {
@@ -84,6 +87,23 @@ int main(int argc, char** argv) {
                         for (u64 q = ~v.seen; q;) { int k = pop(q); hidden -= std::log(0.999 * now[k][p.sq[k]] + 0.001 / 7); }
                         s.hidden += hidden; s.view += b.surprise; s.lost += !ok; s.n++;
                         for (const Particle& x : b.at) if (x.p.hash() == p.hash()) { s.held++; break; }
+                        MoveList l;
+                        p.generate(l);
+                        double here[2][2][6][3] = {};
+                        for (Move x : l) {
+                            if (p.sq[x.from] == KING || p.captured(x) == KING) continue;
+                            auto taken = [&](const Pos& q) { return (q.attackers(us ^ 1, x.to, q.occ() & ~bit(x.from)) & ~v.seen) != 0; };
+                            Pos t = p;
+                            if (t.attackers(us ^ 1, x.to, t.occ() & ~bit(x.from)) & v.seen) continue;
+                            double e = 0;
+                            for (const Particle& q : b.at) if (taken(q.p)) e += double(q.w);
+                            int bin = e < .02 ? 0 : e < .1 ? 1 : e < .25 ? 2 : e < .5 ? 3 : e < .8 ? 4 : 5;
+                            for (int pl = 0; pl <= (x == m); pl++) { double* c = here[p.captured(x) != NONE][pl][bin]; c[0] += e; c[1] += taken(p); c[2]++; }
+                        }
+                        {
+                            std::lock_guard<std::mutex> lk(lock);
+                            for (int k = 0; k < 72; k++) (&guard[0][0][0][0])[k] += (&here[0][0][0][0])[k];
+                        }
                         if (p.captured(m) == KING) break;
                         b.play(m);
                     }
@@ -106,4 +126,9 @@ int main(int argc, char** argv) {
         printf("  %s hidden %.3f  view %.3f  held %.1f%%  rebuilt %.1f%%\n", name[k], s.hidden / s.n, s.view / s.n, 100 * s.held / s.n, 100 * s.lost / s.n);
     }
     printf("  all         hidden %.3f  view %.3f  (%d turns)\n", a / n, v / n, int(n));
+    for (int c = 1; c >= 0; c--) for (int q = 0; q < 2; q++) {
+        printf("  %s, %s:", c ? "captures" : "others", q ? "played" : "all");
+        for (auto& x : guard[c][q]) printf("  %.2f/%.2f (%d)", x[0] / std::max(1., x[2]), x[1] / std::max(1., x[2]), int(x[2]));
+        puts("");
+    }
 }

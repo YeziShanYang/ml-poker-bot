@@ -18,12 +18,13 @@ opponent moves            our turn starts                            our move is
 1. **Belief** (`engine/belief.h`). A weighted set of full positions that fit everything seen so far. It starts from
    the opening position and is exact until it passes 20,000 positions, then thinned at random without bias.
    The opponent's replies are worked out while the opponent thinks.
-2. **Opponent model** (`engine/model.h`). A softmax over 828 move features weights the opponent's hidden moves. It
+2. **Opponent model** (`engine/model.h`). A softmax over 1,259 move features weights the opponent's hidden moves. It
    distinguishes threats the opponent can see from threats it cannot. For the first 12 moves it is mixed with
    the recorded habits of ladder bots (`engine/habits.h`), most of which repeat one set-up.
 3. **King risk** (`engine/player.h`). For every legal move, the share of the belief in which our king could be taken
    next. It is multiplied by a correction, because a search tends to choose the moves whose risk is underestimated.
-4. **Search** (`engine/search.h`). Alpha-beta on up to 96 positions drawn from the belief. Weak moves are dropped as the
+4. **Search** (`engine/search.h`). Alpha-beta on up to 96 positions drawn from the belief. When a capture is rated, positions
+   where an unseen piece defends the target count four times, because the belief finds too few of them. Weak moves are dropped as the
    depth grows. The score is the average chance of winning, less a small amount for uncertainty.
 5. **Repertoire**. One opening set-up is drawn per game. Its next move is played when the search rates it
    within 4 percentage points of the best and it adds no king risk. Queen moves are discouraged early.
@@ -63,7 +64,8 @@ tests/                rules against python-chess and the SDK's recorded requests
 
 The shipped weights were fitted on 3,056 human games (the crawl published with
 [obscuro-chess](https://github.com/opowell/obscuro-chess), MIT licence) and 47 ladder games, whose moves count
-30 times. The game files are not in the repository.
+30 times, with 4,500 self-play games added for the evaluation only (their second column is 0). For the evaluation the ladder
+games count 3 times: `ladder0.txt` below is `ladder.txt` with 0 in the second column. The game files are not in the repository.
 
 ## Commands
 
@@ -74,7 +76,7 @@ python -m pytest tests                                        # tests
 g++ -O3 -march=native -std=c++17 -pthread tools/arena.cpp -o /tmp/arena
 /tmp/arena 100 25 4 cap=6000,aversion=0 cap=6000              # 200 games, 25 ms a move, 4 threads
 g++ -O3 -march=native -std=c++17 -pthread tools/fit.cpp -o /tmp/fit
-/tmp/fit bot/engine/weights.h human.txt times:30:ladder.txt    # refit
+/tmp/fit bot/engine/weights.h human.txt selfplay.txt times:3:ladder0.txt moves:times:30:ladder.txt  # refit
 g++ -O3 -march=native -std=c++17 -pthread tools/habits.cpp -o /tmp/habits
 /tmp/habits write bot/engine/habits_table.h ladder.txt         # rebuild before scoring or playing
 docker build --platform linux/amd64 -t fog-bot bot            # image
@@ -85,12 +87,10 @@ chipzen-sdk validate bot --game fogofwar
 ## Status
 
 - The first version played four tournament games on Chipzen as Fafnir-Haze: two wins against BaccaratMist, two losses to
-  allonzobowl_FoW. The second version is fitted to what those and 43 other ladder games showed. It scores about 60%
-  against the first (460 games) and **has not been played on Chipzen yet**.
-- The first version won 100 of 100 against the SDK's starter rule and 100 of 100 against a player that imitates average
-  human moves.
-- The second version's image (47 MB compressed) passes the SDK's finished-package check and played three full
-  games on Chipzen's clock with 1 CPU, 2 GB, no network and a read-only disk: no engine failures, at least 20 s of bank left.
-- It passes `chipzen-sdk validate`.
+  allonzobowl_FoW.
+- The second scored about 60% against the first, and the third scores 64.1% ± 2.2 against the second (400 games from varied
+  starts). **Neither has been played on Chipzen yet.** All these matches are between this project's own versions.
+- The third version's image passes the SDK's finished-package check and played three full games on Chipzen's
+  clock with 1 CPU, 2 GB, no network and a read-only disk, without engine failures. It passes `chipzen-sdk validate`.
 
-The full results, the openings tested and the limits are in [RESEARCH.md](RESEARCH.md#7-second-version-what-the-first-ladder-matches-showed).
+The full results, the openings tested and the limits are in [RESEARCH.md](RESEARCH.md#8-third-version).

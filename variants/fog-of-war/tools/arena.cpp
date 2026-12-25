@@ -49,6 +49,7 @@ static Setting parse(const std::string& s, double ms) {
         else if (k == "late") p.hidden_late = v;
         else if (k == "queen_early") p.queen_early = v;
         else if (k == "queen_risk") p.queen_risk = v;
+        else if (k == "guarded") p.guarded = v;
         else if (k == "ignored") p.ignored = v;
         else if (k == "margin") p.book_margin = v;
         else if (k == "shuffle") p.shuffle = v;

@@ -131,8 +131,8 @@ The chess.com pages refuse automated reading, so this comes from search excerpts
 ### Set-ups tested with this bot (measured here)
 
 Each set-up below played 70 games in its colour, from the starting position at 40 ms a move, against
-the same bot without a repertoire. One standard error is about 6 points. The bot played both sides, so
-this measures which set-ups suit this bot, not the truth about the opening.
+the same bot without a repertoire. One standard error is about 6 points. The bot played both sides, and games
+from one set-up repeat a few lines, so the true error is larger (section 8). This measures which set-ups suit this bot, not the truth about the opening.
 
 | White | Score | | Black | Score |
 | --- | --- | --- | --- | --- |
@@ -160,14 +160,14 @@ the search can overrule every move of it.
 
 | Colour | Set-up | Drawn |
 | --- | --- | --- |
-| White | c4 Nc3 g3 Bg2 Nf3 O-O | 50% |
-| White | d4 c4 Nc3 Bf4 e3 Nf3 Bd3 O-O | 30% |
-| White | d4 Nf3 Bf4 e3 c4 Nc3 Bd3 O-O | 20% |
-| Black | c6 d5 e6 Nd7 Nf6 Bd6 O-O | 60% |
-| Black | Nf6 c6 e6 d5 Be7 O-O | 20% |
-| Black | e6 c6 Nf6 d5 Be7 O-O | 20% |
+| White | c4 Nc3 g3 Bg2 Nf3 O-O | 35% |
+| White | d4 c4 Nc3 Bf4 e3 Nf3 Bd3 O-O | 35% |
+| White | d4 Nf3 Bf4 e3 c4 Nc3 Bd3 O-O | 30% |
+| Black | c6 d5 e6 Nd7 Nf6 Bd6 O-O | 40% |
+| Black | Nf6 c6 e6 d5 Be7 O-O | 30% |
+| Black | e6 c6 Nf6 d5 Be7 O-O | 30% |
 
-The shares were changed after the first ladder matches (section 7). They were 20/45/35 and 40/35/25.
+The shares are nearly even on purpose: section 8 shows that the tests above cannot rank these set-ups.
 
 A first repertoire, chosen from the literature alone, included ...Nf6–g6 and ...e6–Be7 and scored 42% against no
 repertoire. These set-ups, in their first shares, scored **61.7% ± 2.9** over 300 new games.
@@ -310,8 +310,8 @@ Two causes, both measured on the 47 ladder games that could be found, this bot's
 | ... and the model refitted on humans and ladder, without self-play | 8.34 | 7.70 | the same, three folds |
 | True position still in the belief, moves 9–16 | 80% | 94% | habits alone, 6,000 positions kept |
 | Evaluation averaged with its starting values | 50% | 60.0% ± 3.5 | 180 games at 25 ms, both sides opening like the ladder |
-| c4 Nc3 g3 as White against the ladder's Black set-up | 74–76% | 87% | 100 games each |
-| c6 d5 e6 Nd7 as Black against the ladder's White set-up | 48–54% | 67% | 100 games each |
+| c4 Nc3 g3 as White against the ladder's Black set-up | 74–76% | 87% | 100 games each; **not reliable, see section 8** |
+| c6 d5 e6 Nd7 as Black against the ladder's White set-up | 48–54% | 67% | 100 games each; **not reliable, see section 8** |
 
 - The habits (`engine/habits.h`) count which move followed each arrangement of a bot's own pieces in its first
   12 moves. Counts are mixed with the model, which weighs as much as three games. Surprise is −log probability,
@@ -340,7 +340,89 @@ Replaying the two lost games with habits and weights learned without them, the n
   has been met with 1.c4.
 - The habits go stale when opponents change. Run `tools/fetch_replays.py` and refit from time to time.
 
+## 8. Third version
+
+No new ladder games were available, so this round used the 47 already collected, more self-play, and matches in which
+each pair of games starts from its own position, 8 human-like plies in. Without that, games repeat (below).
+
+### Hidden defenders
+
+The two losses had one theme: taking something that an unseen piece defended. `tools/habits.cpp score` now checks
+this on every recorded game. For each capture that nothing visible could answer, it compares the chance the belief gave
+to an unseen defender with how often there was one (one of three folds; the other two and self-play look the same):
+
+| Belief's chance of an unseen defender | Captures: really there | Other moves: really there |
+| --- | --- | --- |
+| 6% | 39% | 9% |
+| 18% | 47% | 22% |
+| 38% | 58% | 44% |
+| 68% | 92% | 71% |
+
+The belief is close to right about empty squares and far too hopeful about pieces it could take. Players keep
+their pieces defended, and the move model did not know how carefully. Changes:
+
+| Change | Measured effect |
+| --- | --- |
+| Positions with an unseen defender count four times when a capture is rated | 54.5% ± 2.3 over 400 games, varied starts |
+| Move model: free captures, recaptures, saving, guarding, threats, a stage for the opening | held-out ladder loss 2.505 to 2.453 nats |
+| Move model: defending or abandoning its own pieces | 2.453 to 2.444 nats |
+| Move scores multiplied by 1.35, uniform share 5% for 10%, habits trusted sooner | surprise at the hidden squares 8.31 to 7.67 with the changes above, strong bots only |
+| Evaluation refitted with 4,500 self-play games, then halved as before | 57.5% ± 2.4 over 400 games, varied starts |
+
+### Against the second version
+
+| Conditions | Score | Games |
+| --- | --- | --- |
+| Varied starts, 25 ms a move | 64.1% ± 2.2 | 400 |
+| Varied starts, 150 ms | 67.5% ± 5.1 | 80 |
+| Both repertoires, 25 ms | 76.2% ± 3.0 | 200 |
+
+On the two lost games it now avoids 7...Rh6, 20...Qxc4, 31.Bxf5 and 54.Kf3. Those games are in its training data, so this
+shows the mistakes are fixed, not that others like them are.
+
+### Compact set-ups
+
+The idea: keep every piece defended behind a low pawn front, as in the Hippo, so that nothing can be lost.
+
+- **Human games.** In 2,585 games, the number of a side's own pawns past its third rank after move 10 made no measurable
+  difference to its result, allowing for ratings: −0.4% ± 0.9 with none, +0.5% ± 0.8 with one, −1.5% ± 1.1 with two. Nor did
+  one or two undefended pieces.
+- **Matches.** A full Hippo with both colours scored 47.2% against this bot's repertoire and 45.2% against no repertoire (200
+  games each). Against the ladder's set-ups it scored 82% as White and 33% as Black.
+- **As a rule for the whole game.** Taking 1 or 3 percentage points off for each undefended piece scored
+  46.5% ± 2.9 and 43.7% ± 2.8. It was left out.
+
+What helps is knowing when *their* piece is defended, more than keeping all of ours defended. The repertoire's Black set-ups
+(c6, d5, e6, Nd7) are fairly compact already.
+
+### Opening scores are weaker evidence than they looked
+
+White cannot be worth 80%. White scored 49% in the human games, 50% in the ladder games, 58% ± 1.8 in self-play without a
+repertoire and 48–50% from varied starts. The set-up tests gave 80% because their games are not independent: 248 games
+with the ladder's White set-up had only three different first five moves. In a larger sample, White opening 1.c4 scored
+66% ± 4.5 and 1.d4 64% ± 3.3 against the ladder's Black set-up, where the first test had said 87% and 75%. So:
+
+- The set-up tables in sections 2 and 7 say little about which set-up is best, and their error bars are too small.
+- The shares were evened out, which also makes the bot harder to prepare for.
+- New settings are compared from varied starts (`arena`'s last argument).
+
+### Tried and left out
+
+| Idea | Result |
+| --- | --- |
+| Rating moves by the replies the model expects, half and half with the best reply | no gain, 52.8% where 64.0% was the reference |
+| Other settings for risk aversion, score scale, late king risk, early queen moves | within noise when repeated |
+| Four times the thinking time | 56.2% ± 4.6: speed is not the bottleneck |
+| A small neural network on top of the evaluation (16 or 32 hidden units, 83,000 positions) | held-out loss 0.566 against 0.564 without it |
+| Three times the self-play games for the evaluation | 50.1% ± 2.4: the linear form is used up |
+
+### Limits
+
+- All matches are between this project's own versions. The ladder will show smaller gains.
+- The factor of four was read off the same 47 games it is meant to help with, though self-play shows the same gap.
+
 ### What to try next
 
 1. Upload, play, and review the new losses with `tools/review.cpp`.
-2. Replace averaging over positions with a small game solver, as Crimson Fog did (67% against its own averaging bot).
+2. Collect far more self-play, then try a neural evaluation again.
+3. Replace averaging over positions with a small game solver, as Crimson Fog did (67% against its own averaging bot).

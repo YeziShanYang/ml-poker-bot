@@ -25,6 +25,7 @@ struct Params {
     float queen_early = 0.05f;  // taken off queen moves in the first 8 moves, captures aside
     float queen_risk = 0;       // extra cost of a hidden piece taking our queen, times its chance
     float ignored = 0.5f;       // trust in the move model's chance that a check goes unanswered
+    float guarded = 4;          // odds that an unseen piece defends what we take, against the belief's
     float book_margin = 0.04f;  // a repertoire move may score this much below the best
     int book_moves = 12;
     float shuffle = 0.008f;     // early moves within this of the best are chosen at random
@@ -39,12 +40,12 @@ struct Params {
 struct System { int side; float weight; const char* name; std::vector<const char*> moves; };
 inline const std::vector<System>& repertoire() {
     static const std::vector<System> all = {
-        {WHITE, 0.30f, "d4 c4 Nc3 Bf4", {"d2d4", "c2c4", "b1c3", "c1f4", "e2e3", "g1f3", "f1d3", "e1g1", "a1c1", "h2h3"}},
-        {WHITE, 0.20f, "d4 Nf3 Bf4", {"d2d4", "g1f3", "c1f4", "e2e3", "c2c4", "b1c3", "f1d3", "e1g1", "h2h3"}},
-        {WHITE, 0.50f, "c4 Nc3 g3", {"c2c4", "b1c3", "g2g3", "f1g2", "g1f3", "e1g1", "d2d3", "c1d2", "a1b1"}},
-        {BLACK, 0.60f, "c6 d5 e6 Nd7", {"c7c6", "d7d5", "e7e6", "b8d7", "g8f6", "f8d6", "e8g8", "b7b6", "c8b7"}},
-        {BLACK, 0.20f, "Nf6 c6 e6 d5", {"g8f6", "c7c6", "e7e6", "d7d5", "f8e7", "e8g8", "b8d7"}},
-        {BLACK, 0.20f, "e6 c6 Nf6 d5", {"e7e6", "c7c6", "g8f6", "d7d5", "f8e7", "e8g8", "b8d7"}},
+        {WHITE, 0.35f, "d4 c4 Nc3 Bf4", {"d2d4", "c2c4", "b1c3", "c1f4", "e2e3", "g1f3", "f1d3", "e1g1", "a1c1", "h2h3"}},
+        {WHITE, 0.30f, "d4 Nf3 Bf4", {"d2d4", "g1f3", "c1f4", "e2e3", "c2c4", "b1c3", "f1d3", "e1g1", "h2h3"}},
+        {WHITE, 0.35f, "c4 Nc3 g3", {"c2c4", "b1c3", "g2g3", "f1g2", "g1f3", "e1g1", "d2d3", "c1d2", "a1b1"}},
+        {BLACK, 0.40f, "c6 d5 e6 Nd7", {"c7c6", "d7d5", "e7e6", "b8d7", "g8f6", "f8d6", "e8g8", "b7b6", "c8b7"}},
+        {BLACK, 0.30f, "Nf6 c6 e6 d5", {"g8f6", "c7c6", "e7e6", "d7d5", "f8e7", "e8g8", "b8d7"}},
+        {BLACK, 0.30f, "e6 c6 Nf6 d5", {"e7e6", "c7c6", "g8f6", "d7d5", "f8e7", "e8g8", "b8d7"}},
         // What most ladder bots play. Never drawn: tools/arena.cpp uses them for realistic opponents.
         {WHITE, 0, "field d4 Bf4 e3 Nd2", {"d2d4", "c1f4", "e2e3", "b1d2", "f1d3", "g1e2", "e1g1", "c2c4"}},
         {BLACK, 0, "field d5 Nf6 Nc6 Bd7", {"d7d5", "g8f6", "b8c6", "c8d7", "e7e6", "f8e7", "e8g8"}},
@@ -106,7 +107,7 @@ public:
     }
 
 private:
-    struct Candidate { Move m; std::vector<float> v; float risk, queen, score; };
+    struct Candidate { Move m; std::vector<float> v; float risk, queen, score; std::vector<char> guard; float mean = 0; };
     Rng rng_;
     Search search_;
     const System* system_ = nullptr;
@@ -138,7 +139,7 @@ private:
         if (l.n < 2) return;
 
         std::vector<Candidate> c;
-        for (Move m : l) if (m.promo == NONE || m.promo == QUEEN) c.push_back({m, {}, 0, 0, 0});
+        for (Move m : l) if (m.promo == NONE || m.promo == QUEEN) c.push_back({m, {}, 0, 0, 0, {}});
         seen_ = v.seen;
         king_risk(c, deadline);
         for (Candidate& x : c) d.risk = std::max(d.risk, x.risk);
@@ -149,6 +150,14 @@ private:
         else { boards = belief.sample(size_t(par.boards)); weight_.assign(boards.size(), 1.f / float(boards.size())); }
         size_t n = boards.size();
         for (Candidate& x : c) x.v.assign(n, 0);
+        // On recorded games a capture meets an unseen defender far more often than the belief expects
+        // (RESEARCH.md), so positions with one count for more when that capture is rated.
+        if (par.guarded != 1) for (Candidate& x : c) {
+            const Pos& p = *boards[0];
+            if (p.captured(x.m) == NONE || p.sq[x.m.from] == KING) continue;
+            x.guard.resize(n);
+            for (size_t k = 0; k < n; k++) x.guard[k] = (boards[k]->attackers(us ^ 1, x.m.to, boards[k]->occ() & ~bit(x.m.from)) & ~v.seen) != 0;
+        }
         search_.new_turn();
         search_.deadline = deadline;
         search_.plies_left = std::max(1, 300 - (2 * moves + first_ply_));
@@ -164,7 +173,7 @@ private:
                     int s = -search_.alpha_beta(q, depth - 1, -INF, -std::max(best - 3000, -INF), 1);
                     if (search_.stopped) break;
                     best = std::max(best, s);
-                    now[i][k] = value(q, s);
+                    now[i][k] = value(q, s, {c[i].m.to, boards[k]->captured(c[i].m) != NONE});
                 }
                 if (search_.stopped) break;
             }
@@ -214,14 +223,14 @@ private:
     }
 
     // -1 marks a position where our king can be taken at once; king_risk accounts for those.
-    float value(const Pos& after, int s) const {
+    float value(const Pos& after, int s, Last last) const {
         if (s <= -(WIN - 1)) return -1;
         float p = 1 / (1 + std::exp(-par.scale * float(s) / 1000));
         if (par.ignored > 0 && after.can_take_king(us)) {  // nothing tells the opponent it is in check
             MoveList l;
             after.generate(l);
             float w[256], miss = 0;
-            move_probabilities(after, l, 0, *par.belief.weights, w);
+            move_probabilities(after, l, 0, *par.belief.weights, w, last);
             for (int i = 0; i < l.n; i++) {
                 if (after.captured(l.m[i]) == KING) continue;
                 Pos q = after;
@@ -235,10 +244,11 @@ private:
     void rate(Candidate& x) const {
         double s = 0, s2 = 0, n = 0;
         for (size_t i = 0; i < x.v.size(); i++) {
-            double v = x.v[i], w = weight_[i];
+            double v = x.v[i], w = weight_[i] * (!x.guard.empty() && x.guard[i] ? par.guarded : 1.f);
             if (v >= 0) { s += w * v; s2 += w * v * v; n += w; }
         }
         double mean = n > 0 ? s / n : 0, sd = n > 0 ? std::sqrt(std::max(0.0, s2 / n - mean * mean)) : 0;
+        x.mean = float(mean);
         double r = std::min(1.0, x.risk * double(moves < 10 ? par.hidden_early : par.hidden_late));
         // The boost is for risks the belief may understate; a known risk is already right.
         r = std::max(double(x.risk), std::min(r, 0.25 + 0.75 * x.risk));
@@ -256,7 +266,7 @@ private:
             s += w * x; s2 += w * x * x; n += w;
         }
         double mean = s / n, se = std::sqrt(std::max(0.0, s2 / n - mean * mean) / double(a.v.size()));
-        return mean + 2.5 * se < 0;
+        return a.mean - b.mean + 2.5 * se < 0;
     }
     void king_risk(std::vector<Candidate>& c, double deadline) {
         std::vector<double> bad(c.size()), queen(c.size());

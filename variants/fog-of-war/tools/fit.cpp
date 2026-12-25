@@ -124,7 +124,9 @@ int main(int argc, char** argv) {
             for (size_t i = 0; i < seq.size(); i++) {
                 const Pos& q = seq[i].first;
                 if (g.weight > 0 && rng.uniform() < 0.8 && choices.size() < 400000) {
-                    MoveContext c(q);
+                    Last last;
+                    if (i) last = {seq[i - 1].second.to, seq[i - 1].first.captured(seq[i - 1].second) != NONE};
+                    MoveContext c(q, last);
                     MoveList l;
                     q.generate(l);
                     Choice ch;
@@ -270,6 +272,10 @@ int main(int argc, char** argv) {
     // the average beat the fit in matches and predicted ladder results better (RESEARCH.md).
     for (size_t i = 0; i < prior.size(); i++) ev.w[i] = (ev.w[i] + prior[i]) / 2;
     if (!points.empty()) printf("halved       held-out %.4f\n", eval_loss(true, ev.w, nullptr, 0, points.size()));
+
+    // Strong bots pick the likeliest move more often than the mixed players of the training games.
+    // Of 1, 1.25, 1.5 and 2, the middle two predicted held-out ladder games best (RESEARCH.md).
+    for (double& x : mv.w) x *= 1.35;
 
     std::ofstream out(argv[1]);
     out << "// Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.\n"

@@ -17,17 +17,17 @@ struct Particle { Pos p; float w; };
 
 struct BeliefParams {
     size_t cap = 20000;    // positions kept after each turn
-    float floor = 0.10f;   // share of the opponent's moves taken as uniformly random
+    float floor = 0.05f;   // share of the opponent's moves taken as uniformly random
     float keep_power = 0.7f;  // below 1, thinning keeps more unlikely positions
     bool prior = true;     // false: every opponent move equally likely
     const Weights* weights = &FITTED;
     const Habits* habits = &recorded_habits();
-    float trust = 3;       // the model's say against the recorded habits, in games; 0 leaves habits out
+    float trust = 2;       // the model's say against the recorded habits, in games; 0 leaves habits out
 };
 
 // Fills w with the probability of each move in l.
-inline void move_probabilities(const Pos& p, const MoveList& l, float floor, const Weights& model, float* w) {
-    MoveContext c(p);
+inline void move_probabilities(const Pos& p, const MoveList& l, float floor, const Weights& model, float* w, Last last = Last()) {
+    MoveContext c(p, last);
     float top = -1e9f, z = 0;
     for (int i = 0; i < l.n; i++) top = std::max(top, w[i] = move_score(p, c, l.m[i], model));
     for (int i = 0; i < l.n; i++) z += w[i] = std::exp(w[i] - top);
@@ -45,6 +45,7 @@ public:
     void start(const Pos& p, int side) {
         us = side;
         rebuilds = 0;
+        last_ = Last();
         at.assign(1, {p, 1});
         ahead_.clear();
         before_.clear();
@@ -58,6 +59,8 @@ public:
     void play(Move m) {
         fresh_ = false;
         before_ = at;
+        // Every position agrees on whether we just took something: we saw it.
+        if (!at.empty()) last_ = {m.to, at[0].p.captured(m) != NONE};
         for (Particle& x : before_) x.p.make(m);
         expand();
     }
@@ -115,6 +118,7 @@ public:
 
 private:
     struct Branch { Move m; float w; };
+    Last last_;
     bool fresh_ = true;  // the start position, and we move first
     std::vector<Particle> before_;  // after our move, the opponent to move
     std::vector<Branch> ahead_;
@@ -128,7 +132,7 @@ private:
             MoveList l;
             x.p.generate(l);
             if (x.p.king(us ^ 1) >= 0 && l.n) {  // taking the king would have ended the game
-                if (par.prior) move_probabilities(x.p, l, par.floor, *par.weights, w);
+                if (par.prior) move_probabilities(x.p, l, par.floor, *par.weights, w, last_);
                 else std::fill(w, w + l.n, 1.f / float(l.n));
                 par.habits->mix(x.p, l, par.trust, w);
                 for (int i = 0; i < l.n; i++) if (x.p.sq[l.m[i].to] != KING) ahead_.push_back({l.m[i], w[i]});
