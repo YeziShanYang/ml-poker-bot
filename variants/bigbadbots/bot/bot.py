@@ -1,15 +1,14 @@
 # Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
 # Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
 # cython: language_level=3str
-"""Big Bad Bots bot: rule-set driven gear-up, matrix-game fight.
+"""Big Bad Bots bot: planned auction, trained fight policy.
 
-Gear-up (``b3.gearup``): a log-factor build rating scores bodies and parts, the
+Gear-up (``b3.gearup``): a build rating fitted to self-play scores bodies and parts, the
 auction bids to maximise expected surplus against a model of the opponent's
 bids, and the fitting is searched exhaustively.
 
-Fight (``b3.fight``): punishes stuck opponents, best-responds to a posterior
-over a hidden wind-up, and plays neutral ticks as a zero-sum matrix game solved
-by regret matching+, shifted toward a best response to the opponent's habits.
+Fight (``b3.fight``): a trained policy (``b3.policy``) answers every tick; the
+search it replaced plays if the policy cannot run.
 
 Logging. The full rule set reaches a bot only in ``match_start``, so the bot
 prints it once (``B3CFG``), and prints what it measured at the end
@@ -33,7 +32,7 @@ from b3 import gearup
 from b3.fight import FightBrain
 from b3.tables import ATTRIBUTES, Tables
 
-BOT_VERSION = "b3-v2"
+BOT_VERSION = "b3-v3"
 
 
 class B3Bot(BigBadBotsBot):

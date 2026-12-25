@@ -13,31 +13,35 @@ and [rule-set notes](https://github.com/chipzen-ai/chipzen-sdk/blob/main/docs/RU
 The platform's engine is private, but its replays are public. `GET /api/matches/{id}/replay_log`
 needs no login and records every tick of both fighters (position, HP, stamina, action, phase,
 the raw input) and every hit. The engine in `bot/b3/engine.py` was fitted to about 200 of those
-replays (rule set `bigbadbots-1.3`, engine 1.3.0). Replaying each recorded round's inputs
-through it reproduces 490 of 497 rounds on every row, and 495 of 497 round winners.
+replays (rule set `bigbadbots-1.3`, engine 1.3.0). On all 507 replays fetched by 25 December 2026 it
+reproduces 1083 of 1107 rounds on every row, and 1101 of the round winners.
 
-With an exact engine the bot searches at play time instead of learning a policy. Each tick it
-rebuilds the fight as an engine state from what it can see and simulates the exchange that
-each answer starts. Search needs no training. A transformer or self-play policy would have
-needed an engine to train against, and once there is one, searching with it directly is
-cheaper and plays exact frame timing.
+Version 3 fights with a policy trained in that engine: a small network that plays each tick, taught
+by self-play and by matches against copies of the recorded bots. Its gear-up buys what wins rounds
+for that policy, which is mostly speed. [RESEARCH.md](RESEARCH.md) has the findings from the replays,
+the training and the results. Version 2, which searched each exchange at play time, is kept in
+`field/b3v2/` as an opponent, and its search is the fallback if the policy cannot run.
 
 ## Layout
 
 ```
 bot/
   bot.py            the BigBadBotsBot subclass, gear-up glue, match-start and match-end logs
+  b3/policy.py      the trained fight policy: server view in, a mix over the ten inputs out
+  b3/fight.bin      its weights
+  native/           the policy's C++ library: network, and everything it reads from the view
+  b3/fight.py       the per-tick decision: the policy, or v2's search without it
   b3/engine.py      the fitted fight engine (standard library only, so it ships in the image)
   b3/search.py      state rebuild from the masked view, rollouts and their evaluation
-  b3/fight.py       the per-tick decision
   b3/gearup.py      build rating, body choice, auction bidding, exhaustive fitting
   b3/tracker.py     what the bot measures during a match (opponent wind-ups, habits, counter-strikes)
   b3/solver.py      regret matching+ for zero-sum matrix games
   b3/tables.py      the match's rule set, with fallbacks
   Dockerfile        the SDK starter's image, compiling bot.py and b3/ with Cython
   log_cap.py        the platform's log-cap wrapper, copied unchanged from the SDK starter
+train/              the engine in C++, imitation of recorded bots, self-play training, build ratings
 sim/                the arena: gear-up, masked views, matches, win rates, replay fidelity
-field/              arena opponents: SDK starters, baselines, b3 v1, copies of platform bots
+field/              arena opponents: SDK starters, baselines, b3 v1 and v2, copies of platform bots
 tools/              replay crawler, frame measurements, clone profiles, gear-up and live-decision replays,
                     attribute values in self-play
 tests/              pytest suite
@@ -69,35 +73,10 @@ outcome depends on the start jitter, which the replay only gives to 0.01.
 
 ### Gear-up
 
-A build's rating is its log-odds of winning a round, linear in the attributes. Part values
-use one weight per attribute, the median of three measurements that assume different
-opponents (log-odds per point):
-
-| attribute | copy | noisy copy | platform | weight |
-|---|---|---|---|---|
-| health | 0.021 | 0.015 | -0.004 | 0.015 |
-| power | 0.019 | 0.023 | 0.010 | 0.019 |
-| speed | 0.002 | 0.025 | 0.036 | 0.025 |
-| reach | 0.025 | 0.072 | 0.020 | 0.025 |
-| guard | 0.016 | 0.011 | 0.004 | 0.011 |
-| stamina | -0.013 | 0.007 | 0.019 | 0.007 |
-
-"Copy" is the bot against a copy of itself on the same base body, with one seat given extra
-of one stat (`tools/attribute_value.py`, about 390 rounds a run, standard error about 0.1
-log-odds a run). "Noisy copy" is the same with both seats playing a random input on 15% of
-their free ticks. "Platform" is a logistic regression of 527 recorded rounds on the two
-fighters' attribute differences, with a skill term per bot (standard error about 0.01 a
-point). Each source is the outlier on some stat. Against a careful copy, speed buys almost
-nothing and a flat edge in health or power converts straight into wins. Against the noisy
-copy, speed and reach punish the openings. The platform rounds cannot tell health, power and
-guard from 0. The median ignores whichever source is the outlier.
-
-A body's own stats are scored with the platform regression's weights instead, which favour
-speed (0.035 a point) and give health 0. The per-stat weights were measured by moving one stat
-on a fixed body, and they do not carry over to bodies that differ in every stat at once. Rated
-with them, a golem's health and power made up for its speed of 22 and reach of 35, and the
-bot picked it in 14 of 40 games against the copy of TheLibrarian and lost 9 of those 14 to
-longer-reach builds. Fitting is exhaustive.
+A build's rating is its log-odds of winning a round, fitted to 56,000 rounds of the fight policy
+against itself on random builds (`train/fit_builds.py`): linear and quadratic in the attributes,
+plus a number for each body's special. Speed is worth 0.22 a point, reach 0.07, and the rest 0.02
+or less. Version 2 had speed at 0.025. Fitting is exhaustive.
 
 Credits left after the auction are worth nothing, so the bidder plans the lots still to come
 (`AuctionPlan` in `b3/gearup.py`). It values them by dynamic programming over its credits and
@@ -109,27 +88,19 @@ platform's own distribution of that multiple (deciles of 2765 recorded bids, med
 part the bidder can use), and each bid the opponent makes in the match is added with a
 log-normal spread. Each offered body is rated with its planned auction.
 
-`tools/auction_replay.py` replays the recorded gear-ups with the bot in one seat and the
-recorded bids in the other. With the old regression weights (health 0, power 0.006), the
-bot's build ended up ahead of the opponent's by +1.03 log-odds per round on 466 gear-ups,
-scored by those same weights. It let the opponent buy health and power parts cheaply. In one
-platform match it spent all 440 credits on reflex and capacitor, and TheLibrarian then took
-hammer and fury (+40 power) for 1 credit each while the bot's arms slot stayed empty. With
-the current weights it is ahead by +0.45 on 492 gear-ups, scored by the current weights, and
-leaves 133 credits unspent on average. The previous bidder, which priced every remaining
-credit as needed for later lots, managed +0.67 and left 375.
-
-Head-to-head against the same bot with the old weights, the current weights won 62.9% of 120
-games, and 59.2% of 120 with both seats noisy as above.
-
-Counting denial is worth its complexity. On the same replays, leaving the opponent's gain out
-of the plan drops the edge to +0.93 and leaves 281 credits unspent. Weighting it at half or
-one and a half times its value gives +1.02. At the full weight the bot still ends with 181
-credits on average. Looking back, those credits could have won 0.36 lots per gear-up that went
-to the opponent and would have improved the bot's build, worth 0.06 log-odds. That is too
-little to chase.
+`tools/auction_replay.py` replays the recorded gear-ups with the bot in one seat and the recorded
+bids in the other. On 252 of them the bot's build ends up ahead by 6.3 log-odds on average and is ahead in
+84%; with v2's ratings it is 5.3 and 78%, scored by the current ratings.
 
 ### Fight
+
+`b3/policy.py` passes each fight state to the network, which answers with a probability for every
+input; the bot draws one. What the network reads is in `native/observe.h`, and training uses the
+same file. Playing the mix as trained beat sharper versions of it.
+
+### The search behind it (version 2)
+
+This plays only when the policy cannot be loaded or fails (`B3ERR` in the log).
 
 Each tick falls into one of four cases.
 
@@ -246,40 +217,7 @@ The field:
   lose to `zoner`, so they are weaker than the bots they copy. Build the profiles with
   `tools/clone_profile.py <name>` after crawling replays with `tools/fetch_replays.py`.
 
-v2 against the field, 40 games each, in the arena with the server's view. The win rates are
-for the version with venom, charge values and learned counter-strikes. `before` is the version
-without them (commit f565bf9):
-
-| opponent | win rate | 95% interval | before |
-|---|---|---|---|
-| librarian | 97.5% | 87.1 to 99.6 | 85.0% |
-| shadowboxer | 95.0% | 83.5 to 98.6 | 95.0% |
-| nobrakes | 100% | 91.2 to 100 | 92.5% |
-| overthinker | 98.8% | 89.1 to 99.9 | 97.5% |
-| zoner | 100% | 91.2 to 100 | 100% |
-| turtle | 95.0% | 83.5 to 98.6 | 90.0% |
-| b3v1 | 100% | 91.2 to 100 | 100% |
-
-Against that earlier version it won 60.8% of 120 games (51.9 to 69.1).
-
-With the fixed `frames_left` count, and the copies rebuilt from the same view, the results
-stayed within noise: 97.5% to 100% against each opponent, 40 games each (b3v1 not rerun).
-
-Stamina is now priced at 0.3 HP a point in the rollout score, up from 0.1. At 0.1, 24% of the
-bot's strike starts in its recorded platform matches could not land even if the opponent took a
-step in, against under 3% for most other bots. A strike that missed cost about 0.5 HP in the
-score, and the bot samples among moves within about 1 HP of the best. The 0.3 version won 80.8% and
-75.8% of two 120-game sets against the 0.1 version (different seeds), and 50.8% and 50.0% with
-both seats playing 15% random inputs. Against the field it won 100% against each copy except
-overthinker (97.5%) and turtle (87.5%, 73.9 to 94.5), 40 games each. In self-play it starts 26%
-fewer strikes, but the share started out of reach only fell from 18.5% to 16.5%.
-
-The arena's gear-up picks wisp, viper and kite, so those tests say little about other bodies.
-With both seats on the same body at base stats (40 matches each), the 0.3 version won 79.2% of
-rounds on bastion, 72.3% on wisp, 57.1% on scrapper, 44.7% on warden and 35.6% on golem. It
-almost never starts stone skin or overdrive now, whose cost and crash outweigh the buff in the
-score. In the golem mirror both fighters are slow, so strikes are hard to step out of, which
-probably makes stamina spent on them worth more than the price says.
+Results of v3 are in [RESEARCH.md](RESEARCH.md).
 
 Results from before the arena showed the next row are not comparable, because both sides then
 read the fight a row late.
@@ -299,6 +237,9 @@ The platform keeps a per-match log (up to 3000 lines). The bot writes two lines 
 
 ## Running
 
+The policy needs its library, which `bot/native/build.sh` builds with `g++` (the tests and the
+Dockerfile run it).
+
 From the repository root, with the shared `.venv` (it has `chipzen-bot` 0.7.1):
 
 ```sh
@@ -311,38 +252,19 @@ on an Apple-silicon machine the build needs `buildx` with `--platform` (the lega
 fails partway through a cross-platform build):
 
 ```sh
-docker buildx build --platform linux/amd64 --provenance=false --sbom=false -t b3-bot:v2 --load .
-docker run --rm --platform linux/amd64 --entrypoint id b3-bot:v2   # must not print uid=0
-docker save b3-bot:v2 | gzip > b3-bot-v2.tar.gz  # upload this on chipzen.ai as a Big Bad Bots bot
+docker buildx build --platform linux/amd64 --provenance=false --sbom=false -t b3-bot:v3 --load .
+docker run --rm --platform linux/amd64 --entrypoint id b3-bot:v3   # must not print uid=0
+docker save b3-bot:v3 | gzip > b3-bot-v3.tar.gz  # upload this on chipzen.ai as a Big Bad Bots bot
 ```
 
 ## Open questions
 
-- The engine constants are fitted to 1.3. A new rule set needs a refit from its replays
+- The engine constants are fitted to 1.3, and the policy is trained on them. A new rule set needs a refit from its replays
   (`tools/fetch_replays.py`, then the checks in `sim/fidelity.py`), and the bot logs the
   rule set it was given in `B3CFG`.
-- The evaluation weights in `b3/search.py` (round win, stamina, spacing, walls, engagement) are
-  set by reasoning and checked in the arena. Only the stamina price has been tuned by results
-  (above). Fitting the weights to what states were worth in self-play did not work. When one
-  state was copied and only stamina or position changed, the change made little difference
-  against a clean copy, probably because the bot spent spare stamina on strikes that lost. A leaf fitted
-  that way priced stamina lower and won 32.5% of 120 games against the 0.1 version. Pinning a
-  fighter within half a unit of its wall cost it 1 to 3 HP over the next 40 to 80 ticks.
-- The reactive rule in rollouts assumes the opponent sees and answers every wind-up on the
-  next tick. Against an opponent that does not, attacks are worth more than the rollouts say.
-  The tracker logs each opponent's first answers (`reactions` in `B3END`), but the rollouts
-  do not use them.
-- The copies of platform bots are weaker than the real ones, so arena results against them
-  overstate the bot's edge on the platform. The real ShadowBoxer beat v2 1-2 in its second
-  platform match, and the copy loses 95% of the time.
-- Most damage v2 took in its platform matches came from trades and from strikes hit during
-  their startup by faster ones (about 120 to 190 HP a match). It lands nearly as much of the
-  same kind on its opponents. The learned counter-strike rates are meant to cut this, but only
-  platform matches can show by how much. Against the arena's
-  copies the results moved within noise. Trades are still priced only by the equilibrium of
-  the neutral matrix.
-- The previous version is the arena's only strong opponent, and 120 games against it pin a
-  win rate to about 9 points either way.
+- v3 has not played on the platform yet. Fetch its replays once it has, and look first at rounds it lost.
+- The copies of recorded bots are weaker than the bots they copy, so win rates against them overstate
+  the edge.
 
 ---
 

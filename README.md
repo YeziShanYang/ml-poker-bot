@@ -286,7 +286,8 @@ cd variants/no-limit-2026 && python -m pytest tests
 
 [`variants/bigbadbots/`](variants/bigbadbots/README.md) is a bot for Big Bad Bots, Chipzen's
 robot-fighting game: a sealed-bid auction for parts, then a simultaneous-move fight at ten
-ticks a second. It uses the same `.venv`:
+ticks a second. The fight is played by a small policy trained by self-play in an engine fitted to public replays
+([RESEARCH.md](variants/bigbadbots/RESEARCH.md)). It uses the same `.venv`:
 
 ```sh
 python -m pytest variants/bigbadbots/tests
