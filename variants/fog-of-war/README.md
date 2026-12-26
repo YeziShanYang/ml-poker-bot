@@ -57,6 +57,7 @@ tools/
   habits.cpp          writes the habits table; scores the belief on real games
   review.cpp          replays a real game through the engine and marks the costly moves
   fetch_replays.py    Chipzen match records
+  ladder.py           match records into fit.cpp's format
   load.h              reads weights and game files
   arena.cpp           matches between two settings, with the belief checked against the true position
 tests/                rules against python-chess and the SDK's recorded requests; whole games through bot.py

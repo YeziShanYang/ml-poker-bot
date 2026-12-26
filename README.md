@@ -264,6 +264,7 @@ python openpoker/client.py --minutes 30
 | `variants/no-limit-2026/` | The No Limit 2026 three-card bot, kept for reference |
 | `variants/bigbadbots/` | The Big Bad Bots bot |
 | `variants/fog-of-war/` | The Fog of War chess bot and its research |
+| `variants/latest_results.py` | Our bots' latest Chipzen matches, found by name |
 
 ## Variants
 
