@@ -25,8 +25,11 @@ from __future__ import annotations
 import argparse
 import glob
 import json
+import math
+import multiprocessing
 import statistics
 import sys
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -101,27 +104,38 @@ def replay_gearup(spec: str, replay: dict, seat: int, seed: int) -> dict:
     }
 
 
+def run_one(spec: str, replay: dict, seat: int, seed: int, opp: str | None) -> dict:
+    return dict(replay_gearup(spec, replay, seat, seed), opp=opp)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--bot", default="b3")
     ap.add_argument("--replays", default="data/replays")
     ap.add_argument("--show", type=int, default=0, help="print this many gear-ups")
-    ap.add_argument("--vs", default="", help="only seats whose opponent has this name")
+    ap.add_argument("--vs", default="", help="only seats whose opponent has one of these names (comma-separated)")
+    ap.add_argument("--half", type=int, choices=(0, 1), help="only this half of the matches, split by match id")
+    ap.add_argument("--jobs", type=int, default=1, help="processes to run in")
     args = ap.parse_args(argv)
 
-    rows = []
+    jobs = []
     for i, path in enumerate(sorted(glob.glob(f"{args.replays}/*.json"))):
         d = json.loads(Path(path).read_text())
         replay = d["replay"]
         if replay.get("rule_set_id") != "bigbadbots-1.3" or not replay.get("auction"):
             continue
+        if args.half is not None and zlib.crc32(d["match"]["id"][:8].encode()) % 2 != args.half:
+            continue
         names = {p["seat"]: p["name"] for p in d["match"]["participants"]}
         for seat in (0, 1):
-            if args.vs and names.get(1 - seat) != args.vs:
+            if args.vs and names.get(1 - seat) not in args.vs.split(","):
                 continue
-            out = replay_gearup(args.bot, replay, seat, seed=i * 2 + seat)
-            out["opp"] = names.get(1 - seat)
-            rows.append(out)
+            jobs.append((args.bot, replay, seat, i * 2 + seat, names.get(1 - seat)))
+    if args.jobs > 1:
+        with multiprocessing.Pool(args.jobs) as pool:
+            rows = pool.starmap(run_one, jobs, chunksize=8)
+    else:
+        rows = [run_one(*job) for job in jobs]
     if not rows:
         print("no 1.3 gear-ups found")
         return 1
@@ -132,10 +146,13 @@ def main(argv=None) -> int:
     edges = [r["edge"] for r in rows]
     rec = [r["recorded_edge"] for r in rows]
     print(f"{args.bot}: {len(rows)} gear-ups")
-    print(f"  build edge over opponent  mean {statistics.mean(edges):+.3f}  median {statistics.median(edges):+.3f}  (log-odds per round)")
+    error = statistics.stdev(edges) / len(edges) ** 0.5 if len(edges) > 1 else 0.0
+    print(f"  build edge over opponent  mean {statistics.mean(edges):+.3f} (standard error {error:.3f})  median {statistics.median(edges):+.3f}  (log-odds per round)")
     print(f"  recorded seats' edge      mean {statistics.mean(rec):+.3f}")
     print(f"  credits left              mean {statistics.mean(r['left'] for r in rows):.0f}")
     print(f"  edge > 0 in {100 * sum(e > 0 for e in edges) / len(edges):.1f}% of gear-ups")
+    chance = [1 / (1 + math.exp(-e)) for e in edges]
+    print(f"  rated chance of a round   mean {100 * statistics.mean(chance):.1f}%")
     return 0
 
 

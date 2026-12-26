@@ -47,6 +47,9 @@ UNKNOWN_EFFECT_RATING = 0.1
 # the zero-sum value; denial only counts when the opponent would otherwise
 # win the lot (``AuctionPlan``), and the credits it costs are priced there.
 DENIAL_WEIGHT = 1.0
+# The later a lot, the likelier the opponent has filled its slot of that type,
+# and a second part for it adds little: denial fades by this per lot.
+DENIAL_FADE = 0.85
 # Credits are planned in steps of this many, and parts whose gains agree to
 # this many decimals (rating units) are planned as one. Finer settings
 # (steps of 10, two decimals, nine bid levels) bought the same builds on
@@ -65,11 +68,20 @@ PART_PRICE_GUESS = 110.0
 TYPICAL_PART_RATING = 0.25
 
 # Opponent bid model. Bids are multiples of the bidder's fair share (credits
-# / lots left). The prior is the platform's: deciles of every bid in 233
-# recorded 1.3 matches (2765 bids), for lots that would improve the bidder's
-# build and lots that would not.
-PRIOR_USEFUL = (0.24, 0.59, 0.96, 1.08, 1.4, 1.67, 1.89, 2.15, 2.59)
-PRIOR_USELESS = (0.0, 0.0, 0.0, 0.01, 0.28, 0.3, 0.35, 0.83, 1.08)
+# / lots left). The prior is the platform's: deciles of the bids in half of
+# 534 recorded 1.3 matches, by how much the lot adds to the bidder's build (the
+# first row, lots of no use to it, is v3's, which forecast the other half better).
+# WANT_EDGES are the rating gains that separate the rows, from no use at all
+# to a part like spring on a slow body. Bots bid far more on the last kind;
+# with one row for every useful lot, v3 lost such lots to bids it thought
+# unlikely (tools/auction_replay.py, RESEARCH.md).
+PRIOR = (
+    (0.0, 0.0, 0.0, 0.01, 0.28, 0.3, 0.35, 0.83, 1.08),
+    (0.24, 0.56, 0.85, 1.12, 1.35, 1.6, 1.83, 2.1, 2.51),
+    (0.25, 0.76, 1.04, 1.29, 1.57, 1.81, 2.04, 2.37, 3.0),
+    (0.61, 1.01, 1.54, 1.8, 1.99, 2.12, 2.61, 3.18, 3.93),
+)
+WANT_EDGES = (0.0, 2.0, 4.0)
 # The prior counts as this many observed bids.
 PRIOR_WEIGHT = 3.0
 # Each bid stands for a log-normal spread of this sd around it: one bot's
@@ -77,7 +89,7 @@ PRIOR_WEIGHT = 3.0
 KERNEL_SD = 0.5
 # Bids planned, as multiples of the opponent's fair share (plus its credits
 # + 1, which cannot lose).
-BID_GRID = (0.4, 0.8, 1.2, 1.7, 2.4, 3.4)
+BID_GRID = (0.4, 0.8, 1.2, 1.7, 2.4, 3.4, 4.6)
 
 
 def rating(attrs: dict[str, float], effects: dict[str, float] | None = None) -> float:
@@ -171,6 +183,12 @@ def infer_fitting(stats: dict[str, float], slots: list[str], parts: list[dict], 
     return best
 
 
+def want(gain: float) -> int:
+    """How much a bidder wants a lot, from what it adds to its build: 0 not at
+    all, up to 3. Indexes ``PRIOR``."""
+    return sum(gain > edge for edge in WANT_EDGES)
+
+
 def build_gain(stats: dict[str, float] | None, slots: list[str], owned: list[dict], lot: dict, cap) -> float:
     """What ``lot`` adds to the best fitting of ``owned``."""
     if stats is None:
@@ -241,22 +259,31 @@ def choose_body(offer, credits: int, lots: int, tables: Tables) -> str:
 
 
 class BidModel:
-    """The opponent's bids, as multiples of its fair share at the time."""
+    """The opponent's bids, as multiples of its fair share at the time.
+
+    ``useful`` is how much it wants the lot (``want()``; True counts as 1).
+    """
 
     def __init__(self) -> None:
-        self.useful: list[float] = []
-        self.useless: list[float] = []
+        self.seen: list[tuple[float, int]] = []
 
-    def observe(self, ratio: float, useful: bool) -> None:
-        (self.useful if useful else self.useless).append(max(0.0, ratio))
+    def observe(self, ratio: float, useful: int) -> None:
+        self.seen.append((max(0.0, ratio), int(useful)))
 
-    def samples(self, useful: bool) -> list[tuple[float, float]]:
-        """(ratio, weight) for the prior and the observed bids."""
-        prior = PRIOR_USEFUL if useful else PRIOR_USELESS
+    def samples(self, useful: int) -> list[tuple[float, float]]:
+        """(ratio, weight) for the prior and the observed bids. A bid on a lot
+        it wanted more or less than this one counts scaled by the prior's
+        medians; bids on lots it had no use for say nothing about the others."""
+        useful = int(useful)
+        prior = PRIOR[useful]
         w = PRIOR_WEIGHT / len(prior)
-        return [(r, w) for r in prior] + [(r, 1.0) for r in (self.useful if useful else self.useless)]
+        out = [(r, w) for r in prior]
+        for r, k in self.seen:
+            if (k > 0) == (useful > 0):
+                out.append((r * prior[4] / PRIOR[k][4] if k else r, 1.0))
+        return out
 
-    def win_probability(self, bid: int, fair_share: float, useful: bool, opp_credits: float | None = None) -> float:
+    def win_probability(self, bid: int, fair_share: float, useful: int, opp_credits: float | None = None) -> float:
         """P(my bid beats the opponent's). It cannot bid more than it has."""
         if bid <= 0:
             return 0.0
@@ -266,7 +293,7 @@ class BidModel:
         total = sum(w for _, w in samples)
         return sum(w * _below(bid, r * fair_share) for r, w in samples) / total
 
-    def bids_something(self, fair_share: float, useful: bool) -> float:
+    def bids_something(self, fair_share: float, useful: int) -> float:
         """P(the opponent bids more than 0)."""
         samples = self.samples(useful)
         total = sum(w for _, w in samples)
@@ -282,7 +309,7 @@ def _below(bid: float, center: float) -> float:
 
 
 def choose_bid(
-    reservation: float, credits: int, opp_credits: int, fair_share_opp: float, useful_to_opp: bool, model: BidModel
+    reservation: float, credits: int, opp_credits: int, fair_share_opp: float, useful_to_opp: int, model: BidModel
 ) -> int:
     """The bid maximising expected surplus (reservation - bid) x P(win)."""
     cap = min(credits, opp_credits + 1)
@@ -319,7 +346,7 @@ class AuctionPlan:
 
     def __init__(
         self,
-        future: list[tuple[str, float, float, float, bool]],
+        future: list[tuple[str, float, float, float, int]],
         lots: int,
         opp_credits: float,
         model: "BidModel",
@@ -328,7 +355,7 @@ class AuctionPlan:
     ):
         self.step = step or CREDIT_STEP
         # future: (slot type, gain into an empty slot, gain when that type is
-        # full, denial value, useful to the opponent) per unseen part. Parts
+        # full, denial value, how much the opponent wants it) per unseen part. Parts
         # within GROUP_ROUND of each other are planned as one.
         groups: Counter = Counter()
         for slot, g_empty, g_full, denial, useful in future:
@@ -346,7 +373,7 @@ class AuctionPlan:
         self.memo: dict = {}
         self.bid_tables: dict = {}
 
-    def bid_table(self, fair: float, useful: bool) -> tuple[list[tuple[int, float]], float]:
+    def bid_table(self, fair: float, useful: int) -> tuple[list[tuple[int, float]], float]:
         """For one lot: [(candidate bid, P(win))] ascending, and P(the
         opponent bids more than 0), cached per fair share."""
         key = (round(fair, 6), useful)
@@ -359,7 +386,7 @@ class AuctionPlan:
         self.bid_tables[key] = hit
         return hit
 
-    def best(self, g: float, denial: float, fair: float, useful: bool, credits: int, stay: float, after) -> tuple[float, int]:
+    def best(self, g: float, denial: float, fair: float, useful: int, credits: int, stay: float, after) -> tuple[float, int]:
         """The best bid's value and amount for one lot. ``after(b)`` is what the
         later lots are worth after winning this one at ``b``; ``stay`` after
         not winning it."""
@@ -390,7 +417,9 @@ class AuctionPlan:
         stay = self.value(j + 1, credits, empties)
         total = self.idle_weight * stay
         nxt = j + 1
+        fade = DENIAL_FADE**j
         for weight, i, g_empty, g_full, denial, useful in self.groups:
+            denial *= fade
             has_empty = i >= 0 and empties[i] > 0
             g = g_empty if has_empty else g_full
             if g <= 0 and denial <= 0:
@@ -405,9 +434,9 @@ class AuctionPlan:
 
 def future_parts(
     unseen: list[dict], my_stats, my_slots, my_owned, opp_stats, opp_slots, opp_owned, cap
-) -> list[tuple[str, float, float, float, bool]]:
+) -> list[tuple[str, float, float, float, int]]:
     """(slot, gain if a slot of its type is empty, gain if not, denial value,
-    useful to the opponent) for each part that could still come up."""
+    how much the opponent wants it) for each part that could still come up."""
     empties = empty_slots(my_stats, my_slots, my_owned, cap)
     rows = []
     for part in unseen:
@@ -427,9 +456,10 @@ def future_parts(
     for part, (slot, g_empty, g_full) in zip(unseen, rows):
         if opp_stats is not None and opp_slots:
             opp_gain = build_gain(opp_stats, opp_slots, opp_owned, part, cap)
-            useful = opp_gain > 0
+            useful = want(opp_gain)
         else:
-            opp_gain, useful = 0.0, (not opp_slots) or part["slot"] in opp_slots
+            fits = (not opp_slots) or part["slot"] in opp_slots
+            opp_gain, useful = 0.0, max(1, want(part_rating_alone(part))) if fits else 0
         out.append((slot, g_empty, g_full, DENIAL_WEIGHT * opp_gain, useful))
     return out
 
@@ -458,9 +488,9 @@ def plan_bid(
     g = build_gain(my_stats, my_slots, my_owned, lot, cap)
     if opp_stats is not None and opp_slots:
         opp_gain = build_gain(opp_stats, opp_slots, opp_owned, lot, cap)
-        useful = opp_gain > 0
+        useful = want(opp_gain)
     else:
-        opp_gain, useful = 0.0, (not opp_slots) or lot.get("slot") in opp_slots
+        opp_gain, useful = 0.0, int((not opp_slots) or lot.get("slot") in opp_slots)
     slot = lot.get("slot")
     filled = e0
     if slot in types and empties[slot] > 0 and g > 0:

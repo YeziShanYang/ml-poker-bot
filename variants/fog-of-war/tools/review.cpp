@@ -6,7 +6,8 @@
 //   review <side: white|black> <ms per move> <seed> <settings: model file or -> < moves
 // Input: one game a line, moves in UCI. For each of our turns: the move played, what it cost with
 // full information (log-odds, depth 6), the weight the belief gave the true position, the risk it
-// saw to our king and whether the king could be taken, and the engine's own choice now.
+// saw to our king and whether the king could be taken, the same for an unseen attack on our queen,
+// and the engine's own choice now.
 #include <iostream>
 #include <sstream>
 
@@ -36,8 +37,13 @@ int main(int argc, char** argv) {
                 View v;
                 v.of(p, us);
                 Decision d = pl.turn(v, now_ms() + ms);
-                double w = 0;
-                for (const Particle& x : pl.belief.at) if (x.p.hash() == p.hash()) w = double(x.w);
+                double w = 0, hit = 0;  // hit: the belief's chance that something unseen attacks our queen
+                u64 queens = p.pieces(us, QUEEN);
+                auto attacked = [&](const Pos& q) { for (u64 b = queens; b;) if (q.attackers(us ^ 1, pop(b), q.occ()) & ~v.seen) return true; return false; };
+                for (const Particle& x : pl.belief.at) {
+                    if (x.p.hash() == p.hash()) w = double(x.w);
+                    if (attacked(x.p)) hit += double(x.w);
+                }
                 auto score = [&](Move x) {
                     Pos q = p;
                     if (p.captured(x) == KING) return WIN;
@@ -58,8 +64,8 @@ int main(int argc, char** argv) {
                 held += w > 0;
                 Pos q = p;
                 q.make(m);
-                printf("%3d %-6s true %+6.2f cost %5.2f  belief %6zu truth %.4f  risk %.3f%s  now %s cost %.2f p=%.2f%s best %s%s\n", ply / 2 + 1, s.c_str(), got / 1000.0, cost,
-                       pl.belief.at.size(), w, double(d.risk), p.captured(m) != KING && q.can_take_king(us ^ 1) ? " KING HANGS" : "", uci(d.move).c_str(),
+                printf("%3d %-6s true %+6.2f cost %5.2f  belief %6zu truth %.4f  risk %.3f%s  queen %.2f%s  now %s cost %.2f p=%.2f%s best %s%s\n", ply / 2 + 1, s.c_str(), got / 1000.0, cost,
+                       pl.belief.at.size(), w, double(d.risk), p.captured(m) != KING && q.can_take_king(us ^ 1) ? " KING HANGS" : "", hit, attacked(p) ? " ATTACKED" : "", uci(d.move).c_str(),
                        std::min(best - alt, 9999) / 1000.0, double(d.score), d.book ? " book" : "", uci(top).c_str(), cost > 0.8 ? "  <<<" : "");
                 if (p.captured(m) == KING) break;
                 pl.played(m);

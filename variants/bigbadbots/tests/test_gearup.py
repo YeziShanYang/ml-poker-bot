@@ -79,6 +79,16 @@ def test_bid_undercuts_a_known_low_bidder():
     assert 15 <= bid <= 60, bid
 
 
+def test_a_lot_the_opponent_wants_more_takes_a_higher_bid_to_win():
+    model = gearup.BidModel()
+    chances = [model.win_probability(240, 100.0, k, opp_credits=600) for k in range(4)]
+    assert chances == sorted(chances, reverse=True)
+    assert [gearup.want(g) for g in (0.0, 0.3, 3.0, 6.5)] == [0, 1, 2, 3]
+    # A high bid on a part it half wanted means still more on one it really wants.
+    model.observe(3.0, 1)
+    assert model.win_probability(300, 100.0, 3) < model.win_probability(300, 100.0, 1)
+
+
 def test_no_bid_without_value():
     assert gearup.choose_bid(0.0, 600, 600, 100.0, True, gearup.BidModel()) == 0
 

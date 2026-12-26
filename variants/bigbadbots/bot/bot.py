@@ -32,7 +32,7 @@ from b3 import gearup
 from b3.fight import FightBrain
 from b3.tables import ATTRIBUTES, Tables
 
-BOT_VERSION = "b3-v3"
+BOT_VERSION = "b3-v4"
 
 
 class B3Bot(BigBadBotsBot):
@@ -150,7 +150,7 @@ class B3Bot(BigBadBotsBot):
         price = future_value / credits
         reservation = value / price
         fair_share_opp = max(0.0, opp.credits / lots_left)
-        amount = gearup.choose_bid(reservation, credits, int(opp.credits), fair_share_opp, opp_gain > 0, self.bids)
+        amount = gearup.choose_bid(reservation, credits, int(opp.credits), fair_share_opp, gearup.want(opp_gain), self.bids)
         return Action.bid(int(max(0, min(cap_bid, amount))))
 
     def _unseen_parts(self, state: AuctionState) -> list[dict]:
@@ -183,14 +183,14 @@ class B3Bot(BigBadBotsBot):
             lots_left = max(1, state.lots_total - i)
             fair = opp_credits / lots_left if opp_credits > 0 else 0.0
             part = known.get(h.part) or self.tables.part(h.part)
-            # Useful: it would have improved the opponent's build at the time
-            # (the same test the bid uses), not just matched a slot type.
+            # Useful: how much it would have improved the opponent's build at the
+            # time (the same test the bid uses), not just matched a slot type.
             if part is None or not opp_slots:
                 useful = True
             elif opp_stats is None:
                 useful = part["slot"] in opp_slots
             else:
-                useful = gearup.build_gain(opp_stats, opp_slots, owned, part, cap) > 0
+                useful = gearup.want(gearup.build_gain(opp_stats, opp_slots, owned, part, cap))
             if fair > 0:
                 self.bids.observe(h.opp_bid / fair, useful)
             if h.winner == "opp":

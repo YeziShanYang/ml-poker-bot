@@ -107,13 +107,52 @@ decisions only to beat it won 56.6%, so there is some room to exploit it, but no
 In the image at one CPU, without network and with a read-only disk, three full matches ran without an error or a decision over 250 ms.
 The slowest answer was 76 ms (gear-up); the median fight answer was 0.05 ms.
 
+## Version 4: bidding (26 December 2026)
+
+v3's first two matches on the platform: it beat Entropy_V4-13 2-0 and lost to Talos 0-2. Replaying both through v3
+gives the recorded input on every tick (1,513 of 1,513), so the uploaded bot runs as built.
+
+**Why it lost to Talos.** The second lot was `spring` (speed +25). v3 bid 449 of its 696 credits, Talos bid all of its
+660, and v3 ended with 695 unspent. The builds were then 22.0 against 23.7 by v3's own rating, about a 15% chance a
+round between equal fighters. With `spring` they would have been about 29 against 17.
+
+**The cause.** v3's model of the opponent's bids had one row for every part the opponent could use. Recorded bots bid far
+more on parts that help them a lot. On half of 534 matches, which the new numbers never saw:
+
+| What the part adds to the opponent's rating | v3 said our bid would win | It won | v4 says |
+|---|---|---|---|
+| 0 to 2 | 61.6% | 65.8% | 63.3% |
+| 2 to 4 | 61.3% | 53.2% | 56.5% |
+| over 4 | 61.8% | 45.6% | 45.6% |
+
+**Changes.** The bid model has a row for each of these kinds of part, and the planner counts later parts as worth less to
+the opponent (0.85 per lot), because its slots fill up.
+
+| v4 against v3 | result |
+|---|---|
+| recorded gear-ups, matches not used for fitting | rated round chance +0.4 ± 0.7 points (552); against strong bots +1.3 ± 1.2 (151) |
+| all recorded gear-ups | +0.7 ± 0.4 points (1068) |
+| full matches in the arena, two sets of new seeds | 53.4% of 860 (50.0 to 56.7) |
+
+The gain is small. Replaying the Talos auction, v4 bids 661 on `spring`, one more credit than Talos has, and wins it. That is
+the match the change was made for, so it shows the leak is closed, not how often that will matter. A bidder that knew every bid in advance would reach 91% rated round chance where v3 has 82%.
+
+Tried and left out: bidding for the chance of winning instead of the average rating (no difference), and valuing all later
+lots at 70% (+3.4 ± 1.6 points against strong bots on the half used to choose it, +0.5 ± 1.5 on the other).
+
 ## Limits
 
-- Nothing here has been played on the platform. The copies are weaker than the bots they copy: the copy of v2 loses to v3 as the
+- Two matches have been played on the platform, both with v3. The copies are weaker than the bots they copy: the copy of v2 loses to v3 as the
   real v2 does, but the copies of Talos and sawit-bot rest on 26 and 33 rounds.
 - The policy knows only rule set 1.3. Its damage, frames and reaches are built in. After a rule change, refit
   `b3/engine.py` and `train/sim.h`, then train again.
 - If the policy library cannot load, or fails, the bot plays v2's search for the rest of the match and logs `B3ERR`.
+
+## What to try next
+
+1. Review the new platform matches first, above all lost rounds with an even build.
+2. Fight practice from a worse build: most of the training was on builds within 2.5 log-odds of each other.
+3. Refit the bid model when a few hundred more matches are in, and check whether strong bots answer our bids.
 
 ## Running it again
 

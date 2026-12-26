@@ -421,8 +421,24 @@ with the ladder's White set-up had only three different first five moves. In a l
 - All matches are between this project's own versions. The ladder will show smaller gains.
 - The factor of four was read off the same 47 games it is meant to help with, though self-play shows the same gap.
 
+### Ladder games of 26 December
+
+Two games against NightLantern, a draw and a loss, and 32 games between other bots. The moves match this version better
+than the second, so it was probably the one playing.
+
+- **The draw** (White, threefold): a rook ending a pawn down. No large mistake.
+- **The loss** (Black): 14...g5 gave a pawn (0.6 off by the review), then 20...exd5 missed 20.Nc4, which attacked the queen
+  unseen. The belief gave an attack on the queen 3%. Everything after that was lost.
+- **No fault in general:** over the 34 new games, where the belief gave an unseen attack on one of our pieces 5%, there was
+  one 5–10% of the time. `tools/habits.cpp score` and `tools/review.cpp` now report this.
+- **Captures are still too hopeful** on these new games: 24% where the belief says 6%, 43% where it says 18%. The factor of four
+  stays.
+- **Refit with the new games**, without the 1.35 sharpening: surprise at the hidden squares 8.78 against 8.89 with it (three
+  folds, 79 games), but 51.5% ± 2.9 over 260 games against this version. Not a gain, so the bot is unchanged.
+
 ### What to try next
 
-1. Upload, play, and review the new losses with `tools/review.cpp`.
+1. Review each new loss with `tools/review.cpp`; refit without the sharpening once a few hundred ladder games are in.
+   One idea from the last loss: weigh what an unseen attack would cost, not only its chance, for the queen as for the king.
 2. Collect far more self-play, then try a neural evaluation again.
 3. Replace averaging over positions with a small game solver, as Crimson Fog did (67% against its own averaging bot).

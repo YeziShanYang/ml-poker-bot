@@ -19,7 +19,7 @@ reproduces 1083 of 1107 rounds on every row, and 1101 of the round winners.
 Version 3 fights with a policy trained in that engine: a small network that plays each tick, taught
 by self-play and by matches against copies of the recorded bots. Its gear-up buys what wins rounds
 for that policy, which is mostly speed. [RESEARCH.md](RESEARCH.md) has the findings from the replays,
-the training and the results. Version 2, which searched each exchange at play time, is kept in
+the training and the results. Version 4 bids better for the parts opponents want most. Version 2, which searched each exchange at play time, is kept in
 `field/b3v2/` as an opponent, and its search is the fallback if the policy cannot run.
 
 ## Layout
@@ -217,7 +217,7 @@ The field:
   lose to `zoner`, so they are weaker than the bots they copy. Build the profiles with
   `tools/clone_profile.py <name>` after crawling replays with `tools/fetch_replays.py`.
 
-Results of v3 are in [RESEARCH.md](RESEARCH.md).
+Results of v3 and v4 are in [RESEARCH.md](RESEARCH.md).
 
 Results from before the arena showed the next row are not comparable, because both sides then
 read the fight a row late.
@@ -252,9 +252,9 @@ on an Apple-silicon machine the build needs `buildx` with `--platform` (the lega
 fails partway through a cross-platform build):
 
 ```sh
-docker buildx build --platform linux/amd64 --provenance=false --sbom=false -t b3-bot:v3 --load .
-docker run --rm --platform linux/amd64 --entrypoint id b3-bot:v3   # must not print uid=0
-docker save b3-bot:v3 | gzip > b3-bot-v3.tar.gz  # upload this on chipzen.ai as a Big Bad Bots bot
+docker buildx build --platform linux/amd64 --provenance=false --sbom=false -t b3-bot:v4 --load .
+docker run --rm --platform linux/amd64 --entrypoint id b3-bot:v4   # must not print uid=0
+docker save b3-bot:v4 | gzip > b3-bot-v4.tar.gz  # upload this on chipzen.ai as a Big Bad Bots bot
 ```
 
 ## Open questions
@@ -262,7 +262,7 @@ docker save b3-bot:v3 | gzip > b3-bot-v3.tar.gz  # upload this on chipzen.ai as 
 - The engine constants are fitted to 1.3, and the policy is trained on them. A new rule set needs a refit from its replays
   (`tools/fetch_replays.py`, then the checks in `sim/fidelity.py`), and the bot logs the
   rule set it was given in `B3CFG`.
-- v3 has not played on the platform yet. Fetch its replays once it has, and look first at rounds it lost.
+- v3 has played two matches on the platform (one won, one lost to Talos). v4 changes only the bidding.
 - The copies of recorded bots are weaker than the bots they copy, so win rates against them overstate
   the edge.
 
