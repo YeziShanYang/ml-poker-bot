@@ -140,6 +140,35 @@ the match the change was made for, so it shows the leak is closed, not how often
 Tried and left out: bidding for the chance of winning instead of the average rating (no difference), and valuing all later
 lots at 70% (+3.4 ± 1.6 points against strong bots on the half used to choose it, +0.5 ± 1.5 on the other).
 
+## Version 5: failures
+
+v5 plays exactly as v4 when nothing goes wrong: the same bids in 552 recorded gear-ups and the same input on all 1,513 ticks of the
+two platform matches. It changes what happens otherwise.
+
+**On the platform so far.** The replays record how long each answer took. Over 1,513 ticks ours took 2 ms in the median and 31 ms at
+most, of the 250 ms allowed, with no missed tick and no illegal answer. Engine 1.4.0, new on 26 December, changes nothing we use:
+the fitted engine reproduces all 36 of its recorded rounds on every row.
+
+**Found and fixed.** `tests/test_faults.py` sends damaged and unfamiliar messages; 14 of its first 25 cases fail on v4.
+
+| Problem in v4 | Now |
+|---|---|
+| One value the policy did not know (a new special, a missing attribute) or one bad tick turned it off for the match, and v2's search played on | It plays on, treating a new special as used up; it is turned off after five failures in a row |
+| The habit tracker and engine state ran unguarded before the policy: an error there meant `idle` on every tick | Each layer is guarded by itself, with a plain rule-based answer behind them all |
+| No time limit on gear-up planning. At 5% of a core and a 1 s limit it missed the body choice, and the platform picks the first body | Planning stops at 40% of the limit, tries coarser steps, then a simple bid. Nothing missed at 3% of a core |
+| A missing clock or config field left the match half set up | Every field has a default |
+| Closing walls, which the protocol allows and rule set 1.3 does not use, would have been ignored | The policy sees the real room behind each fighter |
+| A process joining mid-match kept empty tables | It sets up from the `reconnected` message |
+
+**Looked at and fine.** The policy library runs the fault cases under the address and undefined-behaviour sanitizers without a report, and is
+built for any x86-64 CPU. In 240 further arena matches there was no error line, illegal answer or exception. Opponents that stand
+still, block, or act at random lose every match (28 each).
+
+**In our own tools.** The arena loaded two versions of the bot as one when both had a `b3` package, so v4 first scored exactly 50.0% against
+"v3" by playing itself. It now keeps them apart, and counts error lines in the log.
+
+**Not covered.** A message the SDK itself cannot parse never reaches the bot, and the platform's default is played.
+
 ## Limits
 
 - Two matches have been played on the platform, both with v3. The copies are weaker than the bots they copy: the copy of v2 loses to v3 as the

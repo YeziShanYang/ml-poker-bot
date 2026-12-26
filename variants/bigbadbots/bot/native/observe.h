@@ -35,7 +35,7 @@ struct Side {
   double x, hp, max_hp, st, max_st, range, rate, power, guard, regen, chip;
   int action, phase, left, used, last, rep, charges, buff, speed, special, rec;
 };
-struct View { int tick; Side side[2]; };  // side[0] is the viewer
+struct View { int tick; Side side[2]; double left = 0, right = 12; };  // side[0] is the viewer; the walls
 
 struct Observer {
   static constexpr int N = 196;
@@ -118,7 +118,7 @@ struct Observer {
       put(s.hp / 200); put(s.hp / s.max_hp); put(s.st / 100); put(clip(s.st / 16, 0, 1)); put(clip(s.st / 40, 0, 1));
       put(s.used); hot(s.special - LANCE, 10);
       put(s.charges > 0); put(s.charges / 3.0); put(s.buff > 0); put(s.buff / 50.0);
-      double room = o.x > s.x ? s.x : 12.0 - s.x;
+      double room = o.x > s.x ? s.x - p.left : p.right - s.x;
       put(room / 6 - 1); put(clip(room / 1.5, 0, 1)); put(clip(room / (4 * s.rate + 1e-3), 0, 1));
       put(s.range - 1.6); put(s.rate * 3); put(s.power / 50 - 1); put(s.guard / 50 - .7); put(s.regen - 1);
       put(s.rec); put(s.chip * 10); put(s.speed / 22 - 2);

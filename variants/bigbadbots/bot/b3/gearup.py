@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import time
 from collections import Counter
 
 from .tables import ATTRIBUTES, Tables
@@ -58,6 +59,8 @@ CREDIT_STEP = 25
 GROUP_ROUND = 1
 # Choosing a body only ranks four plans, so it plans in coarser steps.
 BODY_CREDIT_STEP = 50
+# On a slow host the plan is made again in coarser steps, then given up.
+SLOW_STEPS = (100, 250)
 # The opponent's body cost when planning before it has chosen one.
 OPP_BODY_COST_GUESS = 450
 
@@ -241,16 +244,19 @@ def body_score(body, credits: int, lots: int, tables: Tables) -> float:
     return base + expected_parts * typical_part_rating(tables, list(body.slots))
 
 
-def choose_body(offer, credits: int, lots: int, tables: Tables) -> str:
-    """The body whose stats plus planned auction are rated highest."""
-    if tables.parts:
-        scored = []
-        for b in offer:
+def choose_body(offer, credits: int, lots: int, tables: Tables, until: float = math.inf) -> str:
+    """The body whose stats plus planned auction are rated highest. Past
+    ``until`` the parts are valued by a rough count instead of a plan."""
+    scored = []
+    try:
+        for b in offer if tables.parts else ():
             if b.cost > credits:
                 scored.append((-math.inf, b.id))
                 continue
-            scored.append((bare_body_rating(b) + planned_body_value(b, credits, lots, tables), b.id))
-    else:
+            scored.append((bare_body_rating(b) + planned_body_value(b, credits, lots, tables, until=until), b.id))
+    except PlanLate:
+        scored = []
+    if not scored:
         scored = [(body_score(b, credits, lots, tables), b.id) for b in offer]
     affordable = [s for s in scored if s[0] > -math.inf]
     if not affordable:
@@ -334,6 +340,10 @@ def empty_slots(stats: dict[str, float], slots: list[str], owned: list[dict], ca
     return dict(empties)
 
 
+class PlanLate(Exception):
+    """The auction plan ran past its time."""
+
+
 class AuctionPlan:
     """What the lots still to come are worth to me, given my credits and which
     of my slots are still empty.
@@ -352,7 +362,9 @@ class AuctionPlan:
         model: "BidModel",
         types: list[str],
         step: int = 0,
+        until: float = math.inf,
     ):
+        self.until = until  # on time.perf_counter()
         self.step = step or CREDIT_STEP
         # future: (slot type, gain into an empty slot, gain when that type is
         # full, denial value, how much the opponent wants it) per unseen part. Parts
@@ -413,6 +425,8 @@ class AuctionPlan:
         hit = self.memo.get(key)
         if hit is not None:
             return hit
+        if time.perf_counter() > self.until:
+            raise PlanLate
         fair = self.opp_credits / max(1, self.lots - j)
         stay = self.value(j + 1, credits, empties)
         total = self.idle_weight * stay
@@ -478,13 +492,16 @@ def plan_bid(
     opp_owned: list[dict],
     model: "BidModel",
     cap,
+    step: int = 0,
+    until: float = math.inf,
 ) -> int:
-    """The bid on ``lot`` (one of ``lots_left``, this one included)."""
+    """The bid on ``lot`` (one of ``lots_left``, this one included). Raises
+    ``PlanLate`` at ``until``."""
     empties = empty_slots(my_stats, my_slots, my_owned, cap)
     types = sorted(empties)
     e0 = tuple(empties[t] for t in types)
     future = future_parts(unseen, my_stats, my_slots, my_owned, opp_stats, opp_slots, opp_owned, cap)
-    plan = AuctionPlan(future, lots_left - 1, opp_credits, model, types)
+    plan = AuctionPlan(future, lots_left - 1, opp_credits, model, types, step, until)
     g = build_gain(my_stats, my_slots, my_owned, lot, cap)
     if opp_stats is not None and opp_slots:
         opp_gain = build_gain(opp_stats, opp_slots, opp_owned, lot, cap)
@@ -502,7 +519,23 @@ def plan_bid(
     return int(bid)
 
 
-def planned_body_value(body, credits: int, lots: int, tables: Tables, model: "BidModel | None" = None) -> float:
+def timed_bid(budget: float, *args) -> int:
+    """``plan_bid`` within ``budget`` seconds: in ever coarser steps while the
+    clock runs out, each try with half of what is left. Raises ``PlanLate``
+    when the coarsest is late too."""
+    end = time.perf_counter() + budget
+    for step in (0, *SLOW_STEPS):
+        now = time.perf_counter()
+        try:
+            return plan_bid(*args, step=step, until=now + (end - now) / 2)
+        except PlanLate:
+            continue
+    raise PlanLate
+
+
+def planned_body_value(
+    body, credits: int, lots: int, tables: Tables, model: "BidModel | None" = None, until: float = math.inf
+) -> float:
     """What the auction is worth to a body bought now: its parts' expected
     gain from ``lots`` lots with the credits left after it."""
     left = credits - body.cost
@@ -515,5 +548,5 @@ def planned_body_value(body, credits: int, lots: int, tables: Tables, model: "Bi
     types = sorted(empties)
     future = future_parts(parts, stats, slots, [], None, [], [], tables.attr_range)
     budget = float(tables.raw.get("gearup", {}).get("budget", 1000))
-    plan = AuctionPlan(future, lots, budget - OPP_BODY_COST_GUESS, model or BidModel(), types, step=BODY_CREDIT_STEP)
+    plan = AuctionPlan(future, lots, budget - OPP_BODY_COST_GUESS, model or BidModel(), types, BODY_CREDIT_STEP, until)
     return plan.value(0, left, tuple(empties[t] for t in types))

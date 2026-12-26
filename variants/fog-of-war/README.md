@@ -90,8 +90,9 @@ chipzen-sdk validate bot --game fogofwar
 - The first version played four tournament games on Chipzen as Fafnir-Haze: two wins against BaccaratMist, two losses to
   allonzobowl_FoW.
 - The second scored about 60% against the first, and the third scores 64.1% ± 2.2 against the second (400 games from varied
-  starts). **Neither has been played on Chipzen yet.** All these matches are between this project's own versions.
-- The third version's image passes the SDK's finished-package check and played three full games on Chipzen's
+  starts). The third probably played two games on 26 December: a draw and a loss to NightLantern. All these matches are between this project's own versions.
+- The fourth version plays like the third and recovers better when its engine fails.
+- The fourth version's image passes the SDK's finished-package check and played three full games on Chipzen's
   clock with 1 CPU, 2 GB, no network and a read-only disk, without engine failures. It passes `chipzen-sdk validate`.
 
 The full results, the openings tested and the limits are in [RESEARCH.md](RESEARCH.md#8-third-version).

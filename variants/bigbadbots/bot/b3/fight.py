@@ -4,7 +4,8 @@
 
 The trained policy (``policy.py``) answers when it is there. The rest of this
 module is the search it replaced, which plays when the policy cannot be
-loaded or fails.
+loaded or fails. If the search fails too, ``plain`` answers from the view
+alone. Each layer is guarded by itself, so ``decide`` never raises.
 
 Each tick the bot rebuilds the fight as an engine state (``search.World``)
 and scores its answers by simulating the exchange each one starts
@@ -48,6 +49,23 @@ CACHE_SIZE = 4000
 # search. Decisions take under 60 ms on one laptop core; the guard is for a
 # slower or shared host.
 TIME_SHARE = 0.4
+# The policy is given up for the match after this many failures in a row.
+POLICY_FAILURES = 5
+# Error lines printed per match.
+ERROR_LINES = 12
+
+
+def plain(s, rng: random.Random) -> str:
+    """An answer from the view alone, for when everything else has failed:
+    walk in, strike when in reach, and block some of the strikes."""
+    if s.me.phase is not None:
+        return "idle"
+    if s.distance > 0.98 * s.me.strike_range:
+        return "move_in"
+    if s.opp.action == "attack" and rng.random() < 0.5:
+        return "block"
+    moves = [m for m, cost in (("punch_high", 5), ("kick_low", 8), ("kick_low", 8), ("throw", 10)) if s.me.stamina >= cost]
+    return rng.choice(moves) if moves else "move_out"
 
 
 class FightBrain:
@@ -74,34 +92,62 @@ class FightBrain:
         self.prev = None
         self.counter = None
         self.policy = policy.load() if use_policy else None
+        self.policy_failures = 0
+        self.errors: dict[str, int] = {}
+        if use_policy and self.policy is None:
+            self._error("policy", "not loaded")
+
+    def _error(self, layer: str, what) -> None:
+        """Count a failure of ``layer`` and print the first few of the match."""
+        self.errors[layer] = self.errors.get(layer, 0) + 1
+        if sum(self.errors.values()) <= ERROR_LINES:
+            print(f"B3ERR {layer}: {what!r}")
 
     # ------------------------------------------------------------------
     def decide(self, s) -> str:
         self.started = time.perf_counter()
-        self.track.observe(s)
-        self._sync_world(s)
+        try:
+            self.track.observe(s)
+        except Exception as exc:  # habits and damage totals: the policy keeps its own
+            self._error("tracker", exc)
+            self.track.prev = s
+        try:
+            self._sync_world(s)
+        except Exception as exc:  # the engine state only the search needs
+            self._error("world", exc)
         action = self._ask_policy(s) if self.policy is not None else None
         if action is None:
-            action = self._decide(s)
-        self._note_choice(s, action)
+            try:
+                action = self._decide(s)
+            except Exception as exc:
+                self._error("search", exc)
+                action = plain(s, self.rng)
+        try:
+            self._note_choice(s, action)
+        except Exception as exc:
+            self._error("note", exc)
         self.last_choice = action
         self.prev = s
         return action
 
     def _ask_policy(self, s) -> str | None:
-        """The trained policy's answer, or None to search instead. An error
-        turns the policy off for the rest of the match."""
+        """The trained policy's answer, or None to search instead for this
+        tick. Several errors in a row turn the policy off for the match."""
         try:
             mix = self.policy.view(s, (self.my_effects, self.opp_effects))
             if mix is None:
                 self.stats["busy"] += 1
+                self.policy_failures = 0
                 return "idle"
             action = policy.INPUTS[_sample(mix, self.rng)]
             self.policy.sent(action)
         except Exception as exc:  # the fight must go on
-            print(f"B3ERR policy off: {exc!r}")
-            self.policy = None
+            self._error("policy", exc)
+            self.policy_failures += 1
+            if self.policy_failures >= POLICY_FAILURES:
+                self.policy = None
             return None
+        self.policy_failures = 0
         self.stats["policy"] += 1
         return action
 

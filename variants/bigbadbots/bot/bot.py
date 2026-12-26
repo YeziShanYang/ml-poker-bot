@@ -10,10 +10,15 @@ bids, and the fitting is searched exhaustively.
 Fight (``b3.fight``): a trained policy (``b3.policy``) answers every tick; the
 search it replaced plays if the policy cannot run.
 
+Failures. A missed or refused answer costs more than a poor one: the platform
+plays a bid of 0, the first body on offer, or idle. So each call has a plainer
+answer behind it (``_plain_answer``), and planning stops in time to give one.
+
 Logging. The full rule set reaches a bot only in ``match_start``, so the bot
 prints it once (``B3CFG``), and prints what it measured at the end
 (``B3END``): startup lengths, damage per listed point, the opponent's habits
-and the round scores. Both lines go to the per-match log on the platform.
+and the round scores. Anything that failed prints a ``B3ERR`` line. All go to
+the per-match log on the platform.
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 import zlib
 
 from chipzen import Action, BigBadBotsBot
@@ -29,10 +35,12 @@ from chipzen.bigbadbots import AuctionState, BodyShopState, FightState, FittingS
 from chipzen.client import run_bot
 
 from b3 import gearup
-from b3.fight import FightBrain
+from b3.fight import FightBrain, plain
 from b3.tables import ATTRIBUTES, Tables
 
-BOT_VERSION = "b3-v4"
+BOT_VERSION = "b3-v5"
+# The share of a gear-up call's time limit that planning may take.
+PLAN_SHARE = 0.4
 
 
 class B3Bot(BigBadBotsBot):
@@ -44,53 +52,120 @@ class B3Bot(BigBadBotsBot):
         self.window_ms = 250
         self.match_id = ""
         self.logged_end = False
+        self._offer: dict = {}
+        self._seen_lots: dict = {}
 
     # ------------------------------------------------------------------
     def on_match_start(self, match_info: dict) -> None:
-        super().on_match_start(match_info)
-        config = match_info.get("game_config") or {}
-        clock = config.get("response_clock") or {}
-        self.window_ms = int(clock.get("deadline_ms", 250))
-        self.match_id = str(match_info.get("match_id", ""))
-        self.tables = Tables(config.get("rule_set") or {})
+        try:
+            super().on_match_start(match_info)
+        except Exception as exc:  # the SDK's typed view of the rules, which the bot does not use
+            self.rules = None
+            _error("game_config", exc)
+        self._begin(match_info)
+        try:
+            log = {
+                "version": BOT_VERSION, "policy": self.brain.policy is not None,
+                "turn_timeout_ms": match_info.get("turn_timeout_ms"), "game_config": match_info.get("game_config"),
+            }
+            print("B3CFG " + json.dumps(log, separators=(",", ":")))
+        except Exception:
+            pass
+
+    def _begin(self, message: dict) -> None:
+        """Fresh state for a match, whatever is missing from ``message``."""
+        config = message.get("game_config")
+        config = config if isinstance(config, dict) else {}
+        clock = config.get("response_clock")
+        window = clock.get("deadline_ms") if isinstance(clock, dict) else None
+        usable = isinstance(window, (int, float)) and not isinstance(window, bool) and window > 0
+        self.window_ms = int(window) if usable else 250
+        self.match_id = str(message.get("match_id", ""))
+        rules = config.get("rule_set")
+        try:
+            self.tables = Tables(rules if isinstance(rules, dict) else {})
+        except Exception as exc:
+            _error("rule_set", exc)
+            self.tables = Tables({})
         seed = zlib.crc32(self.match_id.encode("utf-8"))
         self.brain = FightBrain(self.tables, seed=seed, deadline_ms=self.window_ms)
         self.bids = gearup.BidModel()
         self.logged_end = False
-        try:
-            print("B3CFG " + json.dumps({"version": BOT_VERSION, "game_config": config}, separators=(",", ":")))
-        except (TypeError, ValueError):
-            pass
+        self._offer, self._seen_lots = {}, {}
 
     def on_reconnected(self, message: dict) -> None:
-        super().on_reconnected(message)
-        if "game_config" in message:
-            self.tables = Tables((message.get("game_config") or {}).get("rule_set") or {})
-            self.brain.t = self.tables
+        try:
+            super().on_reconnected(message)
+        except Exception as exc:
+            self.rules = None
+            _error("game_config", exc)
+        # A process that already follows this match goes on with what it knows.
+        same = str(message.get("match_id", self.match_id)) == self.match_id and self.tables.complete
+        if "game_config" in message and not same:
+            self._begin(message)
 
     def on_match_end(self, results: dict) -> None:
         if self.logged_end:
             return
         self.logged_end = True
         try:
-            summary = {"version": BOT_VERSION, "fight": self.brain.track.summary(), "cases": self.brain.stats, "late": self.brain.stats_late}
+            summary = {
+                "version": BOT_VERSION, "fight": self.brain.track.summary(), "cases": self.brain.stats,
+                "late": self.brain.stats_late, "errors": self.brain.errors,
+            }
             print("B3END " + json.dumps(summary, separators=(",", ":")))
-        except (TypeError, ValueError):
+        except Exception:
             pass
+
+    # ------------------------------------------------------------------
+    def decide(self, state) -> Action:
+        try:
+            return super().decide(state)
+        except Exception as exc:
+            _error(str(getattr(state, "phase", None)), exc)
+            return self._plain_answer(state)
+
+    def _plain_answer(self, state) -> Action:
+        """A legal answer from the request alone, when the planned one failed."""
+        if isinstance(state, FightState):
+            return Action.act(plain(state, self.brain.rng))
+        if isinstance(state, AuctionState):
+            return Action.bid(self._plain_bid(state))
+        if isinstance(state, FittingState):
+            return super().fit(state)
+        able = [b for b in state.offer if b.cost <= state.me.credits] or list(state.offer)
+        return Action.choose_body(max(able, key=lambda b: (b.stats.get("speed", 0), b.id)).id)
+
+    def _plain_bid(self, state: AuctionState) -> int:
+        """A bit over a fair share of the credits for a part that fills an
+        empty slot; everything for the last such chance."""
+        credits = max(0, int(state.me.credits))
+        slots = self._stats_and_slots(state.me.body)[1]
+        slot = state.lot.slot
+        held = sum(1 for pid in state.me.owned if (self._seen_lots.get(pid) or self.tables.part(pid) or {}).get("slot") == slot)
+        if slots and list(slots).count(slot) <= held:
+            return 0
+        lots_left = max(1, state.lots_total - state.lot_index)
+        wanted = credits if lots_left == 1 else int(1.7 * credits / lots_left)
+        return max(0, min(credits, int(state.opp.credits) + 1, wanted))
+
+    def _plan_seconds(self, state) -> float:
+        return PLAN_SHARE * max(100, int(state.timeout_ms)) / 1000.0
 
     # ------------------------------------------------------------------
     # Gear-up
     def choose_body(self, state: BodyShopState) -> Action:
         lots = state.lots_total or self.tables.raw.get("gearup", {}).get("auction_lots", 6)
         self._offer = {b.id: b for b in state.offer}
-        return Action.choose_body(gearup.choose_body(state.offer, state.me.credits, int(lots), self.tables))
+        until = time.perf_counter() + self._plan_seconds(state)
+        return Action.choose_body(gearup.choose_body(state.offer, state.me.credits, int(lots), self.tables, until))
 
     def _stats_and_slots(self, body_id):
         """A body's base stats and slots: the rule set's body table, or my own
         offer from the body shop when the table is missing."""
         stats = self.tables.body_stats(body_id)
         slots = self.tables.body_slots(body_id)
-        offered = getattr(self, "_offer", {}).get(body_id or "")
+        offered = self._offer.get(body_id or "")
         if stats is None and offered is not None:
             stats = {k: float(v) for k, v in offered.stats.items()}
         if not slots and offered is not None:
@@ -118,14 +193,14 @@ class B3Bot(BigBadBotsBot):
         my_stats, my_slots = self._stats_and_slots(me.body)
         if not my_slots:
             my_slots = [lot["slot"]] if my_stats is None else my_slots
-        known = getattr(self, "_seen_lots", {})
+        known = self._seen_lots
         my_owned = self._parts(me.owned, known)
         opp_stats, opp_slots = self._stats_and_slots(opp.body)
         opp_owned = self._parts(opp.owned, known)
         unseen = self._unseen_parts(state)
         if my_stats is not None and my_slots and unseen:
-            amount = gearup.plan_bid(
-                lot, credits, int(opp.credits), lots_left, unseen,
+            amount = gearup.timed_bid(
+                self._plan_seconds(state), lot, credits, int(opp.credits), lots_left, unseen,
                 my_stats, my_slots, my_owned, opp_stats, opp_slots, opp_owned, self.bids, cap,
             )
             return Action.bid(int(max(0, min(credits, amount))))
@@ -167,15 +242,13 @@ class B3Bot(BigBadBotsBot):
         return out
 
     def _remember_lot(self, lot: dict) -> None:
-        if not hasattr(self, "_seen_lots"):
-            self._seen_lots = {}
         self._seen_lots[lot["id"]] = lot
 
     def _learn_bids(self, state: AuctionState) -> None:
         """Re-read the opponent's bids from ``history`` (it is the whole record)."""
         self.bids = gearup.BidModel()
         opp_credits = int(state.opp.credits) + sum(h.opp_bid for h in state.history if h.winner == "opp")
-        known = getattr(self, "_seen_lots", {})
+        known = self._seen_lots
         opp_stats, opp_slots = self._stats_and_slots(state.opp.body)
         owned: list[dict] = []
         cap = self.tables.attr_range
@@ -214,7 +287,7 @@ class B3Bot(BigBadBotsBot):
         stats, slots = self._stats_and_slots(state.opp.body)
         if stats is None or not slots:
             return None
-        known = getattr(self, "_seen_lots", {})
+        known = self._seen_lots
         won = [known.get(h.part) or self.tables.part(h.part) for h in state.history if h.winner == "opp"]
         return stats, list(slots), [p for p in won if p is not None]
 
@@ -223,7 +296,7 @@ class B3Bot(BigBadBotsBot):
         won that its body has a slot for (its fitting is hidden). The fight
         replaces this with the fitting its shown attributes reproduce."""
         _, slots = self._stats_and_slots(state.opp.body)
-        known = getattr(self, "_seen_lots", {})
+        known = self._seen_lots
         won = [known.get(h.part) or self.tables.part(h.part) for h in state.history if h.winner == "opp"]
         return _effects(p for p in won if p is not None and (not slots or p["slot"] in slots))
 
@@ -231,6 +304,13 @@ class B3Bot(BigBadBotsBot):
     # Fight
     def act(self, state: FightState) -> Action:
         return Action.act(self.brain.decide(state))
+
+
+def _error(where: str, exc: Exception) -> None:
+    try:
+        print(f"B3ERR {where}: {exc!r}")
+    except Exception:
+        pass
 
 
 def _effects(parts) -> dict[str, float]:

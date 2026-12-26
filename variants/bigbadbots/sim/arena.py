@@ -68,7 +68,8 @@ def summarise(a: str, b: str, games: list[tuple[dict, dict]]) -> dict:
             worst_ms = max(worst_ms, record["decide_ms_max"][seat_a])
             body = record["bodies"][seat_a]
             bodies[body] = bodies.get(body, 0) + 1
-            errors += record["errors"][seat_a]
+            # The bot catches its own errors and logs them; its log counts too.
+            errors += record["errors"][seat_a] + record["violations"][seat_a] + record["logs"][seat_a].count("B3ERR")
     lo, hi = wilson(wins, n)
     return {
         "a": a,
@@ -121,7 +122,7 @@ def main(argv=None) -> int:
             f"[{100 * lo:4.1f}, {100 * hi:4.1f}] {s['round_diff_per_game']:10.2f} {s['worst_decide_ms']:7.1f}  {top}"
         )
         if s["errors"]:
-            print(f"  {s['a']} raised or answered badly {s['errors']} times")
+            print(f"  {s['a']} logged errors or answered badly {s['errors']} times")
     if args.json:
         Path(args.json).write_text(json.dumps(summaries, indent=1))
     return 0

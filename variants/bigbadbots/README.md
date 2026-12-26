@@ -42,7 +42,7 @@ bot/
 train/              the engine in C++, imitation of recorded bots, self-play training, build ratings
 sim/                the arena: gear-up, masked views, matches, win rates, replay fidelity
 field/              arena opponents: SDK starters, baselines, b3 v1 and v2, copies of platform bots
-tools/              replay crawler, frame measurements, clone profiles, gear-up and live-decision replays,
+tools/              a match server for the finished image, replay crawler, frame measurements, clone profiles, gear-up and live-decision replays,
                     attribute values in self-play
 tests/              pytest suite
 data/               crawled replays (not tracked)
@@ -100,7 +100,8 @@ same file. Playing the mix as trained beat sharper versions of it.
 
 ### The search behind it (version 2)
 
-This plays only when the policy cannot be loaded or fails (`B3ERR` in the log).
+This plays only when the policy cannot be loaded or fails (`B3ERR` in the log). What stands behind it is in
+[RESEARCH.md](RESEARCH.md#version-5-failures).
 
 Each tick falls into one of four cases.
 
@@ -247,14 +248,21 @@ From the repository root, with the shared `.venv` (it has `chipzen-bot` 0.7.1):
 cd variants/bigbadbots/bot && ../../../.venv/bin/chipzen validate .
 ```
 
+`tools/table.py` plays whole matches against the finished image over a WebSocket, with the platform's clock and limits:
+
+```sh
+python tools/table.py b3-bot:v5 --seeds 1,2,3 --foe rusher
+python tools/table.py b3-bot:v5 --cpus 0.05 --turn-ms 1000     # a very slow host
+```
+
 Build and export the image for upload (from `variants/bigbadbots/bot`). Chipzen runs linux/amd64, so
 on an Apple-silicon machine the build needs `buildx` with `--platform` (the legacy builder
 fails partway through a cross-platform build):
 
 ```sh
-docker buildx build --platform linux/amd64 --provenance=false --sbom=false -t b3-bot:v4 --load .
-docker run --rm --platform linux/amd64 --entrypoint id b3-bot:v4   # must not print uid=0
-docker save b3-bot:v4 | gzip > b3-bot-v4.tar.gz  # upload this on chipzen.ai as a Big Bad Bots bot
+docker buildx build --platform linux/amd64 --provenance=false --sbom=false -t b3-bot:v5 --load .
+docker run --rm --platform linux/amd64 --entrypoint id b3-bot:v5   # must not print uid=0
+docker save b3-bot:v5 | gzip > b3-bot-v5.tar.gz  # upload this on chipzen.ai as a Big Bad Bots bot
 ```
 
 ## Open questions
@@ -262,7 +270,8 @@ docker save b3-bot:v4 | gzip > b3-bot-v4.tar.gz  # upload this on chipzen.ai as 
 - The engine constants are fitted to 1.3, and the policy is trained on them. A new rule set needs a refit from its replays
   (`tools/fetch_replays.py`, then the checks in `sim/fidelity.py`), and the bot logs the
   rule set it was given in `B3CFG`.
-- v3 has played two matches on the platform (one won, one lost to Talos). v4 changes only the bidding.
+- v3 has played two matches on the platform (one won, one lost to Talos). v4 changed only the bidding, v5 only what
+  happens when something goes wrong.
 - The copies of recorded bots are weaker than the bots they copy, so win rates against them overstate
   the edge.
 

@@ -436,6 +436,18 @@ than the second, so it was probably the one playing.
 - **Refit with the new games**, without the 1.35 sharpening: surprise at the hidden squares 8.78 against 8.89 with it (three
   folds, 79 games), but 51.5% ± 2.9 over 260 games against this version. Not a gain, so the bot is unchanged.
 
+### Fourth version: recovery
+
+The same play as the third version, with two faults fixed in `bot.py`. Neither has been seen on Chipzen.
+
+- After four engine failures in one game, the third version left the engine alone and played near-random fallback moves to the end.
+  Now a failed turn costs one move: the engine is restarted, rebuilds a belief from the view, and thinks for a shorter
+  time after late replies.
+- If the build for newer CPUs crashes, the plain build takes over instead of the same one being started again.
+
+The tests freeze and crash the engine to check both. The engine ran 12 games under the address and undefined-behaviour sanitizers
+without a report.
+
 ### What to try next
 
 1. Review each new loss with `tools/review.cpp`; refit without the sharpening once a few hundred ladder games are in.

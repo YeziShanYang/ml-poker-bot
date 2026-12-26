@@ -4,7 +4,7 @@
 // The fight policy as a small C library, called by b3/policy.py.
 #include "net.h"
 
-struct Policy { Net net; Observer obs; };
+struct Policy { Net net; Observer obs; double left = 0, right = 12; };
 
 extern "C" {
 void* b3_open(const char* weights) {
@@ -17,11 +17,14 @@ void b3_close(void* h) { delete static_cast<Policy*>(h); }
 int b3_inputs() { return Observer::N; }
 void b3_match(void* h) { static_cast<Policy*>(h)->obs.new_match(); }
 
+// Where the walls stand, for the views that follow. Only some rule sets move them.
+void b3_walls(void* h, double left, double right) { Policy& p = *static_cast<Policy*>(h); p.left = left; p.right = right; }
+
 // ``v``: the tick, then 22 numbers a side (mine first) in the order of
 // ``Side`` below. Fills ``probs`` and returns 1 when I am free to act.
 int b3_view(void* h, const double* v, float* probs, float* value) {
   Policy& p = *static_cast<Policy*>(h);
-  View w; w.tick = (int)v[0]; v++;
+  View w; w.tick = (int)v[0]; w.left = p.left; w.right = p.right; v++;
   for (Side& s : w.side) {
     s = Side{v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], (int)v[11], (int)v[12], (int)v[13],
              (int)v[14], (int)v[15], (int)v[16], (int)v[17], (int)v[18], (int)v[19], (int)v[20], (int)v[21]};

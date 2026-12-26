@@ -43,21 +43,35 @@ ALIASES = {
 _CLASSES: dict[str, type] = {}
 
 
+def _inside(module, folder: Path) -> bool:
+    file = getattr(module, "__file__", None)
+    return file is not None and folder in Path(file).resolve().parents
+
+
 def load_class(spec: str):
     spec = ALIASES.get(spec, spec)
     if spec in _CLASSES:
         return _CLASSES[spec]
     path, _, name = spec.rpartition(":")
     path = Path(path).resolve()
-    # A bot folder may import its own modules (bot.py imports b3), so its folder
-    # goes on the path.
-    if str(path.parent) not in sys.path:
-        sys.path.insert(0, str(path.parent))
+    # A bot folder may import its own modules (bot.py imports b3). Two folders
+    # can hold different versions under one name, so the names of this folder
+    # are cleared while it loads, and the other bot's put back after.
+    folder = str(path.parent)
+    own = {p.stem for p in path.parent.iterdir() if p.suffix in (".py", ".so") or (p / "__init__.py").exists()}
+    others = {k: m for k, m in sys.modules.items() if k.split(".")[0] in own and not _inside(m, path.parent)}
+    for k in others:
+        del sys.modules[k]
+    sys.path.insert(0, folder)
     module_name = f"arena_bot_{abs(hash(str(path)))}"
     module_spec = importlib.util.spec_from_file_location(module_name, path)
     module = importlib.util.module_from_spec(module_spec)
     sys.modules[module_name] = module
-    module_spec.loader.exec_module(module)
+    try:
+        module_spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(folder)
+        sys.modules.update(others)
     cls = getattr(module, name)
     _CLASSES[spec] = cls
     return cls

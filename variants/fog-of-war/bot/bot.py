@@ -30,20 +30,24 @@ NETWORK_MS = 150  # kept back from every turn for the network and the SDK's own 
 REPLY_MS = 60  # after its deadline, how long the engine may take to print a move
 MIN_THINK_MS = 40
 BANK_KEEP_MS = 8_000  # the bank is not spent below this
+MAX_FAILURES = 40  # engine failures in one game before it is left alone
+
+
+FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "engine")
+PLAIN_ENGINE = os.path.join(FOLDER, "engine")  # runs on any x86-64 CPU
 
 
 def engine_path():
     """The engine build for this CPU: the faster one where its instructions exist."""
-    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "engine")
     try:
         with open("/proc/cpuinfo") as f:
             flags = next((line for line in f if line.startswith("flags")), "").split()
     except OSError:
         flags = []
-    fast = os.path.join(folder, "engine-v3")
+    fast = os.path.join(FOLDER, "engine-v3")
     if {"avx2", "bmi1", "bmi2", "fma", "movbe", "abm"} <= set(flags) and os.path.exists(fast):
         return fast
-    return os.path.join(folder, "engine")
+    return PLAIN_ENGINE
 
 
 def think_ms(window_ms, bank_ms, ply):
@@ -77,6 +81,7 @@ class FogBot(FogOfWarBot):
         self.engine = None
         self.synced = False  # the engine has followed this game so far
         self.failures = 0
+        self.pace = 1.0  # share of the planned thinking time to use; lower after late replies
         self.expected = 0  # own moves the engine knows of
         self.sent = None  # the last of them
         self.launch()
@@ -98,9 +103,9 @@ class FogBot(FogOfWarBot):
         return True
 
     def begin(self, state):
-        """Set the engine up for this game. Only at our first move, when nothing is lost."""
+        """Set the engine up for this game."""
         if self.engine is None or not self.engine.alive:
-            if self.failures > 3 or not self.launch():
+            if not self.launch():
                 return False
         fen = getattr(state, "start_fen", None) or START
         self.expected, self.sent = 0, None
@@ -113,6 +118,7 @@ class FogBot(FogOfWarBot):
             if state.pieces.get(move[2:4], "").lower() == "k":
                 return move
         if not mine:
+            self.failures, self.pace = 0, 1.0
             self.synced = self.begin(state)
         in_step = self.synced and len(mine) == self.expected and (not mine or mine[-1] == self.sent)
         if not in_step or not self.engine.alive:
@@ -121,7 +127,7 @@ class FogBot(FogOfWarBot):
             return self.fallback_move(state)
 
         clock = state.clock
-        think = think_ms(clock.window_ms, clock.my_bank_ms, state.ply)
+        think = max(MIN_THINK_MS, self.pace * think_ms(clock.window_ms, clock.my_bank_ms, state.ply))
         end = started + think / 1000
         castling = state.castling or "-"
         ep = en_passant(state.legal_moves, state.pieces)
@@ -130,16 +136,26 @@ class FogBot(FogOfWarBot):
         words = line.split(None, 2) if line else []
         move = words[1] if len(words) > 1 else None
         if move not in state.legal_moves:
-            self.failures += 1
-            self.synced = False
-            log.warning("ply %s: engine gave %s, using the fallback", state.ply, move)
-            if line is None:  # late: a reply to this turn must not answer the next one
-                self.launch()
+            self.failed(line, state.ply, move)
             return self.fallback_move(state)
+        self.pace = min(1.0, self.pace * 1.05)
         self.engine.send(f"played {move}")
         self.expected, self.sent = len(mine) + 1, move
         log.info("ply %s %s %s", state.ply, move, words[2] if len(words) > 2 else "")
         return move
+
+    def failed(self, line, ply, move):
+        """After no usable reply: get the engine ready for the next turn."""
+        self.failures += 1
+        self.synced = False
+        alive = self.engine.alive
+        log.warning("ply %s: engine gave %s (%s), using the fallback", ply, move, "running" if alive else "stopped")
+        if not alive and os.path.basename(self.command[0]) == "engine-v3" and os.path.exists(PLAIN_ENGINE):
+            self.command = [PLAIN_ENGINE]  # in case it was this CPU
+        if alive and line is None:
+            self.pace = max(0.3, self.pace * 0.7)
+        if line is None:  # a late reply to this turn must not answer the next one
+            self.launch()
 
     @staticmethod
     def patience(clock):
@@ -148,7 +164,7 @@ class FogBot(FogOfWarBot):
 
     def resume(self, state, moves):
         """Pick up a game the engine did not follow. It rebuilds a rough belief from the view."""
-        if self.failures > 3 or not self.begin(state):
+        if self.failures > MAX_FAILURES or not self.begin(state):
             return False
         self.expected = moves
         return self.engine.send(f"resume {moves}")

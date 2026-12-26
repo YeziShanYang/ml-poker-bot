@@ -3,6 +3,7 @@
 """Whole games through bot.py, on a clock, with a referee that hides the board."""
 
 import random
+import signal
 import time
 from types import SimpleNamespace
 
@@ -74,6 +75,29 @@ def test_engine_killed_mid_game(player):
 
     play(player, chess.WHITE, 3, kill, plies=30)
     assert player.engine.alive and player.synced
+
+
+def test_engine_frozen_now_and_then(player):
+    """A stalled engine costs a move and some bank, never the game, and is used again after."""
+    def freeze(p, n):
+        if n in (2, 4, 6, 8, 10):
+            p.engine._proc.send_signal(signal.SIGSTOP)
+
+    play(player, chess.WHITE, 6, freeze, plies=40)
+    assert player.failures == 5
+    assert player.engine.alive and player.synced  # it still plays after more than a few failures
+
+
+def test_a_crashing_fast_build_is_swapped_for_the_plain_one(binary, tmp_path, monkeypatch):
+    fast = tmp_path / "engine-v3"
+    fast.write_text("#!/bin/sh\nread a; echo readyok; read b; echo newok; read c; kill -ILL $$\n")
+    fast.chmod(0o755)
+    monkeypatch.setattr(fog, "PLAIN_ENGINE", binary)
+    monkeypatch.setenv("FOG_ENGINE", str(fast))
+    p = fog.FogBot()
+    play(p, chess.WHITE, 7, plies=12)
+    assert p.command == [binary] and p.synced and p.failures == 1
+    p.engine.close(0.1)
 
 
 def test_move_replaced_by_the_sdk(player):
