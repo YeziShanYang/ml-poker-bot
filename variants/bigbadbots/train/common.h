@@ -4,7 +4,10 @@
 // Shared by the trainers: random builds, one seat of a match, back-propagation
 // and Adam.
 #pragma once
+#include <fstream>
 #include <functional>
+#include <sstream>
+#include <string>
 #include <thread>
 
 #include "../bot/native/net.h"
@@ -50,6 +53,13 @@ inline Build make_build(const Gear& g) {
   }
   for (int k = 0; k < 6; k++) b.attr[k] = std::min(100.0, std::max(0.0, a[k]));
   return b;
+}
+// "body:part,part," as builds.cpp prints it.
+inline Gear parse_gear(const std::string& s) {
+  Gear g; size_t c = s.find(':'); g.body = std::stoi(s.substr(0, c));
+  std::stringstream p(s.substr(c + 1)); std::string t;
+  while (std::getline(p, t, ',')) if (!t.empty()) g.part[g.n++] = std::stoi(t);
+  return g;
 }
 // Six distinct lots, each going to either seat or unsold, fitted if it fits.
 inline void random_gear(Rng& r, Gear g[2]) {

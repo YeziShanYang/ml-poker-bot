@@ -5,6 +5,10 @@
 // current network and itself, earlier snapshots of it, or copies of recorded
 // bots (train/imitate.cpp), on random builds. Usage:
 //   ppo OUT_DIR MINUTES [--init NET] [--lr X] [--ent X] [--dense X] [--foe NET]... [--threads N]
+// With --gears FILE half the matches use a pair of builds from FILE (two per
+// line, as in matchups.cpp), so that it practises the builds its own bidding
+// leads to, worse ones included.
+// With --behind P the --foe networks get the better build in that share of matches.
 // With --foe-share 1 it only plays the --foe networks: a test of how well a
 // player trained to beat one network can do.
 #include <chrono>
@@ -14,7 +18,7 @@
 struct Sample { float x[Observer::N]; bool ok[N_ACTIONS]; int a; float logp, adv, ret; };
 struct Step { int at; float value, reward; int tick; };
 
-struct Config { double gamma = 0.998, lambda = 0.95, dense = 0.5, ent = 0.01, lr = 3e-4; int threads = 4; double foes = 0.30; };
+struct Config { double gamma = 0.998, lambda = 0.95, dense = 0.5, ent = 0.01, lr = 3e-4; int threads = 4; double foes = 0.30; std::vector<std::array<Gear, 2>> gears; double gear_share = 0.5, behind = 0; };
 
 struct Worker {
   Rng r; std::vector<Sample> data; double rounds = 0, ticks = 0, foe_score[64] = {}, foe_n[64] = {}, draws = 0;
@@ -24,7 +28,10 @@ struct Worker {
     while (data.size() < want) match(me, old, foes, need, c);
   }
   void match(const Net& me, const std::vector<Net>& old, const std::vector<Net>& foes, const std::vector<double>& need, const Config& c) {
-    Gear g[2]; even_gear(r, g, uni(r) < 0.8 ? 2.5 : 100);
+    Gear g[2];
+    if (!c.gears.empty() && uni(r) < c.gear_share) {
+      auto& e = c.gears[r() % c.gears.size()]; int k = r() % 2; g[0] = e[k]; g[1] = e[1 - k];
+    } else even_gear(r, g, uni(r) < 0.8 ? 2.5 : 100);
     Sim s; Seat q[2]; s.f[0].init(make_build(g[0])); s.f[1].init(make_build(g[1]));
     q[0].obs.new_match(); q[1].obs.new_match();
     const Net* n[2] = {&me, &me}; bool learn[2] = {true, true}; double noise = 0; int foe = -1;
@@ -32,6 +39,7 @@ struct Worker {
     if (!foes.empty() && u < c.foes) {
       double t = 0; for (double v : need) t += v; double z = uni(r) * t; foe = 0;
       while (foe + 1 < (int)foes.size() && (z -= need[foe]) > 0) foe++;
+      if (uni(r) < c.behind) side = rate_gear(g[1]) > rate_gear(g[0]);
       n[side] = &foes[foe]; learn[side] = false;
     } else if (!old.empty() && u < c.foes + 0.25) {
       // Half recent snapshots, half any.
@@ -96,6 +104,15 @@ int main(int argc, char** argv) {
     else if (k == "--ent-end") ent_end = std::stod(v);
     else if (k == "--dense") c.dense = std::stod(v); else if (k == "--gamma") c.gamma = std::stod(v);
     else if (k == "--foe-share") c.foes = std::stod(v);
+    else if (k == "--behind") c.behind = std::stod(v);
+    else if (k == "--gear-share") c.gear_share = std::stod(v);
+    else if (k == "--gears") {
+      std::ifstream f(v); std::string a, b;
+      while (f >> a >> b) {
+        Gear x = parse_gear(a), y = parse_gear(b);
+        if (std::fabs(rate_gear(x) - rate_gear(y)) < 6) c.gears.push_back({x, y});  // the rest are decided
+      }
+    }
     else if (k == "--threads") c.threads = std::stoi(v);
     else if (k == "--foe" || k == "--old") {
       Net n; if (!n.load(v.c_str())) { std::fprintf(stderr, "cannot load %s\n", v.c_str()); return 1; }
