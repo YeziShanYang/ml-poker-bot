@@ -253,8 +253,8 @@ cd variants/bigbadbots/bot && ../../../.venv/bin/chipzen validate .
 `tools/table.py` plays whole matches against the finished image over a WebSocket, with the platform's clock and limits:
 
 ```sh
-python tools/table.py b3-bot:v6 --seeds 1,2,3 --foe rusher
-python tools/table.py b3-bot:v6 --cpus 0.05 --turn-ms 1000     # a very slow host
+python tools/table.py b3-bot:v7 --seeds 1,2,3 --foe rusher
+python tools/table.py b3-bot:v7 --cpus 0.05 --turn-ms 1000     # a very slow host
 ```
 
 Build and export the image for upload (from `variants/bigbadbots/bot`). Chipzen runs linux/amd64, so
@@ -262,9 +262,9 @@ on an Apple-silicon machine the build needs `buildx` with `--platform` (the lega
 fails partway through a cross-platform build):
 
 ```sh
-docker buildx build --platform linux/amd64 --provenance=false --sbom=false -t b3-bot:v6 --load .
-docker run --rm --platform linux/amd64 --entrypoint id b3-bot:v6   # must not print uid=0
-docker save b3-bot:v6 | gzip > b3-bot-v6.tar.gz  # upload this on chipzen.ai as a Big Bad Bots bot
+docker buildx build --platform linux/amd64 --provenance=false --sbom=false -t b3-bot:v7 --load .
+docker run --rm --platform linux/amd64 --entrypoint id b3-bot:v7   # must not print uid=0
+docker save b3-bot:v7 | gzip > b3-bot-v7.tar.gz  # upload this on chipzen.ai as a Big Bad Bots bot
 ```
 
 ## Open questions
@@ -273,7 +273,7 @@ docker save b3-bot:v6 | gzip > b3-bot-v6.tar.gz  # upload this on chipzen.ai as 
   (`tools/fetch_replays.py`, then the checks in `sim/fidelity.py`), and the bot logs the
   rule set it was given in `B3CFG`.
 - v3 has played two matches on the platform (one won, one lost to Talos). v4 changed only the bidding, v5 only what
-  happens when something goes wrong, v6 how it fights. None of the three has played there yet.
+  happens when something goes wrong, v6 and v7 how it fights. None of the four has played there yet.
 - The copies of recorded bots are weaker than the bots they copy, so win rates against them overstate
   the edge.
 

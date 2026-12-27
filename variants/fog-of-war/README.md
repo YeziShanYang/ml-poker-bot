@@ -97,7 +97,7 @@ chipzen-sdk validate bot --game fogofwar
 - The fourth version plays like the third and recovers better when its engine fails.
 - The fifth version searches every turn deeper, knows the tie-break rule and beats the fourth 61.3% ± 3.9 (160 games) and
   57.5% ± 3.9 from varied starts. It has not played on Chipzen yet.
-- The fifth version's image passes the SDK's finished-package check and played three full games on Chipzen's
-  clock with 1 CPU, 2 GB, no network and a read-only disk, without engine failures. It passes `chipzen-sdk validate`.
+- The fifth version's image passes the SDK's finished-package check and played two full games on Chipzen's
+  clock, one under the tie-break rules, with 1 CPU, 2 GB, no network and a read-only disk, without engine failures. It passes `chipzen-sdk validate`.
 
 The full results, the openings tested and the limits are in [RESEARCH.md](RESEARCH.md#8-third-version).

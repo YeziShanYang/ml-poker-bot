@@ -232,9 +232,30 @@ way on a host that stalls: at 5% of a core no answer was late. Its simulator sta
 **Rust?** Asked and measured: the network, simulator and look-ahead are C++. The network takes 6.6 µs in C++ and 5.0 in Rust when built for any
 CPU, and 3.5 in both when built for newer ones. The library now picks the faster build by itself.
 
+## Version 7: a third round of training
+
+Also 27 December 2026. v6 had not played on Chipzen yet. Same bidding and look-ahead, a new network and new opponent models.
+
+- **Talos won all six rounds of the day's tournament**, in the style described above. The copy made from its 13 earlier rounds won 45% of these six, so it was far too
+  weak. A new one, fitted to 19 rounds and starting from the player trained in that style, wins 94% of them (the real one 95% of the 19) and gives away 0.31 of a health bar (0.15).
+- **Training**: 38 minutes on two cores, against the v6 attacker, all earlier ones and the new Talos.
+
+| | v6 network | v7 network |
+|---|---|---|
+| a fresh attacker wins from the worse build | 17% | 11% (v7 itself from that seat: 7%) |
+| won against v6's attacker, builds as they come | 66.2% | 73.1% |
+| won against the new copy of Talos | 81.3% | 86.0% |
+| won against v6's network | 66.8% | 68.4% |
+| won against the older attackers | 73.6 to 83.4% | 73.5 to 86.5% |
+
+What the fresh attacker still wins goes to the clock in 95% of cases, 9 HP ahead.
+
+**Whole matches.** With look-ahead and gear-up on both sides v7 won 54.2% of 120 matches against v6 (45.3 to 62.8), which alone proves nothing. The two networks
+over 18,000 matches, every pair of builds from both seats: 51.5% ± 0.4 for v7. The gain is in the matches against attackers and Talos, not head to head.
+
 ## Limits
 
-- Two matches have been played on the platform, both with v3. The copies are weaker than the bots they copy: the copy of v2 loses to v3 as the
+- Two matches have been played on the platform, both with v3 (26 December). The copies are weaker than the bots they copy: the copy of v2 loses to v3 as the
   real v2 does, but the copies of Talos and sawit-bot rest on 26 and 33 rounds.
 - The policy knows only rule set 1.3. Its damage, frames and reaches are built in. After a rule change, refit
   `b3/engine.py` and `bot/native/sim.h`, then train again.
@@ -243,8 +264,8 @@ CPU, and 3.5 in both when built for newer ones. The library now picks the faster
 ## What to try next
 
 1. Review the new platform matches first, above all lost rounds with an even build and rounds that went to the clock.
-2. Another round of training: attack v6 with its look-ahead on, train against that attacker, attack again.
-3. A copy of the new Talos from more rounds (13 so far), and of any bot that starts to win.
+2. Attack the bot with its look-ahead on, train against that attacker, attack again.
+3. A copy of the new Talos from more rounds (19 so far), and of any bot that starts to win.
 4. A position score trained on who won, without the discount: when slower, the network says 12 to 35% where it wins 1 to 3%.
 5. Refit the bid model when a few hundred more matches are in, and check whether strong bots answer our bids.
 
