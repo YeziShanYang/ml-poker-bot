@@ -465,7 +465,8 @@ mistakes that left a piece to an attacker in plain view led to the first fault b
 | Winning chance given away per 100 moves, the same positions | 1.18 | 0.84 (difference 0.34 ± 0.13) |
 
 - Now at least four moves are searched on, with any that a deeper search could still lift. An opening move may cost 2 points instead of 4.
-- The fifth version beat the fourth by 57.5% ± 3.9 over 160 games from varied starts and by 61.3% ± 3.9 over 160 from the usual position, at 200 ms a move.
+- With this change alone the bot beat itself without it by 57.5% ± 3.9 over 160 games from varied starts and by 61.3% ± 3.9 over 160 from the usual
+  position, at 200 ms a move. The other changes below were not measured in these matches: both sides had them, or neither.
 - It also explains why four times the time had brought so little (section 8).
 
 **Draws in tie-breaks.** Four of the eight tie-breaks on record ended in a draw, which lost them for White. The bot did not know the rule. Now White avoids

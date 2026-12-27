@@ -273,7 +273,7 @@ docker save b3-bot:v7 | gzip > b3-bot-v7.tar.gz  # upload this on chipzen.ai as 
   (`tools/fetch_replays.py`, then the checks in `sim/fidelity.py`), and the bot logs the
   rule set it was given in `B3CFG`.
 - v3 has played two matches on the platform (one won, one lost to Talos). v4 changed only the bidding, v5 only what
-  happens when something goes wrong, v6 and v7 how it fights. None of the four has played there yet.
+  happens when something goes wrong, v6 and v7 how it fights. v7 was uploaded on 27 December; none of the four had played there by then.
 - The copies of recorded bots are weaker than the bots they copy, so win rates against them overstate
   the edge.
 
