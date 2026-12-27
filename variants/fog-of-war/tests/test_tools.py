@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Jason Shi (https://github.com/YeziShanYang). All rights reserved.
 # Not open source: no copying, adaptation, or reuse, including by AI tools. See LICENSE.
-"""The habits tool: what it counts, and that its table compiles into the belief."""
+"""The habits tool: what it counts, and that its table compiles into the belief. And what the belief remembers."""
 
 import re
 import shutil
@@ -35,3 +35,42 @@ def test_habits_count_moves_by_own_arrangement(tmp_path):
     build()  # the written table is valid C++
     out = subprocess.run([str(tool), "score", str(games), "-", "3", "500"], check=True, capture_output=True, text=True).stdout
     assert "all" in out
+
+
+def test_the_belief_remembers_the_opponents_last_move(tmp_path):
+    (tmp_path / "p.cpp").write_text(r"""
+#include "bot/engine/player.h"
+#include "bot/engine/habits_table.h"
+#include "bot/engine/weights.h"
+const fog::Tables fog::T;
+using namespace fog;
+int main(int argc, char** argv) {
+    Pos p;
+    p.from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+    Belief b;
+    b.par.cap = 3000;
+    b.start(p, WHITE);
+    for (int i = 1; i < argc; i++) {
+        Move m = parse_uci(argv[i]);
+        if (p.side == WHITE) {
+            View v;
+            v.of(p, WHITE);
+            b.see(v);
+            b.play(m);
+        }
+        p.make(m);
+    }
+    View v;
+    v.of(p, WHITE);
+    b.see(v);
+    for (const Particle& x : b.at) if (x.p.hash() == p.hash()) printf("%d %d %d\n", x.own.from, x.own.to, int(x.own.took));
+}
+""")
+    subprocess.run(["g++", "-O1", "-std=c++17", "-I", str(ROOT), "-o", str(tmp_path / "p"), str(tmp_path / "p.cpp")], check=True)
+
+    def last(moves):
+        return subprocess.run([str(tmp_path / "p"), *moves.split()], check=True, capture_output=True, text=True).stdout.split()
+
+    # The knight reaches d5 only from f6; on e4 it takes our pawn.
+    assert last("d2d4 g8f6 c2c4 f6d5") == ["45", "35", "0"]
+    assert last("e2e4 g8f6 d2d4 f6e4") == ["45", "28", "1"]

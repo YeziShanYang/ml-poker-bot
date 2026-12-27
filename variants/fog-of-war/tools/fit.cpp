@@ -5,6 +5,7 @@
 //   fit <out weights.h> <games.txt> [moves:<games.txt> ...]
 // Files marked "moves:" train the move model only. Files marked "test:" are only ever held out, and
 // then nothing else is. "times:<n>:<file>" gives a file's decisions n times the weight.
+// "eval:<weights.h>" keeps the evaluation of an earlier fit.
 // A line is "<result> <weight for the move model> <move> <move> ...", with the result 1, 0 or 0.5
 // for White and moves in UCI or SAN. One game in ten, chosen by its first plies, is held out.
 #include <cstdio>
@@ -90,9 +91,11 @@ int main(int argc, char** argv) {
     rng.seed(7);
     int games = 0, cut = 0;
     bool tests = false;
+    std::string keep;
     for (int a = 2; a < argc; a++) tests |= !strncmp(argv[a], "test:", 5);
     for (int a = 2; a < argc; a++) {
         std::string path = argv[a];
+        if (path.rfind("eval:", 0) == 0) { keep = path.substr(5); continue; }
         bool moves_only = path.rfind("moves:", 0) == 0, test = path.rfind("test:", 0) == 0;
         if (moves_only || test) path = path.substr(path.find(':') + 1);
         float times = 1;
@@ -126,7 +129,9 @@ int main(int argc, char** argv) {
                 if (g.weight > 0 && rng.uniform() < 0.8 && choices.size() < 400000) {
                     Last last;
                     if (i) last = {seq[i - 1].second.to, seq[i - 1].first.captured(seq[i - 1].second) != NONE};
-                    MoveContext c(q, last);
+                    Own own;
+                    if (i > 1) own = {seq[i - 2].second.from, seq[i - 2].second.to, seq[i - 2].first.captured(seq[i - 2].second) != NONE};
+                    MoveContext c(q, last, own);
                     MoveList l;
                     q.generate(l);
                     Choice ch;
@@ -272,6 +277,20 @@ int main(int argc, char** argv) {
     // the average beat the fit in matches and predicted ladder results better (RESEARCH.md).
     for (size_t i = 0; i < prior.size(); i++) ev.w[i] = (ev.w[i] + prior[i]) / 2;
     if (!points.empty()) printf("halved       held-out %.4f\n", eval_loss(true, ev.w, nullptr, 0, points.size()));
+
+    if (!keep.empty()) {
+        std::ifstream in(keep);
+        std::string s((std::istreambuf_iterator<char>(in)), {});
+        std::vector<double> all;
+        for (size_t i = s.find('{', s.find("FITTED")); i < s.size(); i++) {
+            if (!strchr("-0123456789", s[i])) continue;
+            size_t used;
+            all.push_back(std::stod(s.substr(i, 24), &used));
+            i += used;
+        }
+        if (all.size() < prior.size()) { std::cerr << "cannot read " << keep << "\n"; return 1; }
+        std::copy(all.end() - long(prior.size()), all.end(), ev.w.begin());
+    }
 
     // Strong bots pick the likeliest move more often than the mixed players of the training games.
     // Of 1, 1.25, 1.5 and 2, the middle two predicted held-out ladder games best (RESEARCH.md).

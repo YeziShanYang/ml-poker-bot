@@ -483,9 +483,43 @@ games from 9.16 to 8.68.
 In self-play, where the opponent hunts the king harder, moves 11 to 30 chosen at a believed risk of 1 to 3% lost it 10 times in 20. Counting that risk
 15 times instead of 2.5 after move 10 scored 48.3% ± 4.1 over 150 games, so it was left out. The belief itself has to expect such moves.
 
+### Sixth version: what the opponent just did
+
+Later on 27 December 2026, before the fifth had played. The move model, which says how likely each hidden reply is, knew nothing of the opponent's own
+previous move. Each position in the belief now remembers it. New features, all in `model.h`:
+
+- the same piece moving again, or going back where it came from
+- squares the piece gains or loses, lines opened to its own king, pawns kept next to it
+- a check from a square our king's side does not see; an attacked piece left unguarded
+
+Fitted without the bots being predicted (three groups of ladder bots, 98 games):
+
+| | Fifth version's features | Sixth's |
+| --- | --- | --- |
+| Error at the hidden squares (nats) | 9.12 | 8.94 (better by 0.10 to 0.28, 95% range; better in 61 of 98 games) |
+| An unseen attack on our king, where the belief says 15 to 16% | 31% | 25% |
+| ... where it says 5% | 10% | 10% |
+
+Against the fifth version's model, 200 ms a move:
+
+| Start | Games | Score |
+| --- | --- | --- |
+| varied, 8 plies in | 320 | 57.7% ± 2.8 |
+| the usual position | 520 | 50.4% ± 2.2 |
+| all | 840 | 53.2% ± 1.7 |
+
+So it sees better and plays a little better, but **from the usual position no gain is proven**. A position costs 4.5 µs instead of 2.3, on the opponent's time.
+
+Tried and left out: the change in the evaluation as a feature (five times slower, no better at the hidden squares), exchanges, distance to the king, squares next to
+the king, captures by stage. The sharpening (0.74 to 1.15 of today's), the random share (2 to 10%), the thinning power and the weight of the habits were tried again:
+none was better than the present value.
+
+The belief also takes pieces for loose that are guarded: of those it calls 10 to 25% guarded, 40% are, mostly by rooks and kings. The new features did not change that;
+the factor on guarded captures in `player.h` corrects for it when a move is chosen.
+
 ### What to try next
 
-1. Teach the belief that opponents go for our king (above), for example by mixing in moves the engine itself would play in their place.
+1. The belief still underrates attacks on our king when it thinks them unlikely (5%: 10%). Mixing in moves the engine itself would play in the opponent's place is untried.
 2. Review each new loss with `tools/review.cpp`; refit without the sharpening once a few hundred ladder games are in.
    One idea from the last loss: weigh what an unseen attack would cost, not only its chance, for the queen as for the king.
 3. Collect far more self-play, then try a neural evaluation again.

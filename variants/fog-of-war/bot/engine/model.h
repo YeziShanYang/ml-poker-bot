@@ -45,19 +45,30 @@ enum {
     M_DROP = M_COVER_FAR + 1,   // by type dropped: leaves the only defence of a piece
     M_DROP_FAR = M_DROP + 6,
     M_BACKED = M_DROP_FAR + 1,  // by mover: arrives on a square its own side defends, by [own half, beyond]
-    M_COUNT = M_BACKED + 12
+    M_BACKED_END = M_BACKED + 12,        // ... in the endgame, by mover
+    M_CHECK_HIDDEN = M_BACKED_END + 6,   // by [endgame] and mover: a check from a square that king's side does not see
+    M_AGAIN = M_CHECK_HIDDEN + 12,       // by mover: the piece that made its side's last move
+    M_BACK = M_AGAIN + 6,                // ... back to where it came from: [that move took nothing, took]
+    M_MOBILE = M_BACK + 2,               // by [endgame] and mover: squares attacked, after minus before, over 8
+    M_OPENED = M_MOBILE + 12,            // by [endgame]: lines open to its own king, after minus before, over 8
+    M_KEEP_KING = M_OPENED + 2,          // by [endgame]: own pawns next to the king, after minus before
+    M_LEFT = M_KEEP_KING + 2,            // by type: an attacked, undefended piece it neither moves nor guards
+    M_COUNT = M_LEFT + 6
 };
 
 // The move before: where it went and whether it took something. The side that lost the piece knows.
 struct Last { int to = 64; bool took = false; };
+// The move before that, by the side about to move.
+struct Own { uint8_t from = 64, to = 64; bool took = false; };
 
 struct MoveContext {
     int us, stage, enemy_king;
     Last last;
+    Own own;
     u64 hanging, targets[6], held = 0, loose, single, far, holds[64];  // holds: what each piece attacks
     u64 enemy_pawn, enemy, enemy_seen, line_b = 0, line_r = 0, check[6] = {};
     bool in_check, checker_seen = false;
-    explicit MoveContext(const Pos& p, Last before = Last()) : last(before) {
+    explicit MoveContext(const Pos& p, Last before = Last(), Own previous = Own()) : last(before), own(previous) {
         us = p.side;
         int f = phase(p);
         stage = f >= 22 ? 2 : f >= 14 ? 0 : 1;
@@ -101,7 +112,7 @@ struct MoveContext {
 };
 
 template <class F> inline void move_features(const Pos& p, const MoveContext& c, Move m, F f) {
-    int t = p.sq[m.from], v = p.captured(m), us = c.us, to = m.promo != NONE ? m.promo : t;
+    int t = p.sq[m.from], v = p.captured(m), us = c.us, to = m.promo != NONE ? m.promo : t, end = c.stage == 1;
     u64 b = bit(m.to);
     if (v != NONE) {
         f(M_CAPTURE + v, 1);
@@ -118,7 +129,10 @@ template <class F> inline void move_features(const Pos& p, const MoveContext& c,
     if (t == KING && m.to - m.from == 2) f(M_CASTLE_SHORT, 1);
     if (t == KING && m.from - m.to == 2) f(M_CASTLE_LONG, 1);
     if (m.promo != NONE) f(m.promo == QUEEN ? M_QUEEN : M_UNDERPROMOTE, 1);
-    if (c.check[to] & b) f(M_CHECK + to, 1);
+    if (c.check[to] & b) {
+        f(M_CHECK + to, 1);
+        if (!(c.enemy & b)) f(M_CHECK_HIDDEN + 6 * end + to, 1);
+    }
     else if ((to == BISHOP && (c.line_b & b)) || (to == ROOK && (c.line_r & b)) || (to == QUEEN && ((c.line_b | c.line_r) & b)))
         f(M_KING_LINE + to - BISHOP, 1);
     if (c.in_check) {
@@ -136,7 +150,25 @@ template <class F> inline void move_features(const Pos& p, const MoveContext& c,
     while (cover) f(M_COVER + p.sq[pop(cover)], 1);
     while (drop) f(M_DROP + p.sq[pop(drop)], 1);
     // Defended by something other than itself.
-    if ((c.held & b) && (!(c.holds[m.from] & b) || count(p.attackers(us, m.to, p.occ())) > 1)) f(M_BACKED + (c.far & b ? 6 : 0) + t, 1);
+    if ((c.held & b) && (!(c.holds[m.from] & b) || count(p.attackers(us, m.to, p.occ())) > 1)) {
+        f(M_BACKED + (c.far & b ? 6 : 0) + t, 1);
+        if (end) f(M_BACKED_END + t, 1);
+    }
+    if (m.from == c.own.to) {
+        f(M_AGAIN + t, 1);
+        if (m.to == c.own.from) f(M_BACK + c.own.took, 1);
+    }
+    f(M_MOBILE + 6 * end + t, float(count(hit & ~p.color[us]) - count(c.holds[m.from] & ~p.color[us])) / 8);
+    if (t == KING) {
+        u64 q = p.pieces(us, PAWN);
+        int d = count(T.king[m.to] & q) - count(T.king[m.from] & q);
+        if (d) f(M_KEEP_KING + end, float(d));
+    } else if (int k = p.king(us); k >= 0) {
+        u64 o = p.occ();
+        int d = count(piece_attacks(QUEEN, k, (o & ~bit(m.from)) | b)) - count(piece_attacks(QUEEN, k, o));
+        if (d) f(M_OPENED + end, float(d) / 8);
+    }
+    for (u64 h = p.color[us] & ~p.type[KING] & c.enemy & ~c.held & ~bit(m.from) & ~hit; h;) f(M_LEFT + p.sq[pop(h)], 1);
     int base = M_SQUARE + c.stage * 384;
     f(base + to * 64 + flip(us, m.to), 1);
     f(base + t * 64 + flip(us, m.from), -1);

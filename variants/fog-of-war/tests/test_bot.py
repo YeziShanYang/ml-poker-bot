@@ -80,16 +80,19 @@ def test_engine_killed_mid_game(player):
 
 def test_engine_frozen_again_and_again(player):
     """A stalled engine costs a move and some bank, never the game, and is used again after."""
-    back = []
+    for seed in range(20):  # moves made without the engine are weak: some games end within a few
+        back = []
 
-    def freeze(p, n):
-        if n < 5:
-            p.engine._proc.send_signal(signal.SIGSTOP)
-        elif n > 5:
-            back.append(p.synced)  # the engine answered the turn before
+        def freeze(p, n):
+            if n < 5:
+                p.engine._proc.send_signal(signal.SIGSTOP)
+            elif n > 5:
+                back.append(p.synced)  # the engine answered the turn before
 
-    play(player, chess.WHITE, 6, freeze, plies=40)
-    assert player.failures == 5
+        play(player, chess.WHITE, seed, freeze, plies=20)
+        if back:
+            break
+    assert player.failures == 5  # of the last game
     assert player.engine.alive and back and all(back)  # it still plays after more than a few failures
 
 

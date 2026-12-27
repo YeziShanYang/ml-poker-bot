@@ -13,7 +13,7 @@
 
 namespace fog {
 
-struct Particle { Pos p; float w; };
+struct Particle { Pos p; float w; Own own; };  // own: the opponent's last move on the way here
 
 struct BeliefParams {
     size_t cap = 20000;    // positions kept after each turn
@@ -26,8 +26,8 @@ struct BeliefParams {
 };
 
 // Fills w with the probability of each move in l.
-inline void move_probabilities(const Pos& p, const MoveList& l, float floor, const Weights& model, float* w, Last last = Last()) {
-    MoveContext c(p, last);
+inline void move_probabilities(const Pos& p, const MoveList& l, float floor, const Weights& model, float* w, Last last = Last(), Own own = Own()) {
+    MoveContext c(p, last, own);
     float top = -1e9f, z = 0;
     for (int i = 0; i < l.n; i++) top = std::max(top, w[i] = move_score(p, c, l.m[i], model));
     for (int i = 0; i < l.n; i++) z += w[i] = std::exp(w[i] - top);
@@ -46,7 +46,7 @@ public:
         us = side;
         rebuilds = 0;
         last_ = Last();
-        at.assign(1, {p, 1});
+        at.assign(1, {p, 1, Own()});
         ahead_.clear();
         before_.clear();
         ends_.clear();
@@ -85,12 +85,16 @@ public:
                 u64 now = (opp & ~bit(b.m.from)) | bit(b.m.to);
                 bool castles = p.sq[b.m.from] == KING && (b.m.to - b.m.from == 2 || b.m.from - b.m.to == 2);
                 if (!castles && (now & v.seen) != v.opp) continue;
-                Particle q{p, before_[i].w * b.w};
+                Particle q{p, before_[i].w * b.w, {b.m.from, b.m.to, lost != 0}};
                 q.p.make(b.m);
                 if (!v.matches(q.p, us)) continue;
                 auto put = index.emplace(q.p.hash(), uint32_t(next.size()));
                 if (put.second) next.push_back(q);
-                else next[put.first->second].w += q.w;
+                else {  // two ways to the same position: the likelier one's last move
+                    Particle& o = next[put.first->second];
+                    if (q.w > o.w) o.own = q.own;
+                    o.w += q.w;
+                }
             }
         }
         bool ok = !next.empty();
@@ -132,7 +136,7 @@ private:
             MoveList l;
             x.p.generate(l);
             if (x.p.king(us ^ 1) >= 0 && l.n) {  // taking the king would have ended the game
-                if (par.prior) move_probabilities(x.p, l, par.floor, *par.weights, w, last_);
+                if (par.prior) move_probabilities(x.p, l, par.floor, *par.weights, w, last_, x.own);
                 else std::fill(w, w + l.n, 1.f / float(l.n));
                 par.habits->mix(x.p, l, par.trust, w);
                 for (int i = 0; i < l.n; i++) if (x.p.sq[l.m[i].to] != KING) ahead_.push_back({l.m[i], w[i]});
@@ -203,7 +207,7 @@ private:
                 if (p.sq[s] != (s % 8 == 4 ? KING : ROOK) || p.color_at(s) != (s > 7)) p.castle &= uint8_t(~Pos::rights(s));
             int miss = count(p.visible(us) ^ v.seen);
             if (miss < best) { best = miss; out.clear(); }
-            if (miss == best) out.push_back({p, 1});
+            if (miss == best) out.push_back({p, 1, Own()});
         }
     }
 };

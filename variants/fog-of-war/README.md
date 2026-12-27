@@ -18,8 +18,8 @@ opponent moves            our turn starts                            our move is
 1. **Belief** (`engine/belief.h`). A weighted set of full positions that fit everything seen so far. It starts from
    the opening position and is exact until it passes 20,000 positions, then thinned at random without bias.
    The opponent's replies are worked out while the opponent thinks.
-2. **Opponent model** (`engine/model.h`). A softmax over 1,259 move features weights the opponent's hidden moves. It
-   distinguishes threats the opponent can see from threats it cannot. For the first 12 moves it is mixed with
+2. **Opponent model** (`engine/model.h`). A softmax over 1,307 move features weights the opponent's hidden moves. It
+   distinguishes threats the opponent can see from threats it cannot, and knows what the opponent moved last. For the first 12 moves it is mixed with
    the recorded habits of ladder bots (`engine/habits.h`), most of which repeat one set-up.
 3. **King risk** (`engine/player.h`). For every legal move, the share of the belief in which our king could be taken
    next. It is multiplied by a correction, because a search tends to choose the moves whose risk is underestimated.
@@ -27,7 +27,7 @@ opponent moves            our turn starts                            our move is
    where an unseen piece defends the target count four times, because the belief finds too few of them. Weak moves are dropped as the
    depth grows. The score is the average chance of winning, less a small amount for uncertainty.
 5. **Repertoire**. One opening set-up is drawn per game. Its next move is played when the search rates it
-   within 4 percentage points of the best and it adds no king risk. Queen moves are discouraged early.
+   within 2 percentage points of the best and it adds no king risk. Queen moves are discouraged early.
 
 `bot.py` is the Chipzen side. It translates each request, sets the deadline, and answers by itself if the engine is
 late or gone.
@@ -66,9 +66,9 @@ tests/                rules against python-chess and the SDK's recorded requests
 ```
 
 The shipped weights were fitted on 3,056 human games (the crawl published with
-[obscuro-chess](https://github.com/opowell/obscuro-chess), MIT licence) and 47 ladder games, whose moves count
-30 times, with 4,500 self-play games added for the evaluation only (their second column is 0). For the evaluation the ladder
-games count 3 times: `ladder0.txt` below is `ladder.txt` with 0 in the second column. The game files are not in the repository.
+[obscuro-chess](https://github.com/opowell/obscuro-chess), MIT licence) and ladder games, whose moves count
+30 times: 98 for the move model, 47 for the evaluation, which is still the third version's. 4,500 self-play games were added for the
+evaluation only (their second column is 0), and there the ladder games count 3 times: `ladder0.txt` below is `ladder.txt` with 0 in the second column. The game files are not in the repository.
 
 ## Commands
 
@@ -79,7 +79,8 @@ python -m pytest tests                                        # tests
 g++ -O3 -march=native -std=c++17 -pthread tools/arena.cpp -o /tmp/arena
 /tmp/arena 100 25 4 cap=6000,aversion=0 cap=6000              # 200 games, 25 ms a move, 4 threads
 g++ -O3 -march=native -std=c++17 -pthread tools/fit.cpp -o /tmp/fit
-/tmp/fit bot/engine/weights.h human.txt selfplay.txt times:3:ladder0.txt moves:times:30:ladder.txt  # refit
+/tmp/fit weights.h human.txt selfplay.txt times:3:ladder0.txt moves:times:30:ladder.txt  # refit both models
+/tmp/fit weights.h moves:human.txt moves:times:30:ladder.txt eval:bot/engine/weights.h   # the move model only
 g++ -O3 -march=native -std=c++17 -pthread tools/habits.cpp -o /tmp/habits
 /tmp/habits write bot/engine/habits_table.h ladder.txt         # rebuild before scoring or playing
 docker build --platform linux/amd64 -t fog-bot bot            # image
@@ -97,6 +98,8 @@ chipzen-sdk validate bot --game fogofwar
 - The fourth version plays like the third and recovers better when its engine fails.
 - The fifth version searches every turn deeper, knows the tie-break rule and has newer opening habits. The deeper search alone
   scores 61.3% ± 3.9 against the same bot without it (160 games), 57.5% ± 3.9 from varied starts. Uploaded on 27 December.
+- The sixth version predicts the opponent's hidden moves better, from what it did last. It scores 53.2% ± 1.7 against the fifth's
+  model over 840 games, 50.4% ± 2.2 from the usual start. It has not been built as an image or uploaded.
 - The fifth version's image passes the SDK's finished-package check and played two full games on Chipzen's
   clock, one under the tie-break rules, with 1 CPU, 2 GB, no network and a read-only disk, without engine failures. It passes `chipzen-sdk validate`.
 
