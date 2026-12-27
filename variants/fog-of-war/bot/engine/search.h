@@ -23,6 +23,7 @@ public:
     bool stopped = false;
     long nodes = 0;
     int plies_left = 300;  // to the move limit, from the root
+    int draw[2] = {0, 0};  // what a draw is worth to White and to Black
 
     explicit Search(const Weights& w = FITTED) : evaluate_(w), table_(1 << 17) {}
     void new_turn() { stopped = false; nodes = 0; memset(history_, 0, sizeof history_); }
@@ -30,7 +31,7 @@ public:
     int alpha_beta(const Pos& p, int depth, int alpha, int beta, int ply) {
         if (stopped || ((++nodes & 511) == 0 && now_ms() > deadline)) { stopped = true; return 0; }
         if (p.can_take_king(p.side)) return WIN - ply;
-        if (p.half >= 100 || ply >= plies_left) return 0;
+        if (p.half >= 100 || ply >= plies_left) return draw[p.side];
         bool checked = p.can_take_king(p.side ^ 1);
         if (checked && ply < 10) depth++;
         if (depth <= 0) return quiet(p, alpha, beta, ply);
@@ -44,7 +45,7 @@ public:
         }
         MoveList l;
         p.generate(l);
-        if (!l.n) return 0;
+        if (!l.n) return draw[p.side];
         int order[256];
         for (int i = 0; i < l.n; i++) {
             Move m = l.m[i];
@@ -94,7 +95,7 @@ private:
         if (p.can_take_king(p.side)) return WIN - ply;
         double v = evaluate_(p) * (p.side ? -1000 : 1000);
         int left = std::min(100 - int(p.half), plies_left - ply);  // a draw nears: the lead is worth less
-        if (left < 50) v *= std::max(left, 0) / 50.0;
+        if (left < 50) v = draw[p.side] + (v - draw[p.side]) * std::max(left, 0) / 50.0;
         int best = int(std::min(std::max(v, -15000.0), 15000.0));
         if (best >= beta || ply > 24) return best;
         alpha = std::max(alpha, best);

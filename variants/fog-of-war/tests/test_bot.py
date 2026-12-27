@@ -3,6 +3,7 @@
 """Whole games through bot.py, on a clock, with a referee that hides the board."""
 
 import random
+import re
 import signal
 import time
 from types import SimpleNamespace
@@ -77,15 +78,19 @@ def test_engine_killed_mid_game(player):
     assert player.engine.alive and player.synced
 
 
-def test_engine_frozen_now_and_then(player):
+def test_engine_frozen_again_and_again(player):
     """A stalled engine costs a move and some bank, never the game, and is used again after."""
+    back = []
+
     def freeze(p, n):
-        if n in (2, 4, 6, 8, 10):
+        if n < 5:
             p.engine._proc.send_signal(signal.SIGSTOP)
+        elif n > 5:
+            back.append(p.synced)  # the engine answered the turn before
 
     play(player, chess.WHITE, 6, freeze, plies=40)
     assert player.failures == 5
-    assert player.engine.alive and player.synced  # it still plays after more than a few failures
+    assert player.engine.alive and back and all(back)  # it still plays after more than a few failures
 
 
 def test_a_crashing_fast_build_is_swapped_for_the_plain_one(binary, tmp_path, monkeypatch):
@@ -133,3 +138,42 @@ def test_en_passant_is_read_from_the_legal_moves():
     pieces = {"g5": "P", "f5": "p", "d1": "K", "b2": "B"}
     assert fog.en_passant(["d1d2", "g5f6", "g5g6"], pieces) == "f6"
     assert fog.en_passant(["d1e2", "b2a3", "g5g6"], pieces) == "-"
+
+
+def test_no_turn_ends_on_a_shallow_search(binary, monkeypatch, caplog):
+    """A turn uses its time or searches to the end. Version 4 played a quarter of its moves after one ply."""
+    monkeypatch.setenv("FOG_ENGINE", binary)
+    caplog.set_level("INFO", logger="fog")
+    shallow = turns = 0
+    sides = [fog.FogBot(), fog.FogBot()]
+    for p in sides:
+        p.rng.seed(5)
+    board, mine = chess.Board(), ([], [])
+    while board.ply() < 60:
+        s = state_of(board, mine[board.turn], 9_000, 400)
+        caplog.clear()
+        began = time.monotonic()
+        move = sides[board.turn].choose_move(s)
+        took = time.monotonic() - began
+        depth = [int(d) for m in caplog.messages for d in re.findall(r"depth=(\d+)", m)]
+        mine[board.turn].append(move)
+        m = chess.Move.from_uci(move)
+        if board.piece_type_at(m.to_square) == chess.KING:
+            break
+        turns += 1
+        shallow += depth[0] < 8 and took < 0.1  # 190 ms were planned
+        board.push(m)
+    for p in sides:
+        p.engine.close(0.1)
+    assert turns > 25 and shallow <= 1, (turns, shallow)
+
+
+@pytest.mark.parametrize("rules, said", [("fogofwar-1.0", "draws even"), ("fogofwar-armageddon-1.0", "draws black"), (None, "draws even")])
+def test_the_engine_is_told_of_a_tie_break(player, rules, said):
+    """In a bracket's third game a draw is a win for Black."""
+    if rules:
+        player.game_config = SimpleNamespace(rule_set_id=rules)
+    sent, send = [], player.engine.send
+    player.engine.send = lambda line: sent.append(line) or send(line)
+    assert play(player, chess.WHITE, 1, plies=2) is None
+    assert sent.count(said) == 1 and sent.index(said) < next(i for i, x in enumerate(sent) if x.startswith("new "))

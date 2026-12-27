@@ -59,6 +59,8 @@ tools/
   fetch_replays.py    Chipzen match records
   ladder.py           match records into fit.cpp's format
   load.h              reads weights and game files
+  leaks.cpp           where games are lost: what each move gives away, sorted by cause
+  settings.h          player settings and varied starts, shared by arena.cpp and leaks.cpp
   arena.cpp           matches between two settings, with the belief checked against the true position
 tests/                rules against python-chess and the SDK's recorded requests; whole games through bot.py
 ```
@@ -93,7 +95,9 @@ chipzen-sdk validate bot --game fogofwar
   starts). Those matches are between this project's own versions.
 - The third probably played two games on Chipzen on 26 December: a draw and a loss to NightLantern.
 - The fourth version plays like the third and recovers better when its engine fails.
-- The fourth version's image passes the SDK's finished-package check and played three full games on Chipzen's
+- The fifth version searches every turn deeper, knows the tie-break rule and beats the fourth 61.3% ± 3.9 (160 games) and
+  57.5% ± 3.9 from varied starts. It has not played on Chipzen yet.
+- The fifth version's image passes the SDK's finished-package check and played three full games on Chipzen's
   clock with 1 CPU, 2 GB, no network and a read-only disk, without engine failures. It passes `chipzen-sdk validate`.
 
 The full results, the openings tested and the limits are in [RESEARCH.md](RESEARCH.md#8-third-version).

@@ -38,6 +38,10 @@ int main() {
             if (!p.from_fen(fen)) { std::cout << "error bad fen" << std::endl; continue; }
             player.start(p, side == "white" ? WHITE : BLACK, seed);
             std::cout << "newok" << std::endl;
+        } else if (cmd == "draws") {  // for the next game: "even", or "black" when a draw is a win for Black
+            std::string who;
+            in >> who;
+            player.par.tie_break = who == "black";
         } else if (cmd == "turn") {
             std::string board, castling, ep;
             double deadline;

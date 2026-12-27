@@ -37,6 +37,7 @@ section 8, and its Python package (`chipzen-bot` 0.10.0). The game type is `fogo
 | Winning | Taking the king. No check, mate or stalemate | Nothing announces a check, so king safety is a probability |
 | Castling | Legal out of, through and into attack | It can walk into an unseen attacker |
 | Draws | Threefold, 50 moves, no legal move, 300 plies | A lead has to be converted; there is no material draw |
+| Tie-breaks | A split pair is decided by a third game, rule set `fogofwar-armageddon-1.0`: a draw is a win for Black, whose bank is 48 s | Seen in the records, not documented. As White, a repetition loses the match |
 | Vision | Own pieces and every square they can move to | An unseen square in front of a pawn is occupied |
 | Views | **One view a turn, before our move.** None after it | Less information than in Obscuro's version |
 | Clock | 1,000 ms a move, then a 60,000 ms bank with no refill | About 0.85 s a move is free, network time included |
@@ -448,9 +449,43 @@ The same play as the third version, with two faults fixed in `bot.py`. Neither h
 The tests freeze and crash the engine to check both. The engine ran 12 games under the address and undefined-behaviour sanitizers
 without a report.
 
+### Fifth version: where games are lost
+
+Work of 27 December 2026. `tools/leaks.cpp` plays the bot against itself, judges every move on the true position, and sorts what was given away
+by the opponent's best reply. Over 100 sides the fourth version gave most to quiet strong replies by unseen pieces (41 wins' worth of chances
+per 100 games), pawns lost to unseen pieces (10), and the king taken by one (6, and the largest single mistake in 12 of 51 lost games). Replaying the
+mistakes that left a piece to an attacker in plain view led to the first fault below.
+
+**Turns ended after a one-move search.** After each depth the search drops moves that look clearly worse. With one left it stopped, at any depth.
+
+| | Fourth version | Fifth |
+| --- | --- | --- |
+| Turns that ended at depth 1 to 3, 1,000 ms a move | 43%, after 3 to 14 ms | none |
+| Mistakes of 15 points or more, the same 729 positions, 300 ms | 15 | 6 |
+| Winning chance given away per 100 moves, the same positions | 1.18 | 0.84 (difference 0.34 ± 0.13) |
+
+- Now at least four moves are searched on, with any that a deeper search could still lift. An opening move may cost 2 points instead of 4.
+- The fifth version beat the fourth by 57.5% ± 3.9 over 160 games from varied starts and by 61.3% ± 3.9 over 160 from the usual position, at 200 ms a move.
+- It also explains why four times the time had brought so little (section 8).
+
+**Draws in tie-breaks.** Four of the eight tie-breaks on record ended in a draw, which lost them for White. The bot did not know the rule. Now White avoids
+repeating its set-up and the 50-move limit there, and Black heads for them. In 200 games under that rule it scored 49.0% ± 3.5 against
+the same bot without the knowledge, since games between them are rarely drawn.
+
+**Smaller faults.** The move counter for the 50-move rule was lost when the belief had to be rebuilt, and a check that nobody can answer counted for
+something even when the move itself ended the game in a draw.
+
+**Opening habits** now come from all 98 ladder games instead of 47. Learned from the first 81, they lowered the surprise at the hidden squares in the 17 new
+games from 9.16 to 8.68.
+
+**Danger to the king is underrated, and not solved.** On the ladder games, where the belief gives an unseen attack on our king 5%, there is one 11% of the time (16%: 26%; 35%: 53%).
+In self-play, where the opponent hunts the king harder, moves 11 to 30 chosen at a believed risk of 1 to 3% lost it 10 times in 20. Counting that risk
+15 times instead of 2.5 after move 10 scored 48.3% ± 4.1 over 150 games, so it was left out. The belief itself has to expect such moves.
+
 ### What to try next
 
-1. Review each new loss with `tools/review.cpp`; refit without the sharpening once a few hundred ladder games are in.
+1. Teach the belief that opponents go for our king (above), for example by mixing in moves the engine itself would play in their place.
+2. Review each new loss with `tools/review.cpp`; refit without the sharpening once a few hundred ladder games are in.
    One idea from the last loss: weigh what an unseen attack would cost, not only its chance, for the queen as for the king.
-2. Collect far more self-play, then try a neural evaluation again.
-3. Replace averaging over positions with a small game solver, as Crimson Fog did (67% against its own averaging bot).
+3. Collect far more self-play, then try a neural evaluation again.
+4. Replace averaging over positions with a small game solver, as Crimson Fog did (67% against its own averaging bot).

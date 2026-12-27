@@ -4,6 +4,7 @@
 
 import json
 import random
+import time
 from pathlib import Path
 
 import chess
@@ -64,3 +65,30 @@ def test_recorded_requests(engine):
         assert not shown - set(s["visible"])
         for q in extra:  # only a pawn that can be taken en passant
             assert s["pieces"][q].lower() == "p"
+
+
+def board_of(fen):
+    board = chess.Board(fen)
+    _, seen = expected(board)
+    return "".join(board.piece_at(s).symbol() if board.piece_at(s) else "." if s in seen else "?" for s in range(64))
+
+
+@pytest.mark.parametrize(
+    "draws, fen, draws_now",
+    [
+        # One quiet move from the 50-move draw; only a pawn move plays on.
+        ("even", "7k/8/8/8/8/1q6/7P/7K w - - 99 80", True),  # a queen down: take the draw
+        ("black", "7k/8/8/8/8/1q6/7P/7K w - - 99 80", False),  # it would be a loss
+        ("even", "3r2k1/5ppp/8/8/8/8/K5P1/4r3 b - - 99 80", False),  # ahead: play on
+        ("black", "3r2k1/5ppp/8/8/8/8/K5P1/4r3 b - - 99 80", True),  # it is a win
+    ],
+)
+def test_what_a_draw_is_worth(engine, draws, fen, draws_now):
+    side = "white" if " w " in fen else "black"
+    engine.p.stdin.write(f"draws {draws}\n")
+    assert engine.ask(f"new {side} 1 {fen}") == "newok"
+    move = engine.ask(f"turn {board_of(fen)} - - {time.monotonic() * 1000 + 500:.1f}").split()[1]
+    board = chess.Board(fen)
+    m = chess.Move.from_uci(move)
+    quiet = board.piece_type_at(m.from_square) != chess.PAWN and not board.is_capture(m)
+    assert quiet == draws_now, move

@@ -176,6 +176,7 @@ private:
             p.side = uint8_t(us);
             p.ep = v.ep;
             p.castle = uint8_t(v.castle | (old.castle & (us == WHITE ? 12 : 3)));
+            p.half = v.own == old.color[us] ? uint8_t(std::min(old.half + 1, 200)) : 0;
             int left[6];
             for (int t = 0; t < 6; t++) left[t] = count(old.pieces(us ^ 1, t));
             left[KING] = 1;  // a wrong guess may have lost it

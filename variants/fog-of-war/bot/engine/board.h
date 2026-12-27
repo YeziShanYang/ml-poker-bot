@@ -5,6 +5,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -250,6 +251,8 @@ struct Pos {
             if (k != std::string::npos) castle |= uint8_t(1 << k);
         }
         if (i + 2 < f.size() && f[i + 1] != '-') ep = uint8_t((f[i + 2] - '1') * 8 + f[i + 1] - 'a');
+        i = f.find(' ', i + 1);
+        if (i != std::string::npos) half = uint8_t(std::min(std::max(atoi(f.c_str() + i), 0), 200));
         return true;
     }
     std::string fen() const {

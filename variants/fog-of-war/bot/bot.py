@@ -108,6 +108,9 @@ class FogBot(FogOfWarBot):
             if not self.launch():
                 return False
         fen = getattr(state, "start_fen", None) or START
+        # A bracket's third game: a draw is a win for Black, and White has the larger bank.
+        rules = str(getattr(getattr(self, "game_config", None), "rule_set_id", ""))
+        self.engine.send("draws black" if "armageddon" in rules else "draws even")
         self.expected, self.sent = 0, None
         return self.engine.send(f"new {state.side} {self.rng.getrandbits(48)} {fen}")
 

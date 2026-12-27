@@ -26,11 +26,16 @@ struct Params {
     float queen_risk = 0;       // extra cost of a hidden piece taking our queen, times its chance
     float ignored = 0.5f;       // trust in the move model's chance that a check goes unanswered
     float guarded = 4;          // odds that an unseen piece defends what we take, against the belief's
-    float book_margin = 0.04f;  // a repertoire move may score this much below the best
+    float book_margin = 0.02f;  // a repertoire move may score this much below the best
     int book_moves = 12;
     float shuffle = 0.008f;     // early moves within this of the best are chosen at random
+    int tie_break = 0;          // 1: a bracket's third game, in which a draw is a win for Black
     int system[2] = {-1, -1};   // by colour. -1: drawn by weight; 100: no repertoire
     int max_depth = 8;
+    // Which moves are searched deeper. Dropping all but one after a shallow search used to end the
+    // turn there, often within a hundredth of its time (RESEARCH.md).
+    int least = 4;              // this many, however much worse they look
+    float slack = 0.2f;         // ... and those a deeper search could lift by this much / depth
 };
 
 // Set-ups rather than lines, because the opponent's moves are hidden. The next move is the first
@@ -78,6 +83,7 @@ public:
         system_ = nullptr;
         played_.clear();
         shapes_.clear();
+        for (int c : {WHITE, BLACK}) search_.draw[c] = !par.tie_break ? 0 : c == BLACK ? 6000 : -6000;
         first_ply_ = p.side == side ? 0 : 1;
         int fixed = par.system[side];
         if (fixed >= 0 && fixed < int(repertoire().size())) system_ = &repertoire()[size_t(fixed)];
@@ -200,7 +206,7 @@ private:
             if (search_.stopped) break;
             size_t keep = 1;
             for (; keep < c.size() && keep < widest[std::min(depth + 1, 8)]; keep++)
-                if (c[keep].score < c[0].score - 0.02f && hopeless(c[keep], c[0])) break;
+                if (int(keep) >= par.least && c[keep].score < c[0].score - 0.02f && hopeless(c[keep], c[0], par.slack / float(depth))) break;
             // The repertoire move stays in the running however it ranks.
             Move b = book_move(l);
             for (size_t i = keep; i < c.size(); i++) if (b.ok() && c[i].m == b) { std::swap(c[keep], c[i]); keep++; break; }
@@ -226,7 +232,7 @@ private:
     float value(const Pos& after, int s, Last last) const {
         if (s <= -(WIN - 1)) return -1;
         float p = 1 / (1 + std::exp(-par.scale * float(s) / 1000));
-        if (par.ignored > 0 && after.can_take_king(us)) {  // nothing tells the opponent it is in check
+        if (par.ignored > 0 && after.half < 100 && search_.plies_left > 1 && after.can_take_king(us)) {  // nothing tells the opponent it is in check
             MoveList l;
             after.generate(l);
             float w[256], miss = 0;
@@ -257,16 +263,20 @@ private:
         if (moves < 8 && p.sq[x.m.from] == QUEEN && p.sq[x.m.to] == NONE) x.score -= par.queen_early;
         x.score -= par.queen_risk * x.queen;
         auto it = shapes_.find(shape(belief.at[0].p, x.m));
-        if (it != shapes_.end() && x.score > 0.45f) x.score -= 0.015f * float(it->second);
+        if (it == shapes_.end()) return;
+        if (par.tie_break) {  // our side of a repetition: the third time, the game may well be drawn
+            float drawn = it->second > 1 ? 0.3f : 0.03f;
+            x.score += drawn * ((us == BLACK ? 1.f : 0.f) - x.score);
+        } else if (x.score > 0.45f) x.score -= 0.015f * float(it->second);
     }
-    bool hopeless(const Candidate& a, const Candidate& b) const {
+    bool hopeless(const Candidate& a, const Candidate& b, double slack) const {
         double s = 0, s2 = 0, n = 0;
         for (size_t i = 0; i < a.v.size(); i++) {
             double x = std::max(a.v[i], 0.f) - std::max(b.v[i], 0.f), w = weight_[i];
             s += w * x; s2 += w * x * x; n += w;
         }
         double mean = s / n, se = std::sqrt(std::max(0.0, s2 / n - mean * mean) / double(a.v.size()));
-        return a.mean - b.mean + 2.5 * se < 0;
+        return a.mean - b.mean + 2.5 * se + slack < 0;
     }
     void king_risk(std::vector<Candidate>& c, double deadline) {
         std::vector<double> bad(c.size()), queen(c.size());
