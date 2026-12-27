@@ -10,11 +10,7 @@
 #include <string>
 #include <thread>
 
-#include "../bot/native/net.h"
-#include "sim.h"
-
-using Rng = std::mt19937_64;
-inline double uni(Rng& r) { return (r() >> 11) * 0x1.0p-53; }
+#include "../bot/native/look.h"
 
 enum { LEGS, ARMS, CORE, HEAD };
 struct Body { int stat[6]; int slots[4]; int special; int cost; };  // slots per type
@@ -89,27 +85,6 @@ inline double rate_gear(const Gear& g) {
 inline void even_gear(Rng& r, Gear g[2], double gap) {
   do random_gear(r, g); while (std::fabs(rate_gear(g[0]) - rate_gear(g[1])) > gap);
 }
-
-struct Seat {
-  Observer obs; bool ok[N_ACTIONS]; float x[Observer::N]; float p[N_ACTIONS]; Net::Act c;
-  // Reads the view; true when there is a choice to make.
-  bool see(const Sim& s, int seat) {
-    View v; s.view(seat, v); obs.see(v);
-    if (v.side[0].phase != P_NONE) { obs.mine = A_IDLE; return false; }
-    for (int a = 0; a < N_ACTIONS; a++) ok[a] = obs.legal(a);
-    return true;
-  }
-  int choose(const Net& n, Rng& r, double noise = 0, float sharp = 1) {
-    obs.write(x); n.forward(x, c);
-    if (sharp != 1) for (int i = 0; i < N_ACTIONS; i++) c.out[i] *= sharp;
-    Net::softmax(c.out, ok, p);
-    int a = -1;
-    if (noise > 0 && uni(r) < noise) { do a = r() % N_ACTIONS; while (!ok[a]); }
-    else { double u = uni(r); for (int i = 0; i < N_ACTIONS; i++) if (ok[i]) { a = i; u -= p[i]; if (u < 0) break; } }
-    obs.mine = a;
-    return a;
-  }
-};
 
 // Adds the gradient of the loss whose derivative at the outputs is ``g``.
 inline void backward(const Net& n, const float* x, const Net::Act& c, const float* g, float* G) {

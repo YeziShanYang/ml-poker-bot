@@ -53,7 +53,7 @@ A network with two hidden layers (192 and 128) reads 196 numbers and gives a pro
 The inputs are what the server shows plus what one view leaves out: how long a hidden wind-up has lasted, what the opponent did on
 its last three free ticks, and its habits over the match. It answers in about 0.05 ms, and the bot draws from the mix.
 
-1. `train/sim.h` is the fitted engine in C++. `tests/test_native.py` requires the same frames as `b3/engine.py`
+1. `bot/native/sim.h` is the fitted engine in C++. `tests/test_native.py` requires the same frames as `b3/engine.py`
    over 120 random rounds, and the same network inputs from the server's view as in training.
 2. `train/imitate.cpp` fits the recorded bots' choices: one network on every bot, then one per bot. One match in eight
    is held out. Copies pick the recorded input's most likely class on held-out ticks 66% of the time for the
@@ -169,19 +169,84 @@ still, block, or act at random lose every match (28 each).
 
 **Not covered.** A message the SDK itself cannot parse never reaches the bot, and the platform's default is played.
 
+## Version 6: ways to lose
+
+Work of 27 December 2026. The question: how could an opponent beat v5? `tools/weak_spots.py` runs its bidding on recorded and invented
+auctions and fights out the builds it ends up with.
+
+**What is not a problem.** Against copies of recorded bots it wins 99.6% of matches with the builds of 1,068 recorded auctions. Its body
+is nearly the best of those offered (82.4% rated round chance; the best pick in hindsight gives 83.6%). Bidding all credits on the first
+fast part, or always one credit more than we have, gains an equal fighter nothing. One that sees our bid before it answers gets to about even.
+
+**What is.** Between equal fighters the build decides, and v5 fought badly in two ways that go together:
+
+- *Sitting on a small deficit.* A player trained for 10 minutes only to beat it from the **worse** build won 39% of such matches
+  (v5 in the same seat: 10%). 99% of the rounds v5 lost to it went to the clock, 11 HP behind on average, usually with the opponent
+  against the wall.
+- *That is how Talos plays now.* Since about 22 December it walks in whenever its opponent is free (5,847 of 5,847 ticks
+  recorded on 25 and 26 December), steps back from wind-ups, takes a small lead and lets the time run. It won 12 of its 13 rounds that
+  went to the clock. In both rounds v3 lost to it, v3 landed the first big hit (39 HP), was then walked into the corner by the
+  faster body, and took 17 of 19 hits there. The old copy of Talos mixed both styles and took twice the damage the real one does.
+
+**Training against it.** `ppo` now takes real pairs of builds (`--gears`) and can give its opponents the better one (`--behind`). Two
+rounds of 25 minutes each, against every attacker so far, then a fresh attacker with the same recipe each time:
+
+| fighter | a fresh attacker wins from the worse build |
+|---|---|
+| v5 | 39% |
+| after one round | 34%: the first attacker fell to 2%, a new one found another way |
+| after two rounds (v6) | 17% |
+
+| matches won, builds as they come | v5 | v6 network |
+|---|---|---|
+| against v5's network | 66.1% | 75.5% |
+| against the first attacker | 53.7% | 83.4% |
+| against a player trained in Talos's new style | 62.7% | 75.7% |
+| against the copy of the new Talos | 91.7% | 95.5% |
+| against the attacker trained on v6 itself | 67.4% | 66.2% |
+
+(66% is what two equal fighters score with these builds, which our bidding wins on average.)
+
+**Looking ahead.** The network's second output scores a position, walls and time included. `native/look.h` uses it the way a chess engine
+uses its evaluation: for each input it plays the next 12 ticks on, 24 times, in the fitted engine, and tilts the network's mix towards the inputs
+that led to better positions. Both sides choose at once and wind-ups are hidden, so the answer stays a mix and hidden moves are drawn
+from what the opponent would have started. It depends on the opponent model: assuming that everyone plays like us lost 15 to
+20 points against copies of Talos. So it holds 15 opponents (`b3/foes.bin`: our fighters, the attackers, copies of recorded
+bots) and weighs them by how well they explain the opponent's moves so far. Rounds won, with the real opponent always left out of the 15:
+
+| opponent | gain over the v6 network alone |
+|---|---|
+| the attacker trained on it | +16 ± 4 |
+| an older attacker | +13 ± 4 |
+| itself | +6 ± 6 |
+| the copy of the new Talos | +1 ± 2 (from 94%) |
+| the copy of Penumbra | 0 (from 100%) |
+| the player in Talos's new style | -4 ± 4, +4 ± 3 in a second run |
+
+**Whole matches.** v6 beats v5 66.2% of 120 (57.4 to 74.1), gear-up included; v5's network is one of the 15, so this flatters the look-ahead a little.
+
+**Time.** In the image at one CPU an answer takes 17 to 19 ms in the median and 33 ms at most, of 250. The look-ahead stops at 60 ms, and gives
+way on a host that stalls: at 5% of a core no answer was late. Its simulator state is rebuilt from the server's view;
+`train/look_check.cpp` compares it with the real one (5 differences in 119,593 ticks).
+
+**Rust?** Asked and measured: the network, simulator and look-ahead are C++. The network takes 6.6 µs in C++ and 5.0 in Rust when built for any
+CPU, and 3.5 in both when built for newer ones. The library now picks the faster build by itself.
+
 ## Limits
 
 - Two matches have been played on the platform, both with v3. The copies are weaker than the bots they copy: the copy of v2 loses to v3 as the
   real v2 does, but the copies of Talos and sawit-bot rest on 26 and 33 rounds.
 - The policy knows only rule set 1.3. Its damage, frames and reaches are built in. After a rule change, refit
-  `b3/engine.py` and `train/sim.h`, then train again.
+  `b3/engine.py` and `bot/native/sim.h`, then train again.
 - If the policy library cannot load, or fails, the bot plays v2's search for the rest of the match and logs `B3ERR`.
 
 ## What to try next
 
-1. Review the new platform matches first, above all lost rounds with an even build.
-2. Fight practice from a worse build: most of the training was on builds within 2.5 log-odds of each other.
-3. Refit the bid model when a few hundred more matches are in, and check whether strong bots answer our bids.
+1. Review the new platform matches first, above all lost rounds with an even build and rounds that went to the clock.
+2. Another round of training: attack v6 with its look-ahead on, train against that attacker, attack again.
+3. A copy of the new Talos from more rounds (13 so far), and of any bot that starts to win.
+4. A position score trained on who won, without the discount: when slower, the network says 12 to 35% where it wins 1 to 3%.
+5. Refit the bid model when a few hundred more matches are in, and check whether strong bots answer our bids.
 
 ## Running it again
 
@@ -197,6 +262,15 @@ mkdir run && ./ppo run 30 --init all.bin --gamma 0.999 --dense 0.2 --foe talos.b
 ./versus 800 1 run/net.bin talos.bin ...                                 # win rates
 ./builds 40 1 run/net.bin > builds.txt && python train/fit_builds.py builds.txt   # needs numpy
 cp run/net.bin bot/b3/fight.bin && bot/native/build.sh
+
+# ways to lose: weak builds, then an attacker, how it wins, and training against it
+for x in matchups losses; do g++ -O3 -march=native -std=c++17 -pthread -o $x train/$x.cpp; done
+python tools/weak_spots.py --matchups ./matchups --foe equal=bot/b3/fight.bin --gears gears.txt
+python train/pack_foes.py --unpack bot/b3/foes.bin foes      # the opponents so far
+mkdir attack && ./ppo attack 10 --init foes/2.bin --ent 0.02 --foe-share 1 --behind 1 --gears gears.txt --foe bot/b3/fight.bin
+./losses bot/b3/fight.bin attack/net.bin gears.txt 4000
+./ppo run 25 --init bot/b3/fight.bin --gamma 0.9995 --dense 0.1 --foe-share 0.5 --gears gears.txt --foe attack/net.bin --foe foes/0.bin --foe ...
+python train/pack_foes.py bot/b3/foes.bin run/net.bin attack/net.bin foes/*.bin
 ```
 
 ---

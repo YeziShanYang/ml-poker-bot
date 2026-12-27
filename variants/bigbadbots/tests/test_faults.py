@@ -14,10 +14,11 @@ import ctypes
 import io
 import shutil
 import sys
+import time
 from pathlib import Path
 
 import pytest
-from b3 import gearup
+from b3 import fight, gearup
 from b3 import policy as fight_policy
 from bot import B3Bot
 from chipzen.bigbadbots import parse_bigbadbots_turn_request
@@ -240,3 +241,48 @@ def test_the_arena_keeps_two_versions_apart(tmp_path):
 
     assert getattr(module(other), "MARK", None) == "other" and not hasattr(module(ours), "MARK")
     assert sys.modules["b3.gearup"] is gearup
+
+
+def test_the_look_ahead_plays_and_can_fail_alone(recorded, monkeypatch):
+    """It is on in a normal match; a failure or a stalling host leaves the network's own mix."""
+    bot, _, log = run(recorded)
+    assert bot.brain.looks[0] > 20 and bot.brain.looks[1] >= 6 * bot.brain.looks[0] and "B3ERR" not in log
+
+    def broken(bot):
+        def look(*_):
+            raise RuntimeError("broken")
+
+        bot.brain.policy.look = look
+
+    bot, answers, log = run(recorded, prepare=broken)
+    assert bot.brain.policy is not None and bot.brain.look_ms == 0 and log.count("B3ERR") == 1 and moved(answers) > 10
+
+    def stalling(bot):
+        look = bot.brain.policy.look
+
+        def slow(*args):
+            time.sleep(0.11)
+            return look(*args)
+
+        bot.brain.policy.look = slow
+
+    bot, answers, _ = run(recorded, prepare=stalling)
+    assert bot.brain.look_ms < fight.LOOK_MS_LEAST and moved(answers) > 10
+
+
+def test_no_look_ahead_where_the_simulator_is_wrong(recorded):
+    """Moved walls and unknown specials are not in the simulator."""
+    for state in (lambda s: s.update(walls=[1.0, 11.0]), fighter("opp", special="laser")):
+        bot, answers, _ = run(recorded, state)
+        assert bot.brain.looks == [0, 0] and bot.brain.policy is not None and moved(answers) > 10
+
+
+def test_damaged_opponent_models_are_left_out(tmp_path):
+    folder = Path(fight_policy.FOLDER)
+    for name in ("libb3policy.so", "fight.bin", "foes.bin"):
+        shutil.copy(folder / name, tmp_path / name)
+    assert fight_policy.load(tmp_path).foes > 5
+    (tmp_path / "foes.bin").write_bytes((folder / "foes.bin").read_bytes()[:5000])
+    assert fight_policy.load(tmp_path).foes == 0
+    (tmp_path / "foes.bin").unlink()
+    assert fight_policy.load(tmp_path).foes == 0

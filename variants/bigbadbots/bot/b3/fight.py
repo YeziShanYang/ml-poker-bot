@@ -49,6 +49,14 @@ CACHE_SIZE = 4000
 # search. Decisions take under 60 ms on one laptop core; the guard is for a
 # slower or shared host.
 TIME_SHARE = 0.4
+# The look-ahead: this many looks a tick, within this many ms, or this share of
+# the tick's window if that is less. An answer that took LOOK_STALL_MS longer
+# halves the time, and under LOOK_MS_LEAST the network plays alone.
+LOOKS = 24
+LOOK_MS = 60.0
+LOOK_SHARE = 0.25
+LOOK_STALL_MS = 40.0
+LOOK_MS_LEAST = 5.0
 # The policy is given up for the match after this many failures in a row.
 POLICY_FAILURES = 5
 # Error lines printed per match.
@@ -93,6 +101,10 @@ class FightBrain:
         self.counter = None
         self.policy = policy.load() if use_policy else None
         self.policy_failures = 0
+        if self.policy is not None:
+            self.policy.new_match(seed)
+        self.look_ms = min(LOOK_MS, LOOK_SHARE * deadline_ms)
+        self.looks = [0, 0]  # answers with a look-ahead, looks made
         self.errors: dict[str, int] = {}
         if use_policy and self.policy is None:
             self._error("policy", "not loaded")
@@ -139,6 +151,7 @@ class FightBrain:
                 self.stats["busy"] += 1
                 self.policy_failures = 0
                 return "idle"
+            mix = self._look_ahead() or mix
             action = policy.INPUTS[_sample(mix, self.rng)]
             self.policy.sent(action)
         except Exception as exc:  # the fight must go on
@@ -150,6 +163,25 @@ class FightBrain:
         self.policy_failures = 0
         self.stats["policy"] += 1
         return action
+
+    def _look_ahead(self) -> list[float] | None:
+        """The policy's mix after playing the next ticks on, or None to keep
+        it. On a host that stalls, the time for it halves until it is given up."""
+        if self.look_ms < LOOK_MS_LEAST:
+            return None
+        start = time.perf_counter()
+        try:
+            mix, made = self.policy.look(LOOKS, self.look_ms)
+        except Exception as exc:  # the network's own mix is there
+            self._error("look", exc)
+            self.look_ms = 0.0
+            return None
+        if 1000.0 * (time.perf_counter() - start) > self.look_ms + LOOK_STALL_MS:
+            self.look_ms /= 2
+        if made:
+            self.looks[0] += 1
+            self.looks[1] += made
+        return mix
 
     def _sync_world(self, s) -> None:
         if self.world is None:

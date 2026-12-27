@@ -10,7 +10,7 @@
 #include <cstdint>
 #include <random>
 
-#include "../bot/native/observe.h"
+#include "observe.h"
 
 struct Build {
   int body = 0, special = LANCE;

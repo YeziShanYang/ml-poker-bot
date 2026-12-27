@@ -3,6 +3,7 @@
 """The C++ training engine plays the same rounds as ``b3.engine``."""
 
 import random
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -103,3 +104,16 @@ def test_policy_reads_the_view_as_in_training(tmp_path):
             compared += 1
             assert not wrong, f"{body} view {row}: {[(i, want[i + 1], x[i]) for i in wrong]}"
     assert compared > 1000
+
+
+@pytest.mark.skipif(shutil.which("g++") is None, reason="needs g++")
+def test_look_ahead_rebuilds_the_fight_from_the_views(tmp_path):
+    """The simulator state, the opponent's view and its last input, as the
+    look-ahead works them out, are the real ones."""
+    exe = tmp_path / "look_check"
+    subprocess.run(["g++", "-O2", "-std=c++17", "-pthread", "-o", str(exe), str(ROOT / "train" / "look_check.cpp")], check=True)
+    line = subprocess.run([str(exe), str(ROOT / "bot" / "b3" / "fight.bin"), "150"], capture_output=True, text=True, check=True).stdout
+    ticks, state, future, view_, choices, misread = map(int, re.findall(r"\d+", line))
+    assert ticks > 20_000 and choices > 15_000
+    # What is left is the recovery of a move begun just before an overdrive ran out.
+    assert state < ticks / 5000 and future < ticks / 500 and view_ == 0 and misread < choices / 1000, line

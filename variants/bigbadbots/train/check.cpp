@@ -4,7 +4,7 @@
 // Steps the C++ engine with inputs read from stdin and prints its state after
 // each tick (see tests/test_native.py).
 #include <cstdio>
-#include "sim.h"
+#include "../bot/native/sim.h"
 int main() {
   Sim s; int n;
   while (true) {

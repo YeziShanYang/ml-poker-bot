@@ -38,7 +38,7 @@ from b3 import gearup
 from b3.fight import FightBrain, plain
 from b3.tables import ATTRIBUTES, Tables
 
-BOT_VERSION = "b3-v5"
+BOT_VERSION = "b3-v6"
 # The share of a gear-up call's time limit that planning may take.
 PLAN_SHARE = 0.4
 
@@ -111,7 +111,7 @@ class B3Bot(BigBadBotsBot):
         try:
             summary = {
                 "version": BOT_VERSION, "fight": self.brain.track.summary(), "cases": self.brain.stats,
-                "late": self.brain.stats_late, "errors": self.brain.errors,
+                "late": self.brain.stats_late, "errors": self.brain.errors, "looks": self.brain.looks, "look_ms": self.brain.look_ms,
             }
             print("B3END " + json.dumps(summary, separators=(",", ":")))
         except Exception:

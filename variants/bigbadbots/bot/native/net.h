@@ -12,6 +12,21 @@
 
 #include "observe.h"
 
+// One layer of the network. The library runs on any x86-64 CPU and picks the
+// version for newer ones (AVX2, FMA) where it can: the look-ahead lives on it.
+#if defined(__x86_64__) && defined(__linux__) && !defined(__clang__) && !defined(__AVX2__)
+__attribute__((target_clones("default", "arch=x86-64-v3")))
+#endif
+static void net_layer(const float* W, const float* x, int n, int m, float* y) {
+  std::memcpy(y, W + (size_t)n * m, sizeof(float) * m);
+  for (int i = 0; i < n; i++) {
+    const float v = x[i];
+    if (v == 0.f) continue;
+    const float* r = W + (size_t)i * m;
+    for (int j = 0; j < m; j++) y[j] += v * r[j];
+  }
+}
+
 struct Net {
   static constexpr int I = Observer::N, H1 = 192, H2 = 128, O = N_ACTIONS + 1;
   static constexpr int SIZE = (I + 1) * H1 + (H1 + 1) * H2 + (H2 + 1) * O;
@@ -21,22 +36,13 @@ struct Net {
   const float* l2() const { return w.data() + (I + 1) * H1; }
   const float* l3() const { return l2() + (H1 + 1) * H2; }
 
-  static void layer(const float* W, const float* x, int n, int m, float* y) {
-    std::memcpy(y, W + (size_t)n * m, sizeof(float) * m);
-    for (int i = 0; i < n; i++) {
-      const float v = x[i];
-      if (v == 0.f) continue;
-      const float* r = W + (size_t)i * m;
-      for (int j = 0; j < m; j++) y[j] += v * r[j];
-    }
-  }
   struct Act { float h1[H1], h2[H2], out[O]; };
   void forward(const float* x, Act& c) const {
-    layer(l1(), x, I, H1, c.h1);
+    net_layer(l1(), x, I, H1, c.h1);
     for (float& v : c.h1) v = v > 0 ? v : 0;
-    layer(l2(), c.h1, H1, H2, c.h2);
+    net_layer(l2(), c.h1, H1, H2, c.h2);
     for (float& v : c.h2) v = v > 0 ? v : 0;
-    layer(l3(), c.h2, H2, O, c.out);
+    net_layer(l3(), c.h2, H2, O, c.out);
   }
   static void softmax(const float* out, const bool* ok, float* p) {
     float top = -1e30f, sum = 0;
