@@ -253,6 +253,29 @@ What the fresh attacker still wins goes to the clock in 95% of cases, 9 HP ahead
 **Whole matches.** With look-ahead and gear-up on both sides v7 won 54.2% of 120 matches against v6 (45.3 to 62.8), which alone proves nothing. The two networks
 over 18,000 matches, every pair of builds from both seats: 51.5% ± 0.4 for v7. The gain is in the matches against attackers and Talos, not head to head.
 
+## After version 7: tuning the look-ahead (27 December 2026)
+
+Nothing here is in the bot. Two tools are new: `train/gain.cpp` plays every input on to the end of the round at sampled decisions and says how many points of
+winning chance a look-ahead setting adds to each, and `train/duel.cpp` plays whole rounds with two settings.
+
+- **The look-ahead earns its time**: +0.26 ± 0.03 points a decision over 15,019 decisions, against ten opponents that were left out of its models.
+- **A score trained on who won**, in place of the network's discounted one, predicts winners better (log loss 0.325 against 0.339) and
+  changes nothing in the look-ahead (-0.02 ± 0.03).
+- **More looks, or looking further than 12 ticks**: no gain seen. Looking only 8 ticks ahead is worse (-0.11 ± 0.06).
+- **Trusting the look-ahead more** (`heat` 0.02 for 0.07) is unsettled. At single decisions it gains +0.50 against +0.26 and is no worse against any of the ten.
+  In whole rounds, all with the opponent left out of the models:
+
+| opponent | 0.02 less 0.07, rounds won |
+|---|---|
+| v7's attacker | +3.6 ± 4.6, and -2.3 ± 6.6 before |
+| the player in Talos's style | +0.8 ± 2.7 |
+| v6's attacker | +10.2 ± 3.8 |
+| the copy of the new Talos | +1.4 ± 3.5 |
+| the same bot with 0.07 | -1.6 ± 5.8 |
+
+The rule set before the longer test was a pooled gain of two standard errors. It came to 1.8 to 2.0, depending on the weights, and 68 whole matches against v7 gave
+47% (36 to 59). So v7 keeps 0.07. A duel with v7 itself among the models had given 61%: with the exact opponent in hand, trusting it more is bound to look good.
+
 ## Limits
 
 - Two matches have been played on the platform, both with v3 (26 December). The copies are weaker than the bots they copy: the copy of v2 loses to v3 as the
@@ -266,7 +289,7 @@ over 18,000 matches, every pair of builds from both seats: 51.5% ± 0.4 for v7. 
 1. Review the new platform matches first, above all lost rounds with an even build and rounds that went to the clock.
 2. Attack the bot with its look-ahead on, train against that attacker, attack again.
 3. A copy of the new Talos from more rounds (19 so far), and of any bot that starts to win.
-4. A position score trained on who won, without the discount: when slower, the network says 12 to 35% where it wins 1 to 3%.
+4. Settle `heat` 0.02 against 0.07 with about 500 more pairs of rounds in `train/duel.cpp`, against opponents left out of the models.
 5. Refit the bid model when a few hundred more matches are in, and check whether strong bots answer our bids.
 
 ## Running it again
@@ -283,6 +306,11 @@ mkdir run && ./ppo run 30 --init all.bin --gamma 0.999 --dense 0.2 --foe talos.b
 ./versus 800 1 run/net.bin talos.bin ...                                 # win rates
 ./builds 40 1 run/net.bin > builds.txt && python train/fit_builds.py builds.txt   # needs numpy
 cp run/net.bin bot/b3/fight.bin && bot/native/build.sh
+
+# what a look-ahead setting is worth: single decisions, then whole rounds
+for x in gain duel; do g++ -O3 -march=native -std=c++17 -pthread -o $x train/$x.cpp; done
+./gain bot/b3/fight.bin gears.txt 300 10 1 "24,12,0.07;24,12,0.02" attack/net.bin -- foes/*.bin
+./duel bot/b3/fight.bin gears.txt 1800 1 0.02 0.07 attack/net.bin foes/*.bin
 
 # ways to lose: weak builds, then an attacker, how it wins, and training against it
 for x in matchups losses; do g++ -O3 -march=native -std=c++17 -pthread -o $x train/$x.cpp; done
