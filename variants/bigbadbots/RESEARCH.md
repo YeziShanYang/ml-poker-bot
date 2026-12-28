@@ -308,6 +308,7 @@ sawit-bot-v12 and Blitz are sharpened the same way.
 
 With the look-ahead on, against four opponents not among its models: 91.0% of rounds against 87.5%, +3.5 ± 4.0 over 72 pairs of rounds.
 Weak evidence: too few rounds, v8 was trained against three of the four, and the fourth is a sharper version of a copy it knows.
+Whole matches against v7, bidding and look-ahead included: 60.2% of 44 (45.5 to 73.3).
 
 **A new build rating did not help.** Over 75,000 rounds against the new copies the rating is three times too steep and values guard and power, next to speed, three to four times too low.
 Held-out loss falls from 0.383 to 0.347 with one table for our builds and one for theirs. But bidding with these tables in 198 recorded gear-ups changed 89 builds and won
