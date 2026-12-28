@@ -517,10 +517,46 @@ none was better than the present value.
 The belief also takes pieces for loose that are guarded: of those it calls 10 to 25% guarded, 40% are, mostly by rooks and kings. The new features did not change that;
 the factor on guarded captures in `player.h` corrects for it when a move is chosen.
 
+### 28 December: the first matches of version 5, and an outside judge
+
+Version 5 beat MistOpportunity 2–0 and lost 0–2 to PurpleHaze, which won all six of its games that day.
+
+| Loss | Where it was lost | What the bot believed |
+| --- | --- | --- |
+| White, move 8 | Queen took a knight on d5 that a pawn on e6 guarded; queen for a knight | Square guarded in 92%, but mostly by the queen, which is an even trade; the pawn on e6 in about a fifth |
+| Black, move 29 | Queen to b5 allowed queen takes g7, with a knight on h5 behind it | Queen on c3, where it had stood for nine moves: 0.4%. It had 5% on arrival |
+
+Neither came from the clock, a fault, or a shallow search. Version 6 plays the same two moves.
+
+**Version 6 stays unshipped.** In 28 games played after it was fitted, both versions chose at every turn of both sides (1,352 turns,
+100 ms). They differed at 245. Judged on the true position, version 6 was 1.0 ± 0.7 wins behind over all of them.
+
+**An outside judge.** Judged by our own search, our moves at PurpleHaze's 1,033 turns lose less than its own (0.031 of a win a turn against 0.045).
+That flatters us: the judge shares our evaluation. Stockfish 16, run as a separate program for measuring only, finds no
+difference (0.041 against 0.038, ± 0.003). It also splits the loss:
+
+| Turns | PurpleHaze's move | Ours in the fog | Ours with the whole board in view |
+| --- | --- | --- | --- |
+| 1–8 | 0.030 | 0.037 | 0.035 |
+| 9–15 | 0.028 | 0.038 | 0.033 |
+| 16–25 | 0.052 | 0.058 | 0.018 |
+| 26–40 | 0.040 | 0.032 | 0.010 |
+
+Early on the loss is the evaluation's, later it is the fog's. But the early loss does not decide games:
+
+- **An evaluation fitted to that judge does not win in the fog.** The same 421 features were refitted to its scores of 218,817 quiet
+  positions from Fog of War games. With the whole board in view the loss in turns 1–15 fell from 0.034 to 0.027 (± 0.002). In the fog it
+  scored 47% ± 3.5 (200 games from the normal start, halfway to the old weights), and a first variant 8.5 of 20. Two ladder teams reported the same.
+  Nothing fitted to that judge is in the bot.
+- **The correction for guarded captures is right.** Over 5,349 turns of strong bots' games, our chosen captures that the belief
+  calls 5–40% guarded at our cost (16% on average) were so 43% of the time (122 captures). Odds of 4, as `player.h` has it, turn 16% into 43%.
+- **Quiet landings need no such factor**, king moves aside: 8% believed, 9% true (273 moves the belief puts at 2–20%).
+- Our estimate for the move we choose is 0.022 ± 0.003 too high. Quiet rook moves stand out (0.040 ± 0.009), for no reason found yet.
+
 ### What to try next
 
 1. The belief still underrates attacks on our king when it thinks them unlikely (5%: 10%). Mixing in moves the engine itself would play in the opponent's place is untried.
 2. Review each new loss with `tools/review.cpp`; refit without the sharpening once a few hundred ladder games are in.
    One idea from the last loss: weigh what an unseen attack would cost, not only its chance, for the queen as for the king.
-3. Collect far more self-play, then try a neural evaluation again.
+3. Collect far more self-play, then try a neural evaluation again. Judge it by games in the fog, not by how well it plays with the board in view.
 4. Replace averaging over positions with a small game solver, as Crimson Fog did (67% against its own averaging bot).

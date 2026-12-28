@@ -38,7 +38,7 @@ from b3 import gearup
 from b3.fight import FightBrain, plain
 from b3.tables import ATTRIBUTES, Tables
 
-BOT_VERSION = "b3-v7"
+BOT_VERSION = "b3-v8"
 # The share of a gear-up call's time limit that planning may take.
 PLAN_SHARE = 0.4
 

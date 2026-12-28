@@ -276,6 +276,43 @@ winning chance a look-ahead setting adds to each, and `train/duel.cpp` plays who
 The rule set before the longer test was a pooled gain of two standard errors. It came to 1.8 to 2.0, depending on the weights, and 68 whole matches against v7 gave
 47% (36 to 59). So v7 keeps 0.07. A duel with v7 itself among the models had given 61%: with the exact opponent in hand, trusting it more is bound to look good.
 
+## Version 8: today's strong bots, and attackers again (28 December 2026)
+
+**The first matches of v7** on the platform, both on 28 December: 2–1 against ClipBot_Scrapper, then 0–2 against bad16.
+
+- No late answers (2 to 70 ms of 250), no violations, and the recorded inputs are what the bot chooses. The engine still fits: 31 new matches, HP wrong in 0.3% of rows.
+- **The bad16 match was lost at the auction.** Its wisp has 70 speed and won the spring (+25) with 471 credits; we had 470 and bid 419. Of the four bodies we
+  were offered none has more than 40 speed. Fighting at 40 against 95, v7 wins 0.3% of matches with that build; with a bastion, also on offer, it would be 9%.
+- Talos lost 0–2 to TheNutCracker, its first loss in 23 matches here. sawit-bot-v12 won eight of nine rounds.
+
+**The copies were too lively.** The real Talos steps back from 81% of wind-ups and our copy from 61%, because a fitted copy draws from a spread of inputs where the bot has
+one. Doubling the copy's log-odds brings it to 69 to 72% and makes it harder to beat (v7: 79% of rounds against 86%). New copies of bad16, TheNutCracker,
+sawit-bot-v12 and Blitz are sharpened the same way.
+
+**Training**, 85 minutes in three stages, each started from the last:
+
+1. Against the new copies. Better against them, worse against two attackers that had been left out.
+2. All opponents. Better nearly everywhere, but a fresh attacker won 16.6% ± 1.9 from the worse build, against 11.1% ± 1.6 for one trained the same way against v7.
+3. That attacker added, and the old sawit copy.
+
+| matches won, 200 recorded pairs of builds, no look-ahead | v7 | v8 |
+|---|---|---|
+| sharpened Talos (a still sharper one, not trained on) | 79.0% (79.3%) | 83.2% (84.3%) |
+| sharpened bad16 | 78.3% | 84.9% |
+| TheNutCracker, Blitz | 86.0%, 87.4% | 89.5%, 89.3% |
+| sawit-bot-v12, sawit-bot-v9 | 79.2%, 82.8% | 81.0%, 82.6% |
+| v7's attacker, v6's attacker | 69.8%, 73.0% | 83.3%, 78.2% |
+| v7 itself | 67.6% | 69.4% |
+| all 15 opponents | | +3.0 ± 0.5 |
+| a fresh attacker wins from the worse build | 11.1% | 7.7% and 8.2% (two, ± 1.4) |
+
+With the look-ahead on, against four opponents not among its models: 91.0% of rounds against 87.5%, +3.5 ± 4.0 over 72 pairs of rounds.
+Weak evidence: too few rounds, v8 was trained against three of the four, and the fourth is a sharper version of a copy it knows.
+
+**A new build rating did not help.** Over 75,000 rounds against the new copies the rating is three times too steep and values guard and power, next to speed, three to four times too low.
+Held-out loss falls from 0.383 to 0.347 with one table for our builds and one for theirs. But bidding with these tables in 198 recorded gear-ups changed 89 builds and won
++0.3 ± 0.9 points of matches. The bidding is unchanged.
+
 ## Limits
 
 - Two matches have been played on the platform, both with v3 (26 December). The copies are weaker than the bots they copy: the copy of v2 loses to v3 as the
@@ -287,8 +324,9 @@ The rule set before the longer test was a pooled gain of two standard errors. It
 ## What to try next
 
 1. Review the new platform matches first, above all lost rounds with an even build and rounds that went to the clock.
+   When every body on offer is slow, compare whole match-ups (a high-guard body did better against a fast one than the rating says).
 2. Attack the bot with its look-ahead on, train against that attacker, attack again.
-3. A copy of the new Talos from more rounds (19 so far), and of any bot that starts to win.
+3. Copies of TheNutCracker (6 rounds so far) and of any bot that starts to win, sharpened until they dodge as often as the real one.
 4. Settle `heat` 0.02 against 0.07 with about 500 more pairs of rounds in `train/duel.cpp`, against opponents left out of the models.
 5. Refit the bid model when a few hundred more matches are in, and check whether strong bots answer our bids.
 

@@ -100,6 +100,8 @@ chipzen-sdk validate bot --game fogofwar
   scores 61.3% ± 3.9 against the same bot without it (160 games), 57.5% ± 3.9 from varied starts. Uploaded on 27 December.
 - The sixth version predicts the opponent's hidden moves better, from what it did last. It scores 53.2% ± 1.7 against the fifth's
   model over 840 games, 50.4% ± 2.2 from the usual start. It has not been built as an image or uploaded.
+- On 28 December the fifth version won 2 and lost 2 on Chipzen. On that day's games the sixth version chose no better, and an
+  evaluation fitted to an outside chess engine did not win in the fog (47% ± 3.5), so neither is in the image (RESEARCH.md).
 - The fifth version's image passes the SDK's finished-package check and played two full games on Chipzen's
   clock, one under the tie-break rules, with 1 CPU, 2 GB, no network and a read-only disk, without engine failures. It passes `chipzen-sdk validate`.
 
