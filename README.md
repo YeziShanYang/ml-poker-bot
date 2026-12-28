@@ -202,6 +202,13 @@ python sim/chipzen6.py --compare new.json old.json
 `sim/chipzen_replay.py` (replay a downloaded Chipzen match through the bot), and
 `sim/slumbot.py` (hands against Slumbot's public API).
 
+[`analysis/`](analysis/README.md) reports on recorded Chipzen matches with the luck of the cards taken out: a
+match, a series, an opponent or a tournament. Claude Code has the same steps as the skill `match-analysis`.
+
+```sh
+python -I analysis/analyze.py series chipzen_matches.jsonl.gz --bot MyBot --vs TheirBot
+```
+
 ## Training commands
 
 ```sh
@@ -257,6 +264,7 @@ python openpoker/client.py --minutes 30
 | `bot/nlhe/` | Cards, evaluator, rules engine, features, transformers, range model and reads, opponent tracking, match-win model, and river solver |
 | `training/` | PyTorch models, self-play workers, PPO, range-model, distillation, copy and match-win training, and job scripts |
 | `sim/` | Match harness, duplicate heads-up, freezeout and 6-max evaluation, reports, and Chipzen replay and Slumbot tools |
+| `analysis/` | Recorded matches: download, luck, ratings, and match, series, opponent and tournament reports |
 | `field/` | Opponent bots: population, style, agent-built, and CFR bots, the held-out rival, and Chipzen-like bots |
 | `openpoker/` | Open Poker client and message translation |
 | `tests/` | Engine, evaluator, harness, model equivalence, ranges, solver, and decision-rule tests |
