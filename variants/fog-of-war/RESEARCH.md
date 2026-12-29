@@ -553,10 +553,43 @@ Early on the loss is the evaluation's, later it is the fog's. But the early loss
 - **Quiet landings need no such factor**, king moves aside: 8% believed, 9% true (273 moves the belief puts at 2–20%).
 - Our estimate for the move we choose is 0.022 ± 0.003 too high. Quiet rook moves stand out (0.040 ± 0.009), for no reason found yet.
 
+### Seventh version: refitted to the ladder (29 December 2026)
+
+**The day's matches**, all played by version 5: 2–0 against HUBot_Phantom, 0–2 against Niebla-v4, which scored 9.5 of 10 in the games
+collected that day. No late answers. Both losses came from what the bot believed, not from its search.
+
+| Loss | Where it was lost | What the bot believed |
+| --- | --- | --- |
+| White, move 17 | Rook to c1, where a rook on c8 took it for nothing | The square guarded: 14%. It took Black for castled long; the king was on e8. The true position had 2% |
+| Black, moves 19–27 | A knight and bishop given for less, then the king took a bishop on e6 that a knight on f4 guarded | The bishop guarded: 46%. A gamble in a lost position |
+
+**What changed.** The move model and the opening habits now come from 141 ladder games instead of 98; in 11 of them one side is a house
+bot of Chipzen's. The features are version 6's and the evaluation is untouched.
+
+| Measured | Result |
+| --- | --- |
+| Error at the hidden squares, fitted up to 28 December, on the 24 later games | 8.17 against version 6's 8.52 nats (better by 0.05 to 0.71, 95% range; better in 20 of 24 games) |
+| Against version 5's model, varied starts, 150 ms a move | 57.8% ± 2.9 over 300 games |
+| ... the usual start | 52.2% ± 2.6 over 380 games |
+| ... all | 54.7% ± 1.9 over 680 games |
+| Its choices in 46 real games that neither version had seen, 2,953 turns, against version 5's | +1.6 ± 2.5 wins in all: level |
+
+- For the last row the weights were fitted without the game being judged. In the 95 older games it came out 15.6 ± 4.1 wins behind, but version 5's
+  habits were learned from exactly those games, so that says nothing about new ones.
+- In all matches both sides used the new opening habits; the difference is the move model alone.
+- The first 40 games from the usual start gave 28.7%. The next 340 gave 55%. Short runs mislead.
+
+**The enemy king is at home more often than believed.** Where the belief gives an unseen king 10–30%, 30–60% or 60–90% to be still on its first square, it is
+there 5 to 10 points more often (141 games, 282 sides). Two cures were tried in three folds and dropped:
+
+- Features for a king or rook that gives up castling: no better at the hidden squares (-0.006, range -0.077 to +0.052), and worse at placing the king.
+- A fifth of the random share for king moves: the hidden squares no better (+0.029, range -0.024 to +0.107).
+
 ### What to try next
 
 1. The belief still underrates attacks on our king when it thinks them unlikely (5%: 10%). Mixing in moves the engine itself would play in the opponent's place is untried.
-2. Review each new loss with `tools/review.cpp`; refit without the sharpening once a few hundred ladder games are in.
+2. Review each new loss with `tools/review.cpp`; refit the move model and the habits every few days (a fit takes seconds), always tested on games newer than the fit.
+   Find out why the belief moves the enemy king away from home too often.
    One idea from the last loss: weigh what an unseen attack would cost, not only its chance, for the queen as for the king.
 3. Collect far more self-play, then try a neural evaluation again. Judge it by games in the fog, not by how well it plays with the board in view.
 4. Replace averaging over positions with a small game solver, as Crimson Fog did (67% against its own averaging bot).

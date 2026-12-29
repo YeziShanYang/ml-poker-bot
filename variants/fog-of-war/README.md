@@ -67,7 +67,7 @@ tests/                rules against python-chess and the SDK's recorded requests
 
 The shipped weights were fitted on 3,056 human games (the crawl published with
 [obscuro-chess](https://github.com/opowell/obscuro-chess), MIT licence) and ladder games, whose moves count
-30 times: 98 for the move model, 47 for the evaluation, which is still the third version's. 4,500 self-play games were added for the
+30 times: 141 for the move model, 47 for the evaluation, which is still the third version's. 4,500 self-play games were added for the
 evaluation only (their second column is 0), and there the ladder games count 3 times: `ladder0.txt` below is `ladder.txt` with 0 in the second column. The game files are not in the repository.
 
 ## Commands
@@ -102,6 +102,11 @@ chipzen-sdk validate bot --game fogofwar
   model over 840 games, 50.4% ± 2.2 from the usual start. It has not been built as an image or uploaded.
 - On 28 December the fifth version won 2 and lost 2 on Chipzen. On that day's games the sixth version chose no better, and an
   evaluation fitted to an outside chess engine did not win in the fog (47% ± 3.5), so neither is in the image (RESEARCH.md).
+- The seventh version is the sixth with its move model and opening habits refitted to 141 ladder games. It scores 54.7% ± 1.9 against the
+  fifth's model over 680 games (57.8% ± 2.9 from varied starts, 52.2% ± 2.6 from the usual one), and predicts games newer than its fit
+  better. On 29 December the fifth version won 2 and lost 2 on Chipzen.
+- The seventh version's image passes the finished-package check and played three full games on Chipzen's clock, one under the tie-break
+  rules, with 1 CPU, 2 GB, no network and a read-only disk: no engine failures, at least 13 seconds left on every clock.
 - The fifth version's image passes the SDK's finished-package check and played two full games on Chipzen's
   clock, one under the tie-break rules, with 1 CPU, 2 GB, no network and a read-only disk, without engine failures. It passes `chipzen-sdk validate`.
 
