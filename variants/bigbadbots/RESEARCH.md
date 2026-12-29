@@ -314,9 +314,28 @@ Whole matches against v7, bidding and look-ahead included: 60.2% of 44 (45.5 to 
 Held-out loss falls from 0.383 to 0.347 with one table for our builds and one for theirs. But bidding with these tables in 198 recorded gear-ups changed 89 builds and won
 +0.3 ± 0.9 points of matches. The bidding is unchanged.
 
+## 29 December 2026: no new version
+
+**Matches.** 5–1 in challenges, one against Blitz and five against Blitz-v2, all still played by v7 (99.8–100% of its inputs are v7's choice, 86–98% v8's).
+No violations; the engine replays all 52 rounds of the day's 25 new matches exactly. Our bot was not in that day's tournament. bad17 beat Talos 2–0 there.
+
+- **The loss** was a slow body again: a mantis at speed 40 against a viper at 85, with only slow bodies on offer. We bid all 312 credits left for the spring;
+  Blitz-v2 had 438 and bid 313. It often bids one more than we have left, so whoever holds more credits gets the part.
+
+**Four things tried, none kept:**
+
+- **Taking brawlers more often.** With each offered body forced in turn through 736 recorded gear-ups, the brawler wins 88% of matches, as much as a viper or a kite,
+  and more than the mantis (76%) and the scrapper (64%) that v8 prefers. A correction to that effect gained 1.8 ± 0.4 points against copies of recorded bots on
+  those gear-ups. On 462 from November, not used to set it, it gained 0.4 ± 0.3 against the copies and lost 0.8 ± 0.4 against our strongest networks and the sawit copy.
+- **40 more minutes of training** with those builds added and v8's own attackers among the opponents: +0.1 ± 0.2 points over 15 opponents. This recipe has stopped paying.
+- **Bidding to deny** at half or one and a half times the present weight: at most +0.3 ± 0.2. None at all, or picking bodies by a fixed order, is worse against strong networks
+  (-1.3 ± 0.4, -0.6 ± 0.4).
+- **`heat` 0.02 for 0.07**: +2.3 ± 1.8 rounds in 100 over 257 new pairs, against four opponents left out of the models. With the earlier rounds that is
+  +2.6 ± 1.2, about 2.1 standard errors. The bar set beforehand was 2.5, so v8 keeps 0.07.
+
 ## Limits
 
-- Two matches have been played on the platform, both with v3 (26 December). The copies are weaker than the bots they copy: the copy of v2 loses to v3 as the
+- v8 had played no match on the platform by 29 December. The copies are weaker than the bots they copy: the copy of v2 loses to v3 as the
   real v2 does, but the copies of Talos and sawit-bot rest on 26 and 33 rounds.
 - The policy knows only rule set 1.3. Its damage, frames and reaches are built in. After a rule change, refit
   `b3/engine.py` and `bot/native/sim.h`, then train again.
@@ -325,10 +344,11 @@ Held-out loss falls from 0.383 to 0.347 with one table for our builds and one fo
 ## What to try next
 
 1. Review the new platform matches first, above all lost rounds with an even build and rounds that went to the clock.
+   More training of the same kind no longer helps; both platform losses since v7 came from slow bodies.
    When every body on offer is slow, compare whole match-ups (a high-guard body did better against a fast one than the rating says).
 2. Attack the bot with its look-ahead on, train against that attacker, attack again.
 3. Copies of TheNutCracker (6 rounds so far) and of any bot that starts to win, sharpened until they dodge as often as the real one.
-4. Settle `heat` 0.02 against 0.07 with about 500 more pairs of rounds in `train/duel.cpp`, against opponents left out of the models.
+4. `heat` 0.02 still looks slightly better than 0.07 without being proven. About 400 more pairs of rounds in `train/duel.cpp` would settle it.
 5. Refit the bid model when a few hundred more matches are in, and check whether strong bots answer our bids.
 
 ## Running it again
