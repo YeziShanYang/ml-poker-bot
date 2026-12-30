@@ -333,9 +333,35 @@ No violations; the engine replays all 52 rounds of the day's 25 new matches exac
 - **`heat` 0.02 for 0.07**: +2.3 ± 1.8 rounds in 100 over 257 new pairs, against four opponents left out of the models. With the earlier rounds that is
   +2.6 ± 1.2, about 2.1 standard errors. The bar set beforehand was 2.5, so v8 keeps 0.07.
 
+## 30 December 2026: version 8's first matches, no new version
+
+**Matches.** 2–1, all in the tournament: 2–0 against lil-bbb, 2–0 against Entropy_V4-13, then 0–2 against TheNutCracker, which won the tournament.
+The bot is a new upload, and 98 to 100% of its inputs are version 8's choice (30 to 86% version 7's). No violations and no missed ticks; the slowest reply took 84 ms.
+The engine replays all 17 new matches exactly.
+
+- **The loss** was viper against viper, speed 60 against 80. The first lot was the sprinter. Both had 660 credits; we bid 506, it bid 542. After that nothing
+  worth much came up, and we ended with 474 credits unspent. Both rounds went the full 600 ticks with us near the wall 72% of the time.
+- Our bid was the plan's best: 1.99 for 506 against 1.24 for all 660, because the plan expects later lots to be worth having. TheNutCracker bids
+  about 80% of its credits on speed legs early, as Talos does; most bots bid 25 to 65%.
+
+**Three things tried, none kept:**
+
+- **Bids forecast by how late the lot is.** The bidder uses one table of bids for all six lots, but bots bid less on later ones. A table for each pair of lots, with strong
+  bots counted three times, forecasts the bids of the other half of the matches better (0.1175 against 0.1230 squared error; strong bots 0.1088 against 0.1266).
+  The builds it buys win no more: +0.4 ± 0.4 against copies and -0.3 ± 0.6 against strong networks on matches not used to set it, +0.0 ± 0.2 and +0.1 ± 0.3 on November's.
+- **The brawler above the mantis and the scrapper**, and nothing else changed. Body choice is a fixed order, since a body's value does not depend on what else is on offer:
+  wisp, viper, kite, mantis, scrapper, brawler, warden, golem, bastion, anvil. On December's gear-ups the change gains 16 to 42 points where it applies against copies and 4 to 9
+  against strong networks. On November's 462, not used to choose it, it gains 0.6 ± 0.4 in all against copies and loses 0.6 ± 0.4 against strong networks: nothing.
+- **`heat` 0.02 for 0.07**: +1.9 ± 1.4 rounds in 100 over 399 new pairs. With all earlier rounds that is +2.3 ± 0.9, or 2.49 standard errors against the bar of 2.5 set on
+  29 December. One of today's runs had no spread at all, so the true error is a little larger. Version 8 keeps 0.07.
+
+**The gear rating fits strong networks, not ladder bots.** Final builds of 198 gear-ups with every body forced: against our strongest networks the chance to win follows the
+rating almost exactly for every body (brawler 44% for 35% is the worst miss). Against copies of ladder bots the rating counts for a third as much and the brawler wins 87% where the
+rating says 60%. In 615 real matches, with each bot's strength fitted too, the same order shows, within wide errors: viper, brawler and kite do better than rated, golem, bastion and warden worse.
+
 ## Limits
 
-- v8 had played no match on the platform by 29 December. The copies are weaker than the bots they copy: the copy of v2 loses to v3 as the
+- v8 has played three matches on the platform, all on 30 December. The copies are weaker than the bots they copy: the copy of v2 loses to v3 as the
   real v2 does, but the copies of Talos and sawit-bot rest on 26 and 33 rounds.
 - The policy knows only rule set 1.3. Its damage, frames and reaches are built in. After a rule change, refit
   `b3/engine.py` and `bot/native/sim.h`, then train again.
@@ -344,12 +370,14 @@ No violations; the engine replays all 52 rounds of the day's 25 new matches exac
 ## What to try next
 
 1. Review the new platform matches first, above all lost rounds with an even build and rounds that went to the clock.
-   More training of the same kind no longer helps; both platform losses since v7 came from slow bodies.
+   More training of the same kind no longer helps; all three platform losses since v7 came from a much slower build.
    When every body on offer is slow, compare whole match-ups (a high-guard body did better against a fast one than the rating says).
 2. Attack the bot with its look-ahead on, train against that attacker, attack again.
-3. Copies of TheNutCracker (6 rounds so far) and of any bot that starts to win, sharpened until they dodge as often as the real one.
-4. `heat` 0.02 still looks slightly better than 0.07 without being proven. About 400 more pairs of rounds in `train/duel.cpp` would settle it.
-5. Refit the bid model when a few hundred more matches are in, and check whether strong bots answer our bids.
+3. Train against the new copy of TheNutCracker (34 rounds, sharpened): v8 wins 82% of rounds against it over 200 gear-ups, and 90% against the older copy.
+   Copy any other bot that starts to win, Velvet_Fist4 first.
+4. `heat` 0.02 is ahead of 0.07 by 2.3 ± 0.9 rounds in 100, just short of proven. Try it once more, on new pairs, when the next image is due anyway.
+5. Fit the gear rating to a mix of ladder copies and strong networks. Today's fits strong networks only, but moving one body by hand did not help.
+6. Refit the bid model when a few hundred more matches are in, and check whether strong bots answer our bids.
 
 ## Running it again
 
