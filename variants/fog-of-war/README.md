@@ -105,6 +105,8 @@ chipzen-sdk validate bot --game fogofwar
 - The seventh version is the sixth with its move model and opening habits refitted to 141 ladder games. It scores 54.7% ± 1.9 against the
   fifth's model over 680 games (57.8% ± 2.9 from varied starts, 52.2% ± 2.6 from the usual one), and predicts games newer than its fit
   better. On 29 December the fifth version won 2 and lost 2 on Chipzen.
+- On 30 December the seventh version won 5, drew 1 and lost 1 on Chipzen. The model fitted again with that week's games follows ladder bots better,
+  but scored 48.6% ± 2.2 over 520 games against the seventh version, so it is not in the bot (RESEARCH.md).
 - The seventh version's image passes the finished-package check and played three full games on Chipzen's clock, one under the tie-break
   rules, with 1 CPU, 2 GB, no network and a read-only disk: no engine failures, at least 13 seconds left on every clock.
 - The fifth version's image passes the SDK's finished-package check and played two full games on Chipzen's

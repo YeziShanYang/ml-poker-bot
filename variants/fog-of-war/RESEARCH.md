@@ -605,11 +605,42 @@ names (the SDK's example says "Opponent"). Tested on the 141 games, learning onl
 
 Not in the bot.
 
+### 30 December 2026: version 7's first matches, no new version
+
+**The day's matches**, played by a new upload whose moves fit version 7 (214 of 264 turns the same at 700 ms): 5 wins, 1 draw, 1 loss.
+Three wins against DeepNash-FoW-v3 and two against HUBot_Phantom, then a loss and a draw against MagnusBlindsen-v3, which put it out of the tournament.
+No late answers: the slowest took 3.5 s and the clock never fell below 14.7 s.
+
+- **The loss** (Black, 40 moves). 13...Bf5 put the bishop where an unseen knight on g3 took it: guarded, the bot believed, 20%. The game was near level again
+  when 38...Nxh4 opened the h-file and 39...Nf5 left the king on h7 facing an unseen rook on h2. The belief gave that a chance of 1 to 2%, and the
+  true position 0.2% of its weight. From move 7 it had White castled short (80 to 90%); White castled long at move 11, and it only came round after move 24.
+- **The draw** (White). A pawn up at move 17, it played 18.a4. That allowed 18...a6, which hit the knight that guarded its rook on c7, and the knight went for one pawn.
+  Its own score had already dropped before that move, from 63% to 49%. A bishop for a pawn down at the end, it kept the position locked and drew by the 50-move rule.
+
+**Why the belief moves the enemy king too often.** The move model does not know how far the game has gone. On the 141 ladder games, with weights fitted without
+the game, it is right about castling up to move 10 (88 castlings short expected, 87 played) and then expects too much: 48 for 34 at moves 11 to 15, 27 for 7 after that.
+
+**Three things tried, none kept.** The 83 other games are ladder games the fit of version 7 did not have, most of them from 29 and 30 December.
+
+| Tried | Error at the hidden squares | In play |
+| --- | --- | --- |
+| Features for castling after move 10 and after move 15 | +0.015 ± 0.025 on the 141 games in three folds, +0.011 ± 0.050 on the 83 | not played |
+| ... and for any piece leaving its first square that late | +0.077 ± 0.062 and +0.080 ± 0.077 | not played |
+| Model and habits fitted again with the 83 games | -0.22 ± 0.10 on those of the 83 left out of the fit | 54.3% ± 2.9 over 300 games from varied starts, 41.6% ± 3.9 over 160 from the usual start: 49.9% in all |
+| ... without any game against a house bot | -0.23 ± 0.11 on the 55 of the 83 without one, better in 35 | 47.5% ± 3.0 over 280 games, 49.8% ± 3.2 over 240: 48.6% in all |
+
+- A bot that castles late is rare enough that putting it right changes little.
+- In 28 of the 83 games one side is a house bot of Chipzen's, which plays nothing like the bots we meet; 18 are the first MagnusBlindsen's. Fitted with them the gain on the other games
+  is -0.17 ± 0.12, without them -0.25 ± 0.14. `tools/ladder.py` now leaves out every game with a house bot.
+- Both refits follow ladder bots better and neither beats version 7. The bar was two standard errors above 50% over 800 games; each run was stopped when that was out of
+  reach. The opponent there is version 7 itself, not a ladder bot, so this does not show that a refit is worse on the ladder. Version 7 stays.
+
 ### What to try next
 
 1. The belief still underrates attacks on our king when it thinks them unlikely (5%: 10%). Mixing in moves the engine itself would play in the opponent's place is untried.
-2. Review each new loss with `tools/review.cpp`; refit the move model and the habits every few days (a fit takes seconds), always tested on games newer than the fit.
-   Find out why the belief moves the enemy king away from home too often.
-   One idea from the last loss: weigh what an unseen attack would cost, not only its chance, for the queen as for the king.
+   In all three losses of 29 and 30 December a piece went to a square that something unseen could reach, on odds of 14 to 46%.
+2. Review each new loss with `tools/review.cpp`. The refits of 30 December follow ladder games better but play no better: fit again when about 100 more games are in,
+   and judge the choices against version 7's in real games before playing hundreds of games in the arena.
+   One idea from an earlier loss: weigh what an unseen attack would cost, not only its chance, for the queen as for the king.
 3. Collect far more self-play, then try a neural evaluation again. Judge it by games in the fog, not by how well it plays with the board in view.
 4. Replace averaging over positions with a small game solver, as Crimson Fog did (67% against its own averaging bot).
