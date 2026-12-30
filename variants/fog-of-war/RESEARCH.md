@@ -585,6 +585,26 @@ there 5 to 10 points more often (141 games, 282 sides). Two cures were tried in 
 - Features for a king or rook that gives up castling: no better at the hidden squares (-0.006, range -0.077 to +0.052), and worse at placing the king.
 - A fifth of the random share for king moves: the hidden squares no better (+0.029, range -0.024 to +0.107).
 
+### Does knowing the opponent help? (30 December 2026)
+
+The habits table treats all opponents alike. The match's first message has a display name for each seat, so a bot could be recognised, if the site fills in real
+names (the SDK's example says "Opponent"). Tested on the 141 games, learning only from games at least two hours older, with move-model weights fitted without the game.
+
+| Moves 1–14, 139 games | Error at the hidden squares (nats) | Change |
+| --- | --- | --- |
+| No recorded openings | 8.88 | +0.73 (0.40 to 1.05) |
+| Everyone's openings, as in the bot | 8.16 | |
+| ... and this opponent's own, by name | 7.79 | -0.36 (-0.67 to -0.15) |
+| ... and the opponent guessed from what has been seen | 8.06 | -0.09 (-0.18 to -0.02) |
+
+- **Guessing who it is hardly works**: by move 14 the right bot among 13 gets 11%. Too little of its set-up is visible.
+- **The better picture does not give better moves.** Both versions chose at every turn up to move 20 of 198 game sides, three times over (60 ms a move, 10,434 turns).
+  They differed at 11%. By our own search on the true position, knowing the opponent is worth -0.002 wins per 100 turns (-0.062 to +0.060).
+- It costs 0.1 ms a turn, on the opponent's time, so the clock is not the obstacle.
+- Whole lines cannot be prepared: most bots open with the same move but rarely repeat five (PurpleHaze as White 2 of 19 games, NightLantern 4 of 14).
+
+Not in the bot.
+
 ### What to try next
 
 1. The belief still underrates attacks on our king when it thinks them unlikely (5%: 10%). Mixing in moves the engine itself would play in the opponent's place is untried.
