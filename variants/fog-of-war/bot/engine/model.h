@@ -53,7 +53,8 @@ enum {
     M_OPENED = M_MOBILE + 12,            // by [endgame]: lines open to its own king, after minus before, over 8
     M_KEEP_KING = M_OPENED + 2,          // by [endgame]: own pawns next to the king, after minus before
     M_LEFT = M_KEEP_KING + 2,            // by type: an attacked, undefended piece it neither moves nor guards
-    M_COUNT = M_LEFT + 6
+    M_WORTH = M_LEFT + 6,                // what a capture search finds after the move, against the best move (belief.h)
+    M_COUNT
 };
 
 // The move before: where it went and whether it took something. The side that lost the piece knows.

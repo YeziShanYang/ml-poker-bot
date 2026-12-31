@@ -18,8 +18,9 @@ opponent moves            our turn starts                            our move is
 1. **Belief** (`engine/belief.h`). A weighted set of full positions that fit everything seen so far. It starts from
    the opening position and is exact until it passes 20,000 positions, then thinned at random without bias.
    The opponent's replies are worked out while the opponent thinks.
-2. **Opponent model** (`engine/model.h`). A softmax over 1,307 move features weights the opponent's hidden moves. It
-   distinguishes threats the opponent can see from threats it cannot, and knows what the opponent moved last. For the first 12 moves it is mixed with
+2. **Opponent model** (`engine/model.h`). A softmax over 1,308 move features weights the opponent's hidden moves. It
+   distinguishes threats the opponent can see from threats it cannot, knows what the opponent moved last,
+   and searches the captures after each move, because players mostly avoid losing material. For the first 12 moves it is mixed with
    the recorded habits of ladder bots (`engine/habits.h`), most of which repeat one set-up.
 3. **King risk** (`engine/player.h`). For every legal move, the share of the belief in which our king could be taken
    next. It is multiplied by a correction, because a search tends to choose the moves whose risk is underestimated.
@@ -67,7 +68,7 @@ tests/                rules against python-chess and the SDK's recorded requests
 
 The shipped weights were fitted on 3,056 human games (the crawl published with
 [obscuro-chess](https://github.com/opowell/obscuro-chess), MIT licence) and ladder games, whose moves count
-30 times: 141 for the move model, 47 for the evaluation, which is still the third version's. 4,500 self-play games were added for the
+30 times: 185 for the move model, 47 for the evaluation, which is still the third version's. 4,500 self-play games were added for the
 evaluation only (their second column is 0), and there the ladder games count 3 times: `ladder0.txt` below is `ladder.txt` with 0 in the second column. The game files are not in the repository.
 
 ## Commands
@@ -109,6 +110,10 @@ chipzen-sdk validate bot --game fogofwar
   but scored 48.6% ± 2.2 over 520 games against the seventh version, so it is not in the bot (RESEARCH.md).
 - The seventh version's image passes the finished-package check and played three full games on Chipzen's clock, one under the tie-break
   rules, with 1 CPU, 2 GB, no network and a read-only disk: no engine failures, at least 13 seconds left on every clock.
+- On 31 December the seventh version won 2 and lost 2 on Chipzen.
+- **The eighth version** is the seventh with a better guess at the opponent's hidden moves: it searches the captures after each one. It scores 55.1% ± 2.0 against the
+  seventh over 600 games and follows unseen ladder games better in 43 of 55. Its image passes the finished-package check and played four full games on Chipzen's clock, three with
+  1 CPU (one under the tie-break rules) and one with 0.3, without engine failures and with at least 11.6 seconds left.
 - The fifth version's image passes the SDK's finished-package check and played two full games on Chipzen's
   clock, one under the tie-break rules, with 1 CPU, 2 GB, no network and a read-only disk, without engine failures. It passes `chipzen-sdk validate`.
 

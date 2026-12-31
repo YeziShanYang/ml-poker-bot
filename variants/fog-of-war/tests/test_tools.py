@@ -74,3 +74,45 @@ int main(int argc, char** argv) {
     # The knight reaches d5 only from f6; on e4 it takes our pawn.
     assert last("d2d4 g8f6 c2c4 f6d5") == ["45", "35", "0"]
     assert last("e2e4 g8f6 d2d4 f6e4") == ["45", "28", "1"]
+
+
+def test_a_move_that_loses_the_queen_is_not_expected(tmp_path):
+    (tmp_path / "p.cpp").write_text(r"""
+#include "bot/engine/player.h"
+#include "bot/engine/habits_table.h"
+#include "bot/engine/weights.h"
+const fog::Tables fog::T;
+using namespace fog;
+int main() {
+    Pos p;
+    p.from_fen("4k3/8/8/3q4/8/8/2P1P3/4K3 b - - 0 1");  // the pawns guard d3
+    MoveList l;
+    p.generate(l);
+    float with[256], without[256];
+    Search search;
+    move_probabilities(p, l, 0, FITTED, with, Last(), Own(), &search);
+    move_probabilities(p, l, 0, FITTED, without);
+    for (int i = 0; i < l.n; i++) if (l.m[i] == parse_uci("d5d3")) printf("%g %g\n", with[i], without[i]);
+    // Without time for any search the belief still works.
+    for (double ms : {500., -1.}) {
+        Belief b;
+        b.par.search_ms = ms;
+        p.from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+        b.start(p, WHITE);
+        for (const char* m : {"e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6"}) {
+            if (p.side == WHITE) { View v; v.of(p, WHITE); b.see(v); b.play(parse_uci(m)); }
+            p.make(parse_uci(m));
+        }
+        View v;
+        v.of(p, WHITE);
+        double sum = 0;
+        printf("%d", int(b.see(v)));
+        for (const Particle& x : b.at) sum += x.w;
+        printf(" %.3f\n", sum);
+    }
+}
+""")
+    subprocess.run(["g++", "-O1", "-std=c++17", "-I", str(ROOT), "-o", str(tmp_path / "p"), str(tmp_path / "p.cpp")], check=True)
+    out = subprocess.run([str(tmp_path / "p")], check=True, capture_output=True, text=True).stdout.split()
+    assert float(out[0]) < float(out[1]) / 4
+    assert out[2:] == ["1", "1.000"] * 2

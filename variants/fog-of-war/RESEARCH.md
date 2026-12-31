@@ -635,11 +635,41 @@ the game, it is right about castling up to move 10 (88 castlings short expected,
 - Both refits follow ladder bots better and neither beats version 7. The bar was two standard errors above 50% over 800 games; each run was stopped when that was out of
   reach. The opponent there is version 7 itself, not a ladder bot, so this does not show that a refit is worse on the ladder. Version 7 stays.
 
+### Eighth version: the opponent does not give pieces away (31 December 2026)
+
+**The day's matches**, played by version 7: 2 wins against foghorn (49 and 6 plies), then 2 losses to MagnusBlindsen-v3. No late answers, slowest 3.1 s, at least 13.0 s left.
+
+- **The loss as Black** (43 moves). Slowly worse from move 15. 24...Qxa5 took a rook that an unseen rook on a1 guarded, and lost the queen; the bot had put that at 32%.
+- **The loss as White.** 19.Nxc4 lost a knight for a pawn to an unseen knight on b6 (24%), and 33.Rxe7 took a bishop that an unseen king on f7 guarded (9%).
+
+Over all 3,246 captures by other players in the ladder games, the chance the search uses (the belief's, with a guarded target counted four times) is close to the truth: 16% for 20% true, 47% for 44%,
+76% for 62%. So the correction was not too weak; the belief behind it was too vague.
+
+**The change.** The move model scored each hidden reply by features of one move. It now has one more input: how much the reply loses against the best one after captures are played
+out on that board (`move_worth` in `belief.h`), from 0 to 3 in log-odds. The opponent cannot see our pieces, yet players mostly avoid moves that lose material and take what hangs.
+The model was fitted again with it, on the same human games and 185 ladder games up to 30 December; the fitted weight is 1.6.
+
+| Test on 55 ladder games newer than the fit | Without | With |
+| --- | --- | --- |
+| Loss at the move played, true board | 2.468 nats | 2.384 nats |
+| Surprise at each new view, version 7 against 8 | 1.638 | 1.572 (-0.066 ± 0.014 a turn, better in 43 of 55) |
+| Error at the hidden squares, version 7 against 8 | 9.73 | 9.54 (-0.19 ± 0.12, better in 39 of 55) |
+| True position still in the belief, moves 17 to 24 | 73.8% | 79.3% |
+
+- The same fit without the new input gains nothing over version 7 (+0.006 ± 0.011), so the gain is the input, not the newer games.
+- **In play it scores 55.1% ± 2.0 against version 7** over 600 games at 100 ms a move: 54.8% ± 2.9 from varied starts, 55.3% ± 2.9 from the usual one. The bar, set before the match, was two
+  standard errors over about 600 games and neither half behind. The opponent there is version 7, not a ladder bot.
+- It now puts the guard behind the target of 24...Qxa5 at 52% and of 33.Rxe7 at 39%. Those are two moves it was chosen after, not proof.
+- A search on what the mover can see, instead of the true board, predicts nothing extra. Searching one or two moves deep adds 0.02 to 0.03 nats and costs far more. Adding the search to the old weights
+  without a new fit gains less.
+- **Cost.** A capture search takes about 1 µs a move. It runs on the likeliest 6,000 of 20,000 positions, as good as all of them, and stops after 0.5 s. Working out the replies takes 0.16 s
+  on average where it took 0.03 s. That is the opponent's time unless it answers at once.
+
 ### What to try next
 
-1. The belief still underrates attacks on our king when it thinks them unlikely (5%: 10%). Mixing in moves the engine itself would play in the opponent's place is untried.
-   In all three losses of 29 and 30 December a piece went to a square that something unseen could reach, on odds of 14 to 46%.
-2. Review each new loss with `tools/review.cpp`. The refits of 30 December follow ladder games better but play no better: fit again when about 100 more games are in,
+1. The belief still underrates attacks on our king when it thinks them unlikely (5%: 9%). The move model could learn more from what the opponent knows: it has seen some of our pieces.
+   In all five losses of 29 to 31 December a piece went to a square that something unseen could reach, on odds of 9 to 46%. See whether version 8 does it less often.
+2. Review each new loss with `tools/review.cpp`. The refits of 30 December follow ladder games better but play no better: fit again when about 100 more games are in (55 since version 8's fit),
    and judge the choices against version 7's in real games before playing hundreds of games in the arena.
    One idea from an earlier loss: weigh what an unseen attack would cost, not only its chance, for the queen as for the king.
 3. Collect far more self-play, then try a neural evaluation again. Judge it by games in the fog, not by how well it plays with the board in view.

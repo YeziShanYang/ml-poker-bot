@@ -359,9 +359,36 @@ The engine replays all 17 new matches exactly.
 rating almost exactly for every body (brawler 44% for 35% is the worst miss). Against copies of ladder bots the rating counts for a third as much and the brawler wins 87% where the
 rating says 60%. In 615 real matches, with each bot's strength fitted too, the same order shows, within wide errors: viper, brawler and kite do better than rated, golem, bastion and warden worse.
 
+## 31 December 2026: poison the bot did not notice
+
+One match on the platform: lost 1-2 to Velvet_Fist4 (tournament of 14:04). Talos won the tournament against happy-new-year, a new bot that beat bad17, Dex and Blitz-v2 2-0 each.
+
+- **The loss.** All four bodies on offer were slow (golem, bastion, brawler, warden). The first lot was `reflex`, 15 speed. We bid 360 of 640 credits and Velvet_Fist4 all of its 470;
+  471 would have been certain to win. Nothing else worth much came up and 639 credits stayed unspent. The rounds were close (one lost by 12 health), with us near the wall 43 to 65% of the time.
+- No missed ticks, no violations, 45 ms at the slowest.
+
+**Two faults found in the simulator, both fixed:**
+
+- **Poison.** Venom costs 39 health over the 39 ticks after its hit, and the view does not show it, so the bot works out when it was hit. It only looked for a stunned target. A target in the
+  middle of its own move is hit without being stunned: 35 of 96 hits in test fights went unnoticed, by the network and by the look-ahead, for our own viper as well. Now 324 of 332 are
+  noticed and none is imagined. In match-ups with a viper the network alone wins 50.2% ± 0.1 of 53,000 rounds against itself without the fix. The look-ahead's forecasts now
+  go wrong in 30 of 181,751 checked ticks, before in 220 of 179,680.
+- **Movement in seat order.** Two recorded rounds, kite against viper, disagreed with the engine. The platform moves seat 0 first, so its dash covers the gap as it was before seat 1's step.
+  With that rule 115 of 116 recorded dashes fit, and 1,362 of all 1,383 recorded rounds replay exactly. The look-ahead now knows which seat it has: the one that starts on the left is seat 0.
+
+**Do we hold on to credits too long?** Two losses in two days came after a lost bid on speed and 474 and 639 credits unspent. Counting payments at 80, 60 and 30% of their size makes the
+bot bid higher and leaves fewer credits (192 on average, then 164, 129 and 86). The builds win less: -0.3 ± 0.4, -0.9 ± 0.5 and -3.1 ± 0.6 matches in 100 against copies over the 808 gear-ups since
+5 December. The plan's prices stay.
+
+**Copies of the strong bots**, made from their recorded rounds: the bot (network alone) wins 90% of matches against Velvet_Fist4's (41 rounds), 92% against Talos's (66), 89% against
+TheNutCracker's and 86% against happy-new-year's, which rests on only 8 rounds.
+
+**Version 9** is version 8 with the two fixes; the network and its settings are the same. Its image passes the finished-package check and wins its test matches with 1 CPU
+and with 0.05, without a late, missed or illegal input. `heat` 0.02 was not tried again: settling it takes about 1,500 more pairs, two hours of this machine.
+
 ## Limits
 
-- v8 has played three matches on the platform, all on 30 December. The copies are weaker than the bots they copy: the copy of v2 loses to v3 as the
+- v8 has played four matches on the platform, on 30 and 31 December. The copies are weaker than the bots they copy: the copy of v2 loses to v3 as the
   real v2 does, but the copies of Talos and sawit-bot rest on 26 and 33 rounds.
 - The policy knows only rule set 1.3. Its damage, frames and reaches are built in. After a rule change, refit
   `b3/engine.py` and `bot/native/sim.h`, then train again.
@@ -370,11 +397,11 @@ rating says 60%. In 615 real matches, with each bot's strength fitted too, the s
 ## What to try next
 
 1. Review the new platform matches first, above all lost rounds with an even build and rounds that went to the clock.
-   More training of the same kind no longer helps; all three platform losses since v7 came from a much slower build.
+   More training of the same kind no longer helps; all four platform losses since v7 came from a much slower build.
    When every body on offer is slow, compare whole match-ups (a high-guard body did better against a fast one than the rating says).
 2. Attack the bot with its look-ahead on, train against that attacker, attack again.
 3. Train against the new copy of TheNutCracker (34 rounds, sharpened): v8 wins 82% of rounds against it over 200 gear-ups, and 90% against the older copy.
-   Copy any other bot that starts to win, Velvet_Fist4 first.
+   Copy happy-new-year again when it has played more: today's copy rests on 8 rounds.
 4. `heat` 0.02 is ahead of 0.07 by 2.3 ± 0.9 rounds in 100, just short of proven. Try it once more, on new pairs, when the next image is due anyway.
 5. Fit the gear rating to a mix of ladder copies and strong networks. Today's fits strong networks only, but moving one body by hand did not help.
 6. Refit the bid model when a few hundred more matches are in, and check whether strong bots answer our bids.

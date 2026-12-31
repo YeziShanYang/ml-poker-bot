@@ -5,11 +5,14 @@
 // our move on each position, branches over the opponent's moves weighted by the move model, and
 // keeps the results that would show us exactly what we now see.
 #pragma once
+#include <algorithm>
+#include <functional>
 #include <unordered_map>
 #include <vector>
 
 #include "habits.h"
 #include "model.h"
+#include "search.h"
 
 namespace fog {
 
@@ -20,16 +23,33 @@ struct BeliefParams {
     float floor = 0.05f;   // share of the opponent's moves taken as uniformly random
     float keep_power = 0.7f;  // below 1, thinning keeps more unlikely positions
     bool prior = true;     // false: every opponent move equally likely
+    size_t searched = 6000;   // the likeliest positions, where captures are searched to weigh the opponent's moves
+    double search_ms = 500;   // and no longer than this in a turn: a slow machine does without the rest
     const Weights* weights = &FITTED;
     const Habits* habits = &recorded_habits();
     float trust = 2;       // the model's say against the recorded habits, in games; 0 leaves habits out
 };
 
-// Fills w with the probability of each move in l.
-inline void move_probabilities(const Pos& p, const MoveList& l, float floor, const Weights& model, float* w, Last last = Last(), Own own = Own()) {
+// What each move in l is worth to the mover once captures are played out, less the best of them:
+// 0 to -3, in log-odds of the game. The mover may not see why, but players mostly avoid losing material.
+inline void move_worth(const Pos& p, const MoveList& l, Search& search, float* v) {
+    float best = -1e9f;
+    for (int i = 0; i < l.n; i++) {
+        Pos q = p;
+        q.make(l.m[i]);
+        v[i] = float(std::max(-4000, std::min(4000, -search.alpha_beta(q, 0, -INF, INF, 1)))) / 1000;
+        best = std::max(best, v[i]);
+    }
+    for (int i = 0; i < l.n; i++) v[i] = std::max(v[i] - best, -3.f);
+}
+
+// Fills w with the probability of each move in l. Without a search the moves' worth is left out.
+inline void move_probabilities(const Pos& p, const MoveList& l, float floor, const Weights& model, float* w, Last last = Last(), Own own = Own(),
+                               Search* search = nullptr) {
     MoveContext c(p, last, own);
-    float top = -1e9f, z = 0;
-    for (int i = 0; i < l.n; i++) top = std::max(top, w[i] = move_score(p, c, l.m[i], model));
+    float top = -1e9f, z = 0, v[256] = {};
+    if (search && l.n && model.move[M_WORTH] != 0) move_worth(p, l, *search, v);
+    for (int i = 0; i < l.n; i++) top = std::max(top, w[i] = move_score(p, c, l.m[i], model) + model.move[M_WORTH] * v[i]);
     for (int i = 0; i < l.n; i++) z += w[i] = std::exp(w[i] - top);
     for (int i = 0; i < l.n; i++) w[i] = (1 - floor) * w[i] / z + floor / float(l.n);
 }
@@ -122,6 +142,7 @@ public:
 
 private:
     struct Branch { Move m; float w; };
+    Search search_;
     Last last_;
     bool fresh_ = true;  // the start position, and we move first
     std::vector<Particle> before_;  // after our move, the opponent to move
@@ -131,12 +152,23 @@ private:
     void expand() {
         ahead_.clear();
         ends_.clear();
-        float w[256];
+        float w[256], least = 0;
+        if (before_.size() > par.searched) {
+            std::vector<float> v;
+            v.reserve(before_.size());
+            for (const Particle& x : before_) v.push_back(x.w);
+            std::nth_element(v.begin(), v.begin() + long(par.searched), v.end(), std::greater<float>());
+            least = v[par.searched];
+        }
+        const double stop = now_ms() + par.search_ms;
+        size_t n = 0;
+        bool late = false;
         for (const Particle& x : before_) {
+            if (++n % 64 == 0 && !late) late = now_ms() > stop;
             MoveList l;
             x.p.generate(l);
             if (x.p.king(us ^ 1) >= 0 && l.n) {  // taking the king would have ended the game
-                if (par.prior) move_probabilities(x.p, l, par.floor, *par.weights, w, last_, x.own);
+                if (par.prior) move_probabilities(x.p, l, par.floor, *par.weights, w, last_, x.own, x.w >= least && !late ? &search_ : nullptr);
                 else std::fill(w, w + l.n, 1.f / float(l.n));
                 par.habits->mix(x.p, l, par.trust, w);
                 for (int i = 0; i < l.n; i++) if (x.p.sq[l.m[i].to] != KING) ahead_.push_back({l.m[i], w[i]});

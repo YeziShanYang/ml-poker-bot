@@ -116,6 +116,7 @@ private:
     struct Candidate { Move m; std::vector<float> v; float risk, queen, score; std::vector<char> guard; float mean = 0; };
     Rng rng_;
     Search search_;
+    mutable Search replies_;  // weighs what the opponent may answer
     const System* system_ = nullptr;
     u64 seen_ = 0;
     std::vector<float> weight_;  // of each searched position
@@ -236,7 +237,7 @@ private:
             MoveList l;
             after.generate(l);
             float w[256], miss = 0;
-            move_probabilities(after, l, 0, *par.belief.weights, w, last);
+            move_probabilities(after, l, 0, *par.belief.weights, w, last, Own(), &replies_);
             for (int i = 0; i < l.n; i++) {
                 if (after.captured(l.m[i]) == KING) continue;
                 Pos q = after;

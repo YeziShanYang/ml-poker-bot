@@ -88,7 +88,7 @@ private:
     Evaluator evaluate_;
     struct Entry { u64 key = 0; int16_t score = 0; int8_t depth = -1; uint8_t bound = 0; Move move; };
     std::vector<Entry> table_;
-    int history_[2][64][64];
+    int history_[2][64][64] = {};
 
     int quiet(const Pos& p, int alpha, int beta, int ply) {
         nodes++;

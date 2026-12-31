@@ -16,7 +16,9 @@
 #include <unordered_map>
 #include <vector>
 
-#include "../bot/engine/model.h"
+#include "../bot/engine/belief.h"
+#include "../bot/engine/habits_table.h"
+#include "../bot/engine/weights.h"
 using namespace fog;
 const Tables fog::T;
 
@@ -87,6 +89,7 @@ int main(int argc, char** argv) {
     start.from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
     std::vector<Choice> choices;
     std::vector<Point> points;
+    Search search;  // with the evaluation in weights.h
     Rng rng;
     rng.seed(7);
     int games = 0, cut = 0;
@@ -136,10 +139,13 @@ int main(int argc, char** argv) {
                     q.generate(l);
                     Choice ch;
                     ch.weight = g.weight; ch.held = g.held; ch.chosen = -1;
+                    float worth[256];
+                    move_worth(q, l, search, worth);
                     for (Move m : l) {
                         if (m == seq[i].second) ch.chosen = int(ch.rows.size());
                         Row r;
                         move_features(q, c, m, [&](int j, float v) { r.push_back({j, v}); });
+                        r.push_back({M_WORTH, worth[ch.rows.size()]});
                         ch.rows.push_back(r);
                     }
                     if (ch.chosen >= 0 && l.n > 1) choices.push_back(std::move(ch));
