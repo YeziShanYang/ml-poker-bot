@@ -84,6 +84,23 @@ def test_throw_beats_block_and_whiffs_past_its_range():
     assert e.fighters[1].hp == e.fighters[1].max_hp
 
 
+def test_a_dash_measures_the_gap_in_seat_order():
+    # As recorded on 31 December: kite at 5.26 dashes while the viper at 6.78 steps in by 0.44.
+    def play(dasher):
+        bodies = ["kite", "viper"] if dasher == 0 else ["viper", "kite"]
+        e = Engine(RULE_SET, [_build(b, speed=75 if b == "kite" else 85) for b in bodies])
+        e.start_round((5.26, 6.78))
+        e.step(["special", "move_in"] if dasher == 0 else ["move_in", "special"])
+        return [f.x for f in e.fighters]
+
+    # Seat 0 covers the gap as it was before seat 1's step; then both are pushed apart.
+    a, b = play(0)
+    assert abs(a - 5.41) < 0.006 and abs(b - 6.56) < 0.006
+    # Seat 1 finds the gap already closed by seat 0's step.
+    a, b = play(1)
+    assert abs(a - 5.665) < 0.006 and abs(b - 6.815) < 0.006
+
+
 def test_timeout_goes_to_damage_dealt():
     e = _engine(positions=(2.0, 10.0))
     e.fighters[0].dealt = 5.0

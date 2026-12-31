@@ -212,15 +212,18 @@ class FightBrain:
             for i, (now, before) in enumerate(((s.me, p.me), (s.opp, p.opp))):
                 if now.phase == "dazed" and before.phase != "dazed":
                     self.world.last_daze[i] = s.tick - 1
-            # Venom lands on a clean hit (the victim is in hitstun) and ticks
-            # from that tick for VENOM_TICKS; the view does not show it.
+            # Venom lands unless blocked (whoever was or is busy with a move did
+            # not block) and ticks from that tick for VENOM_TICKS; the view does
+            # not show it.
             for i, (now, before, attacker) in enumerate(((s.me, p.me, s.opp), (s.opp, p.opp, s.me))):
                 if (
                     attacker.special == "venom"
                     and attacker.last_attack == "venom"
-                    and now.phase == "hitstun"
                     and before.hp - now.hp > 1.05
-                    and attacker.action in ("venom", "hitstun")
+                    and (
+                        (attacker.action == "venom" and (before.phase is not None or now.phase in ("hitstun", "active", "recovery")))
+                        or (attacker.action == "hitstun" and now.phase == "hitstun")
+                    )
                 ):
                     self.world.venom_until[i] = s.tick - 1 + VENOM_TICKS
         self.pending_row = None

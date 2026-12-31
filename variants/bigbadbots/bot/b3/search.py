@@ -408,6 +408,8 @@ class World:
         e.tick = int(s.tick)
         e.done = False
         e.winner = None
+        if e.tick == 0:  # the platform's seat 0 starts on the left
+            e.lead = int(s.me.x > s.opp.x)
         self._load(e.fighters[0], s.me, e.tick, dealt, self.last_daze[0], venom_until=self.venom_until[0], venom_from=1)
         self._load(e.fighters[1], s.opp, e.tick, taken, self.last_daze[1], age=opp_age, venom_until=self.venom_until[1], venom_from=0, side=1)
         return e

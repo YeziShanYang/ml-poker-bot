@@ -33,25 +33,31 @@ from .rules import BODIES, RULE_SET  # noqa: E402
 TOL = {"x": 0.0101, "hp": 0.0501, "stamina": 0.0501}
 
 
-def start_positions(replay: dict, rnd: dict) -> tuple[float, float] | None:
-    """Row 0 minus each seat's own step on tick 0.
+def start_positions(replay: dict, rnd: dict) -> tuple[float, float]:
+    """Where the fighters stood before tick 0, which the record does not show.
 
-    A seat that started a move on tick 0 did not step, unless the move is a
-    dash strike, which lunges on its first tick.
+    They start 4 apart at a random place. The first tick is played from the
+    middle of the arena, and the start is moved by what the recorded row 0
+    differs from it.
     """
     frames = rnd["frames"]
-    for s in (0, 1):
-        if frames["action"][s][0] == "dash_strike":
-            continue
-        speed = replay["attributes"][s]["speed"]
-        rate = 0.1 + 0.004 * speed
-        face = 1 if s == 0 else -1
-        inp = frames["input"][s][0] if frames["action"][s][0] is None else "idle"
-        step = rate * face * (1 if inp == "move_in" else -1 if inp == "move_out" else 0)
-        x0 = frames["x"][s][0] - step
-        shift = x0 - (4.0 if s == 0 else 8.0)
-        return (4.0 + shift, 8.0 + shift)
-    return None
+    engine = Engine(RULE_SET, _builds(replay))
+    engine.start_round((4.0, 8.0))
+    engine.step([frames["input"][0][0], frames["input"][1][0]])
+    shift = frames["x"][0][0] - engine.fighters[0].x
+    return (4.0 + shift, 8.0 + shift)
+
+
+def _builds(replay: dict) -> list[Build]:
+    return [
+        Build(
+            body=replay["bodies"][s],
+            special=BODIES[replay["bodies"][s]][3],
+            attrs=replay["attributes"][s],
+            effects=replay["effects"][s],
+        )
+        for s in (0, 1)
+    ]
 
 
 def start_shifts(replay: dict, rnd: dict, step: float = 0.0005) -> list[float]:
@@ -64,17 +70,7 @@ def start_shifts(replay: dict, rnd: dict, step: float = 0.0005) -> list[float]:
     bit of the distance.
     """
     positions = start_positions(replay, rnd)
-    if positions is None:
-        return []
-    builds = [
-        Build(
-            body=replay["bodies"][s],
-            special=BODIES[replay["bodies"][s]][3],
-            attrs=replay["attributes"][s],
-            effects=replay["effects"][s],
-        )
-        for s in (0, 1)
-    ]
+    builds = _builds(replay)
     frames = rnd["frames"]
     out = []
     for j in range(-int(round(0.005 / step)), int(round(0.005 / step)) + 1):
@@ -95,20 +91,10 @@ def start_shifts(replay: dict, rnd: dict, step: float = 0.0005) -> list[float]:
 
 
 def replay_round(replay: dict, rnd: dict) -> dict:
-    builds = [
-        Build(
-            body=replay["bodies"][s],
-            special=BODIES[replay["bodies"][s]][3],
-            attrs=replay["attributes"][s],
-            effects=replay["effects"][s],
-        )
-        for s in (0, 1)
-    ]
+    builds = _builds(replay)
     frames = rnd["frames"]
     n = len(frames["x"][0])
     positions = start_positions(replay, rnd)
-    if positions is None:
-        return {"skipped": True}
     engine = Engine(RULE_SET, builds)
     engine.start_round(positions)
     mismatches: Counter = Counter()
@@ -171,7 +157,7 @@ def main(argv=None) -> int:
             if out["first"] and shown < args.show:
                 shown += 1
                 print(f"{Path(path).name[:8]} round {i + 1}: first divergence {out['first']}")
-    print(f"rounds replayed      {rounds} (skipped {skipped}: both seats dash on tick 0)")
+    print(f"rounds replayed      {rounds}")
     print(f"rounds exact         {exact} ({100 * exact / max(1, rounds):.1f}%)")
     print(f"round winners match  {winners} ({100 * winners / max(1, rounds):.1f}%)")
     print(f"fighter rows         {2 * rows}")

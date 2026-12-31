@@ -111,6 +111,7 @@ struct Fighter {
 
 struct Sim {
   Fighter f[2];
+  int lead = 0;  // which of them has the platform's seat 0, whose step, dash or blink comes first
   int tick = 0, winner = -1;  // winner -1: drawn or still going
   bool done = true;
   static constexpr double W = 12.0, SEP = 1.15;
@@ -158,14 +159,18 @@ struct Sim {
         if (F.action == DAZED) F.st = std::min(F.max_st, F.st + 2.0 * F.regen);
       }
     }
-    double x[2] = {f[0].x + dx[0], f[1].x + dx[1]};
-    for (int s = 0; s < 2; s++)
+    // In seat order: a dash from seat 0 covers the gap as it was before seat 1's step.
+    double x[2] = {f[0].x, f[1].x};
+    for (int k = 0; k < 2; k++) {
+      const int s = lead ^ k;
+      x[s] += dx[s];
       if (started[s] == DASH) {
         double gap = std::fabs(x[1 - s] - x[s]);
         x[s] += face[s] * std::max(0.0, std::min(3.0, gap - SEP));
       }
+    }
     separate(x);
-    for (int s = 0; s < 2; s++)
+    for (int s : {lead, 1 - lead})
       if (f[s].action == BLINK && f[s].first_active) x[s] = x[1 - s] + (x[1 - s] > x[s] ? 1 : -1) * 1.0;
     for (int s = 0; s < 2; s++) {
       Fighter& F = f[s];

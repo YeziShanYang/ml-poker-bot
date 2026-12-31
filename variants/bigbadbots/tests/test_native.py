@@ -112,7 +112,7 @@ def test_look_ahead_rebuilds_the_fight_from_the_views(tmp_path):
     look-ahead works them out, are the real ones."""
     exe = tmp_path / "look_check"
     subprocess.run(["g++", "-O2", "-std=c++17", "-pthread", "-o", str(exe), str(ROOT / "train" / "look_check.cpp")], check=True)
-    line = subprocess.run([str(exe), str(ROOT / "bot" / "b3" / "fight.bin"), "150"], capture_output=True, text=True, check=True).stdout
+    line = subprocess.run([str(exe), str(ROOT / "bot" / "b3" / "fight.bin"), "300"], capture_output=True, text=True, check=True).stdout
     ticks, state, future, view_, choices, misread = map(int, re.findall(r"\d+", line))
     assert ticks > 20_000 and choices > 15_000
     # What is left is the recovery of a move begun just before an overdrive ran out.

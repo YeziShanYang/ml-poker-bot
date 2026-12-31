@@ -149,7 +149,7 @@ def main(argv=None) -> int:
         if n:
             print(f"  {case:8s} {tally[(case, True)]}/{n}")
     if skipped:
-        print(f"  {skipped} rounds skipped (both seats dash on tick 0, or no start fits the record)")
+        print(f"  {skipped} rounds skipped (no start fits the record)")
     return 0
 
 

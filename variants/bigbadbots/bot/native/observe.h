@@ -77,8 +77,11 @@ struct Observer {
         const Side &n = v.side[i], &b = p.side[i], &a = v.side[1 - i];
         if (n.phase == P_DAZED && b.phase != P_DAZED) daze_at[i] = v.tick - 1;
         if (venom[i] > 0) venom[i]--;
+        // It poisons unless blocked, and whoever was or is busy with a move did not block.
         if (a.special == VENOM && a.last == VENOM && b.hp - n.hp > 1.05 &&
-            (a.action == VENOM || a.action == HITSTUN) && n.phase == P_HITSTUN) venom[i] = 39;
+            (a.action == VENOM ? n.phase == P_HITSTUN || n.phase == P_ACTIVE || n.phase == P_RECOVERY || b.phase != P_NONE
+                               : a.action == HITSTUN && n.phase == P_HITSTUN))
+          venom[i] = 39;
       }
       // Which move a hidden wind-up turned out to be.
       if (q.action == MASKED && o.action != MASKED && o.last >= 0) {

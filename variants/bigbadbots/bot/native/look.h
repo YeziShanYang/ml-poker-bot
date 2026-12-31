@@ -61,6 +61,7 @@ struct Look {
   int hidden = 0;                    // views its hidden move has shown
   Side shown;                        // me when I last had a choice: what the opponent sees of my wind-ups
   View last; Sim before; bool seen = false;
+  int lead = 0;                      // 0: I have the platform's seat 0, which starts on the left
   bool could[N_ACTIONS] = {}; int took = -1;  // what it may have chosen last tick, and the likeliest
 
   void new_match() {
@@ -88,7 +89,7 @@ struct Look {
     return F;
   }
   Sim rebuild(const View& v, const Observer& o) const {
-    Sim s; s.tick = v.tick; s.done = false; s.winner = -1;
+    Sim s; s.lead = lead; s.tick = v.tick; s.done = false; s.winner = -1;
     for (int i = 0; i < 2; i++) s.f[i] = fighter(v, o, i, i == 1 || (seen && last.side[i].phase == P_ACTIVE));
     return s;
   }
@@ -97,6 +98,7 @@ struct Look {
   void see(const View& v, const Observer& o, int input) {
     if (!built || foes.empty()) return;
     const bool fresh = !seen || v.tick != last.tick + 1;
+    if (!seen) lead = v.side[0].x > v.side[1].x;
     if (!fresh && asked) learn(v, input);
     if (!fresh && have) unveil(v);
     if (fresh) { have = false; hidden = 0; }

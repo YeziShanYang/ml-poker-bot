@@ -18,8 +18,8 @@ Order within a tick:
 
 1. Free fighters start moves (stamina is spent at once), raise a block (0.3
    stamina) or step. Busy fighters advance one row; dazed ones regenerate.
-2. Movement: steps, then the dash of a ``dash_strike`` starting this tick,
-   then separation and walls, then a ``blink`` landing this tick.
+2. Movement in seat order: a step, or the dash of a ``dash_strike`` starting
+   this tick; then separation and walls, then a ``blink`` landing this tick.
 3. Hit checks for both fighters on the same distances. Moves whose first
    active row is this tick resolve, and two of them trade.
 4. Stamina drains; fighters still free regenerate (idle full rate, stepping
@@ -307,6 +307,7 @@ class Engine:
         self.start_x = list(arena.get("start_x", [4.0, 8.0]))
         self.jitter = float(arena.get("start_jitter", 1.0))
         self.sep = float(arena.get("min_separation", 1.15))
+        self.lead = 0  # which fighter has the platform's seat 0
         self.round_ticks = int(rounds.get("round_ticks", 600))
         self.rounds_to_win = int(rounds.get("rounds_to_win", 2))
         self.max_rounds = int(rounds.get("max_rounds", 5))
@@ -406,16 +407,18 @@ class Engine:
                 if f.action == "dazed":
                     f.stamina = min(f.max_stamina, f.stamina + DAZE_REGEN * f.regen)
 
-        # Movement.
-        x = [F[0].x + dx[0], F[1].x + dx[1]]
-        for s in (0, 1):
+        # Movement, in seat order: a dash from seat 0 covers the gap as it was
+        # before seat 1's step, a dash from seat 1 the gap after seat 0's.
+        x = [F[0].x, F[1].x]
+        for s in (self.lead, 1 - self.lead):
+            x[s] += dx[s]
             if started[s] == "dash_strike":
                 gap = abs(x[1 - s] - x[s])
                 x[s] += face[s] * max(0.0, min(DASH_MAX, gap - self.sep))
         _separate(x, self.sep, self.width)
         # Blinks land in seat order, each past where the other stands now
         # (one recorded double blink).
-        for s in (0, 1):
+        for s in (self.lead, 1 - self.lead):
             f = F[s]
             if f.action == "blink" and f.first_active:
                 x[s] = x[1 - s] + (1 if x[1 - s] > x[s] else -1) * BLINK_OFFSET
