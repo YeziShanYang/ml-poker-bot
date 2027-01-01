@@ -273,7 +273,7 @@ docker save b3-bot:v9 | gzip > b3-bot-v9.tar.gz  # upload this on chipzen.ai as 
   (`tools/fetch_replays.py`, then the checks in `sim/fidelity.py`), and the bot logs the
   rule set it was given in `B3CFG`.
 - v3 has played two matches on the platform (one won, one lost to Talos). v4 changed only the bidding, v5 only what
-  happens when something goes wrong, v6 and v7 how it fights. v7 was uploaded on 27 December and has played two matches (one won, one lost to bad16). v8 is v7 trained further; it has won two of four matches. v9 is v8 with two faults of the simulator fixed
+  happens when something goes wrong, v6 and v7 how it fights. v7 was uploaded on 27 December and has played two matches (one won, one lost to bad16). v8 is v7 trained further; it has won three of six matches, one of the losses on a coin flip after five rounds without a hit. v9 is v8 with two faults of the simulator fixed
   (poison from a hit during a move, and movement in seat order).
 - The copies of recorded bots are weaker than the bots they copy, so win rates against them overstate
   the edge.

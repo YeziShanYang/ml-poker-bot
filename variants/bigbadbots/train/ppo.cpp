@@ -8,6 +8,7 @@
 // With --gears FILE half the matches use a pair of builds from FILE (two per
 // line, as in matchups.cpp), so that it practises the builds its own bidding
 // leads to, worse ones included.
+// --draw X is what a drawn round pays both sides (-0.3 unless set).
 // With --behind P the --foe networks get the better build in that share of matches.
 // With --foe-share 1 it only plays the --foe networks: a test of how well a
 // player trained to beat one network can do.
@@ -18,7 +19,7 @@
 struct Sample { float x[Observer::N]; bool ok[N_ACTIONS]; int a; float logp, adv, ret; };
 struct Step { int at; float value, reward; int tick; };
 
-struct Config { double gamma = 0.998, lambda = 0.95, dense = 0.5, ent = 0.01, lr = 3e-4; int threads = 4; double foes = 0.30; std::vector<std::array<Gear, 2>> gears; double gear_share = 0.5, behind = 0; };
+struct Config { double gamma = 0.998, lambda = 0.95, dense = 0.5, ent = 0.01, lr = 3e-4; int threads = 4; double foes = 0.30; std::vector<std::array<Gear, 2>> gears; double gear_share = 0.5, behind = 0, draw = -0.3; };
 
 struct Worker {
   Rng r; std::vector<Sample> data; double rounds = 0, ticks = 0, foe_score[64] = {}, foe_n[64] = {}, draws = 0;
@@ -56,8 +57,8 @@ struct Worker {
         for (int i = 0; i < 2; i++) {
           if (!learn[i] || tr[i].empty()) continue;
           double v = c.dense * ((last[1 - i] - now[1 - i]) - (last[i] - now[i]));
-          // A draw costs both a little, or the policy settles on not fighting.
-          if (end) v += s.winner < 0 ? -0.3 : s.winner == i ? 1 : -1;
+          // A draw costs both something, or the policy settles on not fighting.
+          if (end) v += s.winner < 0 ? c.draw : s.winner == i ? 1 : -1;
           tr[i].back().reward += (float)v;
         }
         last[0] = now[0]; last[1] = now[1];
@@ -105,6 +106,7 @@ int main(int argc, char** argv) {
     else if (k == "--dense") c.dense = std::stod(v); else if (k == "--gamma") c.gamma = std::stod(v);
     else if (k == "--foe-share") c.foes = std::stod(v);
     else if (k == "--behind") c.behind = std::stod(v);
+    else if (k == "--draw") c.draw = std::stod(v);
     else if (k == "--gear-share") c.gear_share = std::stod(v);
     else if (k == "--gears") {
       std::ifstream f(v); std::string a, b;

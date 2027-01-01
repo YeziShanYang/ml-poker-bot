@@ -386,9 +386,32 @@ TheNutCracker's and 86% against happy-new-year's, which rests on only 8 rounds.
 **Version 9** is version 8 with the two fixes; the network and its settings are the same. Its image passes the finished-package check and wins its test matches with 1 CPU
 and with 0.05, without a late, missed or illegal input. `heat` 0.02 was not tried again: settling it takes about 1,500 more pairs, two hours of this machine.
 
+## 1 January 2027: lost on a coin flip, no new version
+
+Two matches, both by version 8. Beat Entropy_V4-13s 2-0. Lost the tournament's first match to HUBot_Bruiser: five rounds without a single hit, 0-0, and the platform's coin went
+its way. Aspirante-v7 won the tournament: a coin flip against Velvet_Fist4 after 1-1 in rounds, then 2-0 against HUBot_Bruiser and 2-0 against Talos, every round on time.
+No missed ticks, no violations, 91 ms at the slowest. SDK 0.11.0 is out; the bot passes its checks unchanged. 1,454 of 1,476 recorded rounds replay exactly.
+
+**The deadlock.** Both had a viper, speed 75 against 72. Both walked into each other for 600 ticks. A fighter that fast sees a wind-up a tick later and steps out of reach, so all 14 of our attacks
+missed and none was punished. In real fights since 5 December an attack begun at contact distance against a free, fast Talos, Velvet_Fist4, TheNutCracker, bad16 or us lands 0 to 5% of the time.
+Three coin flips are on record, all between viper mirrors of strong bots. Of 1,162 recorded or planned match-ups, 105 (9%) leave at least a quarter of the rounds without a hit; viper mirrors 28% of rounds.
+
+**It can be broken.** A network trained for 8 minutes only on such builds, with a draw as bad as a loss (`--draw -1`), against four copies, wins 65 to 99% of rounds with today's builds against copies it
+never met, where version 8 draws 70 to 95%. Its main weapon is the high kick, begun in contact: slow, but long enough to hit an opponent that
+has stepped back two steps and stopped. Most of our own strong networks do not fall for it (12 to 45%).
+
+Three ways to use that, none good enough to ship:
+
+- **Train the whole network on** (22 minutes, more deadlocks among the builds, draws at -0.6): +0.2 ± 0.3 matches in 100 against copies it never met, -0.6 ± 0.3 against our strong networks,
+  and the deadlock itself stayed.
+- **A second network for such builds**, trained 12 minutes more against our strong networks too. In builds it had not seen that tend to deadlock, draws fall from 19 to 7% of rounds. As whole matches: +0.8 ± 0.5.
+- **The second network only after a round without a hit**, when a coin flip threatens. Coin flips fall from 9.0 to 2.6% of these matches. The first run gave +0.9 ± 0.4 and passed the bar set for it,
+  but that error counted the same builds against eight opponents as separate. Again with new seeds, grouped by build: +1.1 ± 0.7 (copies +1.7 ± 0.9, our own networks +0.5 ± 0.7). Not proven, and it
+  concerns about 15% of match-ups.
+
 ## Limits
 
-- v8 has played four matches on the platform, on 30 and 31 December. The copies are weaker than the bots they copy: the copy of v2 loses to v3 as the
+- v8 has played six matches on the platform, 30 December to 1 January, and won three. v9 has played none yet. The copies are weaker than the bots they copy: the copy of v2 loses to v3 as the
   real v2 does, but the copies of Talos and sawit-bot rest on 26 and 33 rounds.
 - The policy knows only rule set 1.3. Its damage, frames and reaches are built in. After a rule change, refit
   `b3/engine.py` and `bot/native/sim.h`, then train again.
@@ -399,12 +422,14 @@ and with 0.05, without a late, missed or illegal input. `heat` 0.02 was not trie
 1. Review the new platform matches first, above all lost rounds with an even build and rounds that went to the clock.
    More training of the same kind no longer helps; all four platform losses since v7 came from a much slower build.
    When every body on offer is slow, compare whole match-ups (a high-guard body did better against a fast one than the rating says).
-2. Attack the bot with its look-ahead on, train against that attacker, attack again.
-3. Train against the new copy of TheNutCracker (34 rounds, sharpened): v8 wins 82% of rounds against it over 200 gear-ups, and 90% against the older copy.
+2. Deadlocks (1 January): measure the second network after a round without a hit on more builds, at least 300 pairs, with the look-ahead on. It needs about +1 in 100 with an error under 0.4.
+   Training it against Aspirante-v7 and HUBot_Bruiser once they have more rounds on record would make it count against real bots. Group the error by build.
+3. Attack the bot with its look-ahead on, train against that attacker, attack again.
+4. Copy Aspirante-v7, which won the tournament of 1 January (11 rounds on record). Train against the new copy of TheNutCracker (34 rounds, sharpened): v8 wins 82% of rounds against it over 200 gear-ups, and 90% against the older copy.
    Copy happy-new-year again when it has played more: today's copy rests on 8 rounds.
-4. `heat` 0.02 is ahead of 0.07 by 2.3 ± 0.9 rounds in 100, just short of proven. Try it once more, on new pairs, when the next image is due anyway.
-5. Fit the gear rating to a mix of ladder copies and strong networks. Today's fits strong networks only, but moving one body by hand did not help.
-6. Refit the bid model when a few hundred more matches are in, and check whether strong bots answer our bids.
+5. `heat` 0.02 is ahead of 0.07 by 2.3 ± 0.9 rounds in 100, just short of proven. Try it once more, on new pairs, when the next image is due anyway.
+6. Fit the gear rating to a mix of ladder copies and strong networks. Today's fits strong networks only, but moving one body by hand did not help.
+7. Refit the bid model when a few hundred more matches are in, and check whether strong bots answer our bids.
 
 ## Running it again
 
