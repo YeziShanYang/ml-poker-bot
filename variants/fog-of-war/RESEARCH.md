@@ -675,15 +675,16 @@ MagnusBlindsen-v3 9 of 10, Niebla-v11 6.5 of 11, Velvet_Fog 4.5 of 7.
   (72...Qb6) while White's queen stood on g5: Qxg7 and the king was taken. Version 8 plays 72...Nh7.
   Free pawns are no general fault: where the belief says 38% guarded, 52% are.
 - **Version 8 follows ladder bots better on 49 newer games too:** views -0.058 ± 0.023 nats a turn against version 7, better in 34 of 49.
-- **Fitted again** with the games up to 31 December: a further -0.040 ± 0.018 on those 49 games, -0.049 ± 0.021 with the opening habits refitted as well. Not played in the arena yet.
+- **Fitted again** with the games up to 31 December: a further -0.040 ± 0.018 on those 49 games, -0.049 ± 0.021 with the opening habits refitted as well.
+  Fitted on all 289 games it scored 49.6% ± 3.0 over 270 games against version 8 (51.0% from varied starts, 47.9% from the usual one), so it was stopped there and is not in the bot.
 - SDK 0.11.0 is out; the bot passes its checks unchanged.
 
 ### What to try next
 
 1. The belief still underrates attacks on our king when it thinks them unlikely (5%: 9%). The move model could learn more from what the opponent knows: it has seen some of our pieces.
    In all five losses of 29 to 31 December a piece went to a square that something unseen could reach, on odds of 9 to 46%. See whether version 8 does it less often.
-2. Review each new loss with `tools/review.cpp`. The refits of 30 December followed ladder games better but played no better. 104 games are now newer than version 8's fit:
-   fit on all of them, compare the choices with version 8's in real games, then play 600 games against it in the arena.
+2. Review each new loss with `tools/review.cpp`. Refits with newer games follow the ladder better but play no better (30 December and 1 January): what the model is told helps, more games
+   of the same do not. The last refit paid only with a new input, so look for the next one.
    One idea from an earlier loss: weigh what an unseen attack would cost, not only its chance, for the queen as for the king.
 3. Collect far more self-play, then try a neural evaluation again. Judge it by games in the fog, not by how well it plays with the board in view.
 4. Replace averaging over positions with a small game solver, as Crimson Fog did (67% against its own averaging bot).
