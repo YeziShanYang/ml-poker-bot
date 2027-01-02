@@ -22,6 +22,8 @@ struct BeliefParams {
     size_t cap = 20000;    // positions kept after each turn
     float floor = 0.05f;   // share of the opponent's moves taken as uniformly random
     float keep_power = 0.7f;  // below 1, thinning keeps more unlikely positions
+    float calm = 1;        // the move model's scores count this much, the moves' worth aside, once the opening is over;
+                           // 0.74 follows ladder bots better, but has not beaten 1 in matches yet (RESEARCH.md)
     bool prior = true;     // false: every opponent move equally likely
     size_t searched = 6000;   // the likeliest positions, where captures are searched to weigh the opponent's moves
     double search_ms = 500;   // and no longer than this in a turn: a slow machine does without the rest
@@ -45,11 +47,11 @@ inline void move_worth(const Pos& p, const MoveList& l, Search& search, float* v
 
 // Fills w with the probability of each move in l. Without a search the moves' worth is left out.
 inline void move_probabilities(const Pos& p, const MoveList& l, float floor, const Weights& model, float* w, Last last = Last(), Own own = Own(),
-                               Search* search = nullptr) {
+                               Search* search = nullptr, float scale = 1) {
     MoveContext c(p, last, own);
     float top = -1e9f, z = 0, v[256] = {};
     if (search && l.n && model.move[M_WORTH] != 0) move_worth(p, l, *search, v);
-    for (int i = 0; i < l.n; i++) top = std::max(top, w[i] = move_score(p, c, l.m[i], model) + model.move[M_WORTH] * v[i]);
+    for (int i = 0; i < l.n; i++) top = std::max(top, w[i] = scale * move_score(p, c, l.m[i], model) + model.move[M_WORTH] * v[i]);
     for (int i = 0; i < l.n; i++) z += w[i] = std::exp(w[i] - top);
     for (int i = 0; i < l.n; i++) w[i] = (1 - floor) * w[i] / z + floor / float(l.n);
 }
@@ -71,6 +73,7 @@ public:
         before_.clear();
         ends_.clear();
         fresh_ = p.side == us;
+        plays_ = 0;
         if (!fresh_) { before_ = at; expand(); }
     }
     // The history is lost: the next view rebuilds the belief.
@@ -78,6 +81,7 @@ public:
     // Plays our move and works out the opponent's replies. Runs on the opponent's time.
     void play(Move m) {
         fresh_ = false;
+        plays_++;
         before_ = at;
         // Every position agrees on whether we just took something: we saw it.
         if (!at.empty()) last_ = {m.to, at[0].p.captured(m) != NONE};
@@ -145,6 +149,7 @@ private:
     Search search_;
     Last last_;
     bool fresh_ = true;  // the start position, and we move first
+    int plays_ = 0;      // moves we have made
     std::vector<Particle> before_;  // after our move, the opponent to move
     std::vector<Branch> ahead_;
     std::vector<size_t> ends_;
@@ -168,7 +173,8 @@ private:
             MoveList l;
             x.p.generate(l);
             if (x.p.king(us ^ 1) >= 0 && l.n) {  // taking the king would have ended the game
-                if (par.prior) move_probabilities(x.p, l, par.floor, *par.weights, w, last_, x.own, x.w >= least && !late ? &search_ : nullptr);
+                if (par.prior) move_probabilities(x.p, l, par.floor, *par.weights, w, last_, x.own, x.w >= least && !late ? &search_ : nullptr,
+                                                   plays_ <= 8 && phase(x.p) >= 22 ? 1 : par.calm);
                 else std::fill(w, w + l.n, 1.f / float(l.n));
                 par.habits->mix(x.p, l, par.trust, w);
                 for (int i = 0; i < l.n; i++) if (x.p.sq[l.m[i].to] != KING) ahead_.push_back({l.m[i], w[i]});

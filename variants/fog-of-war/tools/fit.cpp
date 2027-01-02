@@ -300,6 +300,7 @@ int main(int argc, char** argv) {
 
     // Strong bots pick the likeliest move more often than the mixed players of the training games.
     // Of 1, 1.25, 1.5 and 2, the middle two predicted held-out ladder games best (RESEARCH.md).
+    // Since ladder games are in the fit it is too much after the opening: see BeliefParams::calm in belief.h.
     for (double& x : mv.w) x *= 1.35;
 
     std::ofstream out(argv[1]);

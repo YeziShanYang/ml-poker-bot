@@ -33,6 +33,7 @@ static Setting parse(const std::string& s, double ms) {
         if (k == "boards") p.boards = int(v);
         else if (k == "cap") p.belief.cap = size_t(v);
         else if (k == "floor") p.belief.floor = v;
+        else if (k == "calm") p.belief.calm = v;
         else if (k == "power") p.belief.keep_power = v;
         else if (k == "trust") p.belief.trust = v;
         else if (k == "prior") p.belief.prior = v > 0;

@@ -112,6 +112,7 @@ chipzen-sdk validate bot --game fogofwar
   rules, with 1 CPU, 2 GB, no network and a read-only disk: no engine failures, at least 13 seconds left on every clock.
 - On 31 December the seventh version won 2 and lost 2 on Chipzen.
 - On 1 January 2027 the seventh version won 3 and lost 2 on Chipzen.
+- On 2 January 2027 the seventh version won 6 and lost 3 on Chipzen and came second in the tournament of 11:00 UTC.
 - **The eighth version** is the seventh with a better guess at the opponent's hidden moves: it searches the captures after each one. It scores 55.1% ± 2.0 against the
   seventh over 600 games and follows unseen ladder games better in 43 of 55. Its image passes the finished-package check and played four full games on Chipzen's clock, three with
   1 CPU (one under the tie-break rules) and one with 0.3, without engine failures and with at least 11.6 seconds left.

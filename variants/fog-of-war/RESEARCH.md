@@ -679,7 +679,42 @@ MagnusBlindsen-v3 9 of 10, Niebla-v11 6.5 of 11, Velvet_Fog 4.5 of 7.
   Fitted on all 289 games it scored 49.6% ± 3.0 over 270 games against version 8 (51.0% from varied starts, 47.9% from the usual one), so it was stopped there and is not in the bot.
 - SDK 0.11.0 is out; the bot passes its checks unchanged.
 
+### 2 January 2027: second in the tournament, and a model too sure of itself
+
+Won 6, lost 3, all by version 7 (the bot id has not changed): 2-0 against NightShiftFog2, 2-0 against DeepNash-FoW-v6, 2-1 against fog9 (the third game a 19-move draw that counted
+for Black), then 0-2 in the final against MagnusBlindsen-v3. No late answers, slowest 2.9 s, at least 10.5 s left. Scores of the last day among ladder bots: PurpleHaze 9 of 11, MagnusBlindsen-v3 9 of 13,
+fog9 6 of 10. There is a second tournament every day at about 23:00 UTC; the bot has never been in it.
+
+- **Loss to fog9** (White, 29 moves): slightly worse by move 20. 25.Qxd4 took a rook for the queen; the unseen queen on d7 that guarded it was believed 18% likely.
+- **Loss as Black** (52 moves): level until 27...Nd3. 30...Qxb2 then lost the queen for a rook: the rook behind the pawn on b1 had almost no weight in the belief. Version 8 would play it too.
+- **Loss as White** (43 moves): 18.Nxe5 gave up the knight on b5, and from there it went slowly downhill. The belief gave the true position next to no weight by then. Version 8 would play it too.
+
+**The move model is too sure after the opening.** `tools/fit.cpp` ends by multiplying all its weights by 1.35. That was chosen on 26 December, when the fit was made from human games only.
+Ladder games have been in the fit since version 7, and the factor stayed. Loss at the move played, other bots' moves, with the whole model but the moves' worth scaled:
+
+| Scale on version 8's weights | 0.60 | 0.68 | 0.74 (= 1/1.35) | 0.82 | 1 |
+| --- | --- | --- | --- | --- | --- |
+| Plies 1 to 8 | 2.217 | 2.171 | 2.144 | 2.115 | **2.078** |
+| Plies 9 to 16, all pieces on | 2.274 | 2.244 | 2.229 | **2.220** | 2.233 |
+| Later, all pieces on | 2.430 | **2.426** | 2.431 | 2.447 | 2.516 |
+| Fewer pieces | 2.405 | **2.404** | 2.409 | 2.421 | 2.469 |
+
+(143 games newer than the fit. The games it was fitted on prefer 0.74 too.)
+
+- **In the belief** (`calm=0.74`: the scale from our ninth move, or once pieces are off): the surprise at each new view falls by 0.044 ± 0.019 nats a turn on 50 of the newer games and
+  by 0.023 ± 0.010 on 50 others, the error at the hidden squares by 0.18 ± 0.12 and 0.19 ± 0.08. A scale of 0.62 is no better.
+- **In the arena it does not win:** 47.7% ± 3.2 over 240 games against version 8 (44.2% from varied starts, 51.2% from the usual one). Stopped there, of 1,200 planned.
+- **The arena is a poor judge of this.** Its opponent is this engine, and this engine's own recorded moves fit best at 0.85 to 1, other bots' at 0.70. The refits of 30 December and 1 January were
+  judged the same way, so "follows the ladder better but plays no better" may have been the wrong verdict on them.
+- **On the ladder games themselves** both settings chose a move at every turn, seeing what that player saw, and each choice was scored by a search of the true position: +4.3 ± 3.7 wins over 86 games
+  (6,052 turns, 808 different choices), and the king left hanging 43 times against 52. The time limit cut this run off at 86 of 150 games. Good signs, no proof.
+
+So it is in the code, switched off (`calm` is 1), and the bot is still version 8. SDK 0.11.1 changes nothing for it.
+
 ### What to try next
+
+0. Settle `calm=0.74`: the same comparison on all 342 ladder games, twice. Then fit again with the 1.35 kept for the opening and the moves' worth only, and judge that the same way.
+   Use the arena only to check that a change is not much worse.
 
 1. The belief still underrates attacks on our king when it thinks them unlikely (5%: 9%). The move model could learn more from what the opponent knows: it has seen some of our pieces.
    In all five losses of 29 to 31 December a piece went to a square that something unseen could reach, on odds of 9 to 46%. See whether version 8 does it less often.

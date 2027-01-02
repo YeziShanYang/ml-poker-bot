@@ -409,9 +409,26 @@ Three ways to use that, none good enough to ship:
   but that error counted the same builds against eight opponents as separate. Again with new seeds, grouped by build: +1.1 ± 0.7 (copies +1.7 ± 0.9, our own networks +0.5 ± 0.7). Not proven, and it
   concerns about 15% of match-ups.
 
+## 2 January 2027: the slower build again, no new version
+
+Two matches in the tournament of 14:00 UTC, both by version 8 (the bot id has not changed). Beat Velvet_Fist4 2-0, with a kite at speed 70 against a brawler at 40. Lost to HUBot_Bruiser 0-2, with a
+viper at 60 against a wisp at 85. TheNutCracker beat HUBot_Bruiser 2-1 in the final. No missed ticks, no violations, 72 ms at the slowest. All of the day's new rounds replay exactly
+(1,478 of 1,500 on record; the 22 others are old). SDK 0.11.1 changes only bots hosted outside the platform.
+
+- **The loss.** We were near the wall about 65% of the time and lost both rounds on time. We paid 210 for `targeting`, then bid all 450 left for `reflex`; HUBot_Bruiser bid 451.
+  That is its habit, and that of Talos, TheNutCracker and our own bot: one more than the other side has left. 392 of our credits were never used.
+- **The build decides.** In our 18 matches since 20 December (three versions of the bot) we won 6 of 6 with the better build by our rating, 2.5 of 3 with an even one and 3 of 9 with the worse one.
+  Talos had the worse build in 8 of its 36 matches, we in 9 of 18.
+- **Bad offers explain most of that.** Our bidder was put into every seat of 912 recorded gear-ups since 5 December, against the bids really made there. Its builds rate 4.7 better than its opponent's on average.
+  In our own 18 seats it gets only +0.8, and the bot really got +0.1. In Talos's seats it gets +3.3, Talos itself +2.6. Two cautions: the rating is the one our bidder aims at,
+  and recorded opponents do not answer its bids.
+
+**`heat` 0.02 against 0.07, settled: it stays at 0.07.** The setting was ahead by 2.3 ± 0.9 rounds in 100. The rule, set before the new run: ship it if old and new pairs together reach 2.5 standard errors.
+602 new pairs in 12 runs against six opponents gave +0.6 ± 1.2; together +1.7 ± 0.7, or 2.3 standard errors. If there is a gain it is small. Running it again until it passes would prove nothing.
+
 ## Limits
 
-- v8 has played six matches on the platform, 30 December to 1 January, and won three. v9 has played none yet. The copies are weaker than the bots they copy: the copy of v2 loses to v3 as the
+- v8 has played eight matches on the platform, 30 December to 2 January, and won four. v9 has played none yet. The copies are weaker than the bots they copy: the copy of v2 loses to v3 as the
   real v2 does, but the copies of Talos and sawit-bot rest on 26 and 33 rounds.
 - The policy knows only rule set 1.3. Its damage, frames and reaches are built in. After a rule change, refit
   `b3/engine.py` and `bot/native/sim.h`, then train again.
@@ -420,14 +437,14 @@ Three ways to use that, none good enough to ship:
 ## What to try next
 
 1. Review the new platform matches first, above all lost rounds with an even build and rounds that went to the clock.
-   More training of the same kind no longer helps; all four platform losses since v7 came from a much slower build.
+   More training of the same kind no longer helps; most platform losses since v7 came from a much slower build (2 January: the offers were poor, the bidding was not clearly at fault).
    When every body on offer is slow, compare whole match-ups (a high-guard body did better against a fast one than the rating says).
 2. Deadlocks (1 January): measure the second network after a round without a hit on more builds, at least 300 pairs, with the look-ahead on. It needs about +1 in 100 with an error under 0.4.
    Training it against Aspirante-v7 and HUBot_Bruiser once they have more rounds on record would make it count against real bots. Group the error by build.
 3. Attack the bot with its look-ahead on, train against that attacker, attack again.
 4. Copy Aspirante-v7, which won the tournament of 1 January (11 rounds on record). Train against the new copy of TheNutCracker (34 rounds, sharpened): v8 wins 82% of rounds against it over 200 gear-ups, and 90% against the older copy.
    Copy happy-new-year again when it has played more: today's copy rests on 8 rounds.
-5. `heat` 0.02 is ahead of 0.07 by 2.3 ± 0.9 rounds in 100, just short of proven. Try it once more, on new pairs, when the next image is due anyway.
+5. Credits left over: 392 and 639 unspent in two recent losses. See whether paying more for the one part that gives speed, when every body on offer is slow, wins whole matches.
 6. Fit the gear rating to a mix of ladder copies and strong networks. Today's fits strong networks only, but moving one body by hand did not help.
 7. Refit the bid model when a few hundred more matches are in, and check whether strong bots answer our bids.
 
